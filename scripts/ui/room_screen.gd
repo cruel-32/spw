@@ -15,11 +15,10 @@ var app: Node
 var _title: Label
 var _s_name: LineEdit
 var _state_badge_holder: HBoxContainer
-var _rounds_box: GridContainer        ## 경기: 라운드 1~5 칸 고정, 2열 × 3줄 (라운드별 게임)
+var _rounds_box: HBoxContainer        ## 경기: 가로 아코디언 (라운드마다 한 칸 + '+ 라운드' 칸)
 var _mode_row: HBoxContainer          ## 참가자 제목 옆: 팀 수 · 최대 인원 · 봇 채우기
-var _preview_img: Control             ## 고른 라운드 게임 썸네일
-var _preview_name: Label
-var _preview_desc: Label
+const ACC_H := 98.0                   ## 아코디언 칸 높이 (모두 같은 높이, 위아래 줄 맞춤)
+const ACC_TAB_W := 104.0              ## 접힌 칸 너비
 var _focus_round := 0                 ## 지금 보고 있는 라운드 (썸네일·소개)
 var _slots_label: Label
 var _my_team_label: Label
@@ -71,57 +70,25 @@ func _ready() -> void:
     _s_name.focus_exited.connect(func(): Net.update_settings({"name": _s_name.text}))
     _s_name.visible = false
     top.add_child(_s_name)
-    _state_badge_holder = UI.hbox(8)
-    _state_badge_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    top.add_child(_state_badge_holder)
-    var snd := UI.sound_button()
-    snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    top.add_child(snd)
-    var leave := UI.pill_button("방 나가기")
-    leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    leave.pressed.connect(func(): Net.leave_room())
-    top.add_child(leave)
 
     # 경기 설정 한 장
     var setp := PanelContainer.new()
     var ssb := UI.box(Color(1, 0.99, 0.95), 16, 18, UI.INK, 3, 4)
-    ssb.content_margin_top = 10
+    ssb.content_margin_top = 8
     ssb.content_margin_bottom = 10
     setp.add_theme_stylebox_override("panel", ssb)
     left.add_child(setp)
-    # 왼쪽: 라운드 다섯 줄 (고정) / 오른쪽: 고른 라운드 게임 썸네일 + 소개
-    var sh := UI.hbox(18)
-    setp.add_child(sh)
-    var lv2 := UI.vbox(4)
-    lv2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    sh.add_child(lv2)
+    # 경기: 가로 아코디언 (칸 높이 모두 같음), 펼친 라운드 = 게임 고르기 · 썸네일 칸 · 설명 칸
+    var sv := UI.vbox(4)
+    setp.add_child(sv)
     var cap := UI.hbox(8)
-    lv2.add_child(cap)
+    sv.add_child(cap)
     cap.add_child(UI.heading("경기", 18))
     var pts := UI.label("라운드마다 1등 3점 · 2등 2점 · 3등 1점, 합계 1위가 우승", 12, UI.MUTED)
     pts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    pts.clip_text = true
-    pts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     cap.add_child(pts)
-    _rounds_box = GridContainer.new()
-    _rounds_box.columns = 2
-    _rounds_box.add_theme_constant_override("h_separation", 8)
-    _rounds_box.add_theme_constant_override("v_separation", 5)
-    _rounds_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    lv2.add_child(_rounds_box)
-    var rv := UI.vbox(4)
-    rv.custom_minimum_size.x = 220
-    sh.add_child(rv)
-    _preview_img = UI.vbox(0)
-    rv.add_child(_preview_img)
-    _preview_name = UI.heading("", 16)
-    _preview_name.clip_text = true
-    rv.add_child(_preview_name)
-    _preview_desc = UI.label("", 13, UI.MUTED)
-    _preview_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _preview_desc.custom_minimum_size = Vector2(220, 0)
-    _preview_desc.max_lines_visible = 2
-    rv.add_child(_preview_desc)
+    _rounds_box = UI.hbox(6)
+    sv.add_child(_rounds_box)
 
     # 참가자
     var pp := PanelContainer.new()
@@ -153,32 +120,26 @@ func _ready() -> void:
     _slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     pad.add_child(_slots)
 
-    # 아래: 상태 · 레디/시작
-    var bottom := UI.hbox(16)
-    left.add_child(bottom)
-    _status = UI.heading("", 18, UI.CREAM)
-    _status.add_theme_stylebox_override("normal", UI.box(UI.INK, 22, 18))
-    _status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    bottom.add_child(_status)
-    bottom.add_child(UI.spacer())
-    _ready_btn = UI.good_button("레디!")
-    _ready_btn.custom_minimum_size = Vector2(220, 52)
-    _ready_btn.add_theme_font_size_override("font_size", 26)
-    _ready_btn.pressed.connect(_on_ready_pressed)
-    bottom.add_child(_ready_btn)
-    _start_btn = UI.cta_button("게임 시작!")
-    _start_btn.custom_minimum_size = Vector2(240, 52)
-    _start_btn.add_theme_font_size_override("font_size", 26)
-    _start_btn.pressed.connect(func():
-        LoadingOverlay.open(get_tree(), "게임 시작 준비 중…")
-        Net.start_game())
-    bottom.add_child(_start_btn)
-
-    # ---- 오른쪽: 채팅만 (위아래 꽉)
+    # ---- 오른쪽: 위 = 상태·소리·나가기 / 가운데 = 채팅 / 아래 = 안내 글·레디(시작) 버튼
+    var right := UI.vbox(10)
+    right.custom_minimum_size.x = CHAT_W
+    root.add_child(right)
+    var rtop := UI.hbox(8)
+    rtop.alignment = BoxContainer.ALIGNMENT_END
+    right.add_child(rtop)
+    _state_badge_holder = UI.hbox(8)
+    _state_badge_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    rtop.add_child(_state_badge_holder)
+    var snd := UI.sound_button()
+    snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    rtop.add_child(snd)
+    var leave := UI.pill_button("방 나가기")
+    leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    leave.pressed.connect(func(): Net.leave_room())
+    rtop.add_child(leave)
     var chat_panel := PanelContainer.new()
-    chat_panel.custom_minimum_size.x = CHAT_W
     chat_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    root.add_child(chat_panel)
+    right.add_child(chat_panel)
     var cv := UI.vbox(10)
     chat_panel.add_child(cv)
     cv.add_child(UI.heading("채팅", 22))
@@ -194,6 +155,23 @@ func _ready() -> void:
     _chat_input.add_theme_font_size_override("font_size", 17)
     _chat_input.text_submitted.connect(_on_chat_submit)
     cv.add_child(_chat_input)
+    _status = UI.label("", 15, UI.CREAM)
+    _status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _status.add_theme_stylebox_override("normal", UI.box(UI.INK, 14, 14))
+    right.add_child(_status)
+    _ready_btn = UI.good_button("레디!")
+    _ready_btn.custom_minimum_size = Vector2(0, 54)
+    _ready_btn.add_theme_font_size_override("font_size", 26)
+    _ready_btn.pressed.connect(_on_ready_pressed)
+    right.add_child(_ready_btn)
+    _start_btn = UI.cta_button("게임 시작!")
+    _start_btn.custom_minimum_size = Vector2(0, 54)
+    _start_btn.add_theme_font_size_override("font_size", 26)
+    _start_btn.pressed.connect(func():
+        LoadingOverlay.open(get_tree(), "게임 시작 준비 중…")
+        Net.start_game())
+    right.add_child(_start_btn)
 
     # 게임 중 대기 오버레이
     _playing_overlay = ColorRect.new()
@@ -300,6 +278,7 @@ func _refresh(r: Dictionary) -> void:
                 ready_count += 1
         _status.text = "준비 %d / %d  ·  방장이 시작하면 게임이 열려요" % [ready_count, members.size()]
     _status.add_theme_color_override("font_color", UI.YELLOW if (host and reason == "") else UI.CREAM)
+    _status.visible = _status.text != ""
 
 
 func _my_entry(r: Dictionary) -> Dictionary:
@@ -325,9 +304,19 @@ func _build_settings(r: Dictionary, editable: bool) -> void:
         c.queue_free()
     for c in _mode_row.get_children():
         c.queue_free()
-    for i in Series.MAX_ROUNDS:
-        _rounds_box.add_child(_round_line(i, rg, editable))
-    _show_preview(String(rg[_focus_round]))
+    var n_items := rg.size() + (1 if editable and rg.size() < Series.MAX_ROUNDS else 0)
+    _rounds_box.custom_minimum_size.y = ACC_H
+    for i in n_items:
+        var wrap := MarginContainer.new()
+        if i < rg.size() and i == _focus_round:
+            wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+            wrap.add_child(_acc_open(i, rg, editable))
+        elif i < rg.size():
+            wrap.add_child(_acc_tab(i, Series.choice_name(String(rg[i])), false, String(rg[i])))
+        else:
+            wrap.add_child(_acc_tab(i, "라운드 추가", true))
+        _rounds_box.add_child(wrap)
+
     # 팀 · 인원 · 봇 (참가자 제목 옆, 작게)
     if editable:
         var tsel := _small_option()
@@ -373,68 +362,164 @@ func _mini_badge(text: String, color: Color) -> Control:
     return b
 
 
-## 라운드 한 줄 (높이 32 고정)
-func _round_line(i: int, rg: Array, editable: bool) -> Control:
-    var used := i < rg.size()
-    var focus := used and i == _focus_round
-    var line := PanelContainer.new()
-    line.custom_minimum_size.y = 31
-    line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    var bg := Color(1.0, 0.93, 0.7) if focus else (Color.WHITE if used else Color(1, 1, 1, 0.35))
-    var sb := UI.box(bg, 10, 8, UI.YELLOW.darkened(0.2) if focus else Color(UI.INK, 0.15 if used else 0.08), 2, 0)
+## 라운드 번호 알약 (접힌 칸·펼친 칸 같은 모양)
+func _round_pill(i: int, on: bool) -> Control:
+    var p := PanelContainer.new()
+    var sb := UI.box(UI.YELLOW if on else Color(UI.INK, 0.08), 10, 8)
     sb.content_margin_top = 1
-    sb.content_margin_bottom = 1
-    line.add_theme_stylebox_override("panel", sb)
-    var h := UI.hbox(8)
-    line.add_child(h)
-    var tag := UI.label("R%d" % (i + 1), 14, UI.INK if used else Color(UI.INK, 0.3))
-    tag.custom_minimum_size.x = 26
-    tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    h.add_child(tag)
-    if used:
-        var ri: int = i
-        line.mouse_filter = Control.MOUSE_FILTER_STOP
-        line.gui_input.connect(func(e):
-            if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-                _set_focus_round(ri))
-        if editable:
-            var o := _small_option()
-            o.custom_minimum_size = Vector2(0, 26)
-            o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-            o.add_theme_font_size_override("font_size", 14)
-            for m in GameRegistry.all():
-                o.add_item(m.display_name)
-            o.add_item("랜덤")
-            o.select(_choice_index(String(rg[i])))
-            o.pressed.connect(func(): _set_focus_round(ri))
-            o.item_selected.connect(func(idx):
-                _focus_round = ri
-                Net.update_settings({"round_game": [ri, _choice_at(idx)]}))
-            h.add_child(o)
-            if i == rg.size() - 1 and rg.size() > Series.MIN_ROUNDS:
-                var x := _tiny_button("×", "%d라운드 빼기" % (i + 1))
-                x.custom_minimum_size = Vector2(28, 26)
-                x.pressed.connect(func(): Net.update_settings({"rounds": rg.size() - 1}))
-                h.add_child(x)
+    sb.content_margin_bottom = 2
+    p.add_theme_stylebox_override("panel", sb)
+    var l := UI.label("R%d" % (i + 1), 13, UI.INK)
+    l.add_theme_font_override("font", UI.DISPLAY_FONT)
+    p.add_child(l)
+    p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    return p
+
+
+## 접힌 칸 (높이 고정, 위에서부터: R 번호 → 작은 썸네일 → 제목 한 줄). 제목 길이와 상관없이 R 번호 자리는 그대로
+##   add = '+ 라운드 추가' 칸 (같은 틀)
+func _acc_tab(i: int, title: String, add: bool, choice: String = "") -> Control:
+    var b := Button.new()
+    b.focus_mode = Control.FOCUS_NONE
+    b.custom_minimum_size = Vector2(ACC_TAB_W, ACC_H)
+    b.tooltip_text = ("%d라운드 추가" % (i + 1)) if add else ("R%d · %s" % [i + 1, title])
+    var line := Color(UI.TEAL, 0.55) if add else Color(UI.INK, 0.2)
+    for st in ["normal", "hover", "pressed"]:
+        var bg: Color
+        if add:
+            bg = Color(UI.TEAL, 0.08) if st == "normal" else Color(UI.TEAL, 0.18)
         else:
-            var l := UI.label(Series.choice_name(String(rg[i])), 15, UI.INK)
-            l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-            l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-            h.add_child(l)
-    elif editable and i == rg.size():
-        var add := _tiny_button("+ 라운드 추가", "%d라운드 추가" % (i + 1))
-        add.custom_minimum_size = Vector2(0, 26)
-        add.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        add.pressed.connect(func():
+            bg = Color.WHITE if st == "normal" else Color(1.0, 0.96, 0.86)
+        b.add_theme_stylebox_override(st, UI.box(bg, 12, 0, line if st == "normal" else (UI.TEAL if add else UI.YELLOW.darkened(0.2)), 2, 0))
+    var m := MarginContainer.new()
+    m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    for side in ["left", "right"]:
+        m.add_theme_constant_override("margin_" + side, 8)
+    m.add_theme_constant_override("margin_top", 7)
+    m.add_theme_constant_override("margin_bottom", 6)
+    b.add_child(m)
+    var v := UI.vbox(5)
+    v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.alignment = BoxContainer.ALIGNMENT_BEGIN
+    m.add_child(v)
+    if add:
+        v.add_child(_round_pill(i, false))
+        var plus := UI.label("+", 30, UI.TEAL.darkened(0.15))
+        plus.add_theme_font_override("font", UI.DISPLAY_FONT)
+        plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        plus.custom_minimum_size.y = 34
+        plus.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        v.add_child(plus)
+        var t := UI.label("라운드 추가", 12, UI.TEAL.darkened(0.3))
+        t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        v.add_child(t)
+        b.pressed.connect(func():
             _focus_round = i
             Net.update_settings({"rounds": i + 1}))
-        h.add_child(add)
+        return b
+    v.add_child(_round_pill(i, false))
+    # 작은 썸네일
+    var thumb_size := Vector2(ACC_TAB_W - 16, 38)
+    var th: Control
+    if choice == Series.RANDOM:
+        th = UI.image_card(null, thumb_size, UI.YELLOW, 8)
+        th.add_theme_stylebox_override("panel", UI.box(UI.YELLOW, 8, 0))       # 다른 썸네일처럼 테두리 없이
+        var q := UI.label("?", 22, UI.INK)
+        q.add_theme_font_override("font", UI.DISPLAY_FONT)
+        q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+        th.add_child(q)
     else:
-        var l := UI.label("—", 14, Color(UI.INK, 0.25))
-        l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-        h.add_child(l)
-    return line
+        var gm = GameRegistry.get_or_default(choice)
+        th = UI.image_card(gm.thumbnail(), thumb_size, gm.accent, 8)
+    th.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.add_child(th)
+    var t := UI.label(title, 12, UI.INK)
+    t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    t.clip_text = true
+    t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+    t.custom_minimum_size.x = ACC_TAB_W - 16
+    t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.add_child(t)
+    b.pressed.connect(func(): _set_focus_round(i))
+    return b
+
+
+## 펼친 칸: [R# 게임 ▼ ×] / [썸네일 칸] [설명 칸]
+func _acc_open(i: int, rg: Array, editable: bool) -> Control:
+    var choice := String(rg[i])
+    var panel := PanelContainer.new()
+    panel.custom_minimum_size.y = ACC_H
+    var sb := UI.box(Color(1.0, 0.96, 0.84), 12, 10, UI.YELLOW.darkened(0.2), 2, 3)
+    sb.content_margin_top = 7
+    sb.content_margin_bottom = 7
+    panel.add_theme_stylebox_override("panel", sb)
+    var v := UI.vbox(4)
+    panel.add_child(v)
+    var head := UI.hbox(8)
+    v.add_child(head)
+    var pill := _round_pill(i, true)
+    pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    head.add_child(pill)
+    if editable:
+        var o := _small_option()
+        o.custom_minimum_size = Vector2(0, 24)
+        o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        o.add_theme_font_size_override("font_size", 14)
+        for st in ["normal", "hover", "pressed", "focus"]:
+            (o.get_theme_stylebox(st) as StyleBoxFlat).content_margin_top = 1
+            (o.get_theme_stylebox(st) as StyleBoxFlat).content_margin_bottom = 1
+        for m in GameRegistry.all():
+            o.add_item(m.display_name)
+        o.add_item("랜덤")
+        o.select(_choice_index(choice))
+        o.item_selected.connect(func(idx): Net.update_settings({"round_game": [i, _choice_at(idx)]}))
+        head.add_child(o)
+        if i == rg.size() - 1 and rg.size() > Series.MIN_ROUNDS:
+            var x := _tiny_button("×", "%d라운드 빼기" % (i + 1))
+            x.custom_minimum_size = Vector2(26, 24)
+            x.pressed.connect(func():
+                _focus_round = maxi(i - 1, 0)
+                Net.update_settings({"rounds": rg.size() - 1}))
+            head.add_child(x)
+    else:
+        var l := UI.heading(Series.choice_name(choice), 16)
+        l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        head.add_child(l)
+    var body := UI.hbox(10)
+    body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    v.add_child(body)
+    # 이미지 칸
+    var img_size := Vector2(110, 62)
+    if choice == Series.RANDOM:
+        var card := UI.image_card(null, img_size, UI.YELLOW)
+        card.add_theme_stylebox_override("panel", UI.box(UI.YELLOW, 14, 0))
+        var q := UI.title("?", 36, UI.INK)
+        q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+        card.add_child(q)
+        body.add_child(card)
+    else:
+        var m = GameRegistry.get_or_default(choice)
+        body.add_child(UI.image_card(m.thumbnail(), img_size, m.accent))
+    # 설명 칸
+    var dp := PanelContainer.new()
+    dp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var dsb := UI.box(Color.WHITE, 10, 10, Color(UI.INK, 0.15), 2, 0)
+    dsb.content_margin_top = 3
+    dsb.content_margin_bottom = 3
+    dp.add_theme_stylebox_override("panel", dsb)
+    body.add_child(dp)
+    var d := UI.label("이 라운드는 시작할 때 게임을 무작위로 골라요" if choice == Series.RANDOM
+            else String(GameRegistry.get_or_default(choice).description), 12, UI.INK)
+    d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    d.custom_minimum_size.x = 120
+    d.max_lines_visible = 3
+    dp.add_child(d)
+    return panel
 
 
 func _set_focus_round(i: int) -> void:
@@ -443,27 +528,6 @@ func _set_focus_round(i: int) -> void:
     _focus_round = i
     _last_settings_key = ""
     _refresh(Net.room)
-
-
-## 오른쪽: 고른 라운드 게임 썸네일 + 이름 + 소개 (2줄)
-func _show_preview(choice: String) -> void:
-    for c in _preview_img.get_children():
-        c.queue_free()
-    var size_v := Vector2(220, 112)
-    if choice == Series.RANDOM:
-        var card := UI.image_card(null, size_v, UI.YELLOW)
-        var q := UI.title("?", 64, UI.INK)
-        q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-        q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-        card.add_child(q)
-        _preview_img.add_child(card)
-        _preview_name.text = "R%d · 랜덤" % (_focus_round + 1)
-        _preview_desc.text = "이 라운드는 시작할 때 게임을 무작위로 골라요"
-    else:
-        var m = GameRegistry.get_or_default(choice)
-        _preview_img.add_child(UI.image_card(m.thumbnail(), size_v, m.accent))
-        _preview_name.text = "R%d · %s" % [_focus_round + 1, m.display_name]
-        _preview_desc.text = m.description
 
 
 func _choice_at(idx: int) -> String:
