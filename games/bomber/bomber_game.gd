@@ -108,8 +108,7 @@ var _col_bodies := {}             ## 칸 -> StaticBody3D (블록 기둥 충돌)
 var _block_mm: Array = []         ## [층][색 0/1] -> MultiMeshInstance3D
 var _item_nodes := {}
 var _aim: Node3D                  ## 내가 던질 때 떨어질 자리 표시
-var _aim_zone: Node3D             ## 그때 터질 범위 (노란 칸 타일)
-var _aim_key := Vector2i(-1, -1)
+var _aim_arrow: Node3D            ## 떨어질 칸 위에서 아래를 가리키는 큰 화살표
 var _mat_bomb: Material
 var _mat_fuse: Material
 var _mat_spark: StandardMaterial3D
@@ -255,20 +254,67 @@ func _build_board() -> void:
         var sgn := -1.0 if i % 2 == 0 else 1.0
         var by := floor_y - FLOOR_LIFT + (FLOOR_LIFT + 0.2) * 0.5 - 0.1
         band.global_position = Vector3(0, by, sgn * g.y) if horiz else Vector3(sgn * g.x, by, 0)
-    # 던질 자리 표시
+    # 던질 자리 표시: 떨어질 칸 (하늘색 칠 + 굵은 테두리) + 그 위에서 아래를 가리키는 큰 하늘색 화살표 (남색 외곽선)
     _aim = Node3D.new()
     add_child(_aim)
-    var ring := MeshInstance3D.new()
-    var tm := TorusMesh.new()
-    tm.inner_radius = 0.7
-    tm.outer_radius = 0.9
-    ring.mesh = tm
     var am := StandardMaterial3D.new()
     am.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    am.albedo_color = Color(1.0, 0.95, 0.3)
-    am.no_depth_test = true
-    ring.material_override = am
-    _aim.add_child(ring)
+    am.albedo_color = Color(0.3, 0.9, 1.0)          # 하늘색: 노란 블록·빨간 범위와 다른 색
+    # 진한 남색 외곽선: 같은 모양을 조금 키워 뒷면만 그림 (어느 바닥 색에서도 또렷하게)
+    var dark := StandardMaterial3D.new()
+    dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    dark.albedo_color = Color(0.12, 0.16, 0.26)
+    dark.cull_mode = BaseMaterial3D.CULL_FRONT
+    dark.grow = true
+    dark.grow_amount = 0.07
+    for edge in 4:
+        for layer in 2:                       # 바깥 진한 테두리 + 안쪽 노란 선
+            var bar := MeshInstance3D.new()
+            var bm := BoxMesh.new()
+            var w := 0.34 if layer == 0 else 0.2
+            var blen := T + (0.14 if layer == 0 else 0.0)
+            bm.size = Vector3(blen, 0.06, w) if edge < 2 else Vector3(w, 0.06, blen)
+            bar.mesh = bm
+            bar.material_override = dark if layer == 0 else am
+            bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            var sgn := -1.0 if edge % 2 == 0 else 1.0
+            bar.position = Vector3(0, 0.03, sgn * (T * 0.5 - 0.1)) if edge < 2 else Vector3(sgn * (T * 0.5 - 0.1), 0.03, 0)
+            _aim.add_child(bar)
+    # 칸 안 옅은 하늘색 칠
+    var fill := MeshInstance3D.new()
+    var fpm := PlaneMesh.new()
+    fpm.size = Vector2(T - 0.3, T - 0.3)
+    fill.mesh = fpm
+    var fm := StandardMaterial3D.new()
+    fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    fm.albedo_color = Color(0.3, 0.9, 1.0, 0.45)
+    fill.material_override = fm
+    fill.position.y = 0.04
+    fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    _aim.add_child(fill)
+    _aim_arrow = Node3D.new()
+    _aim.add_child(_aim_arrow)
+    for layer in 2:                           # 외곽선 + 노란 몸
+        var grow := 0.0
+        var shaft := MeshInstance3D.new()
+        var cm := CylinderMesh.new()
+        cm.top_radius = 0.2 + grow
+        cm.bottom_radius = 0.2 + grow
+        cm.height = 1.1 + grow
+        shaft.mesh = cm
+        shaft.material_override = dark if layer == 0 else am
+        shaft.position.y = 1.35
+        _aim_arrow.add_child(shaft)
+        var head := MeshInstance3D.new()
+        var hm := CylinderMesh.new()
+        hm.top_radius = 0.62 + grow
+        hm.bottom_radius = 0.0
+        hm.height = 0.8 + grow
+        head.mesh = hm
+        head.material_override = dark if layer == 0 else am
+        head.position.y = 0.42 - grow * 0.5
+        _aim_arrow.add_child(head)
     _aim.visible = false
 
 
@@ -1634,9 +1680,7 @@ func _process(delta: float) -> void:
         if t < float(b.t_land):
             if zone != null and is_instance_valid(zone):
                 _place_zone(zone, zc, 0.35, 0.7)          # 날아가는 중: 떨어질 범위를 옅게
-            vis.rotation.x += delta * 8.0
-            continue
-        vis.rotation.x = lerpf(vis.rotation.x, 0.0, 1.0 - exp(-10.0 * delta))
+            continue                                     # 날아가는 동안 돌지 않고 반듯하게 (헷갈리지 않게)
         if not b.landed:
             b.landed = true
             Sfx.play_at("kick", p, self, -6.0)
@@ -1669,19 +1713,8 @@ func _process(delta: float) -> void:
             var p := board.center(c)
             var y := top_y(c) + 0.08 if board.height(c) > 0 else floor_y + 0.08
             _aim.global_position = Vector3(p.x, y, p.z)
-            _aim.scale = Vector3.ONE * (1.0 + 0.08 * sin(Time.get_ticks_msec() * 0.012))
-        # 터질 범위 (칸 타일, 노란색): 불꽃·던지는 방향에 맞춰 다시 만듦
-        var key := Vector2i(stat(human.slot, 1), Board.skew_of(human.facing())) if human else Vector2i.ZERO
-        if show and (_aim_zone == null or key != _aim_key):
-            if _aim_zone:
-                _aim_zone.queue_free()
-            _aim_zone = _make_zone(key.x, key.y, ZONE_AIM)
-            _aim_key = key
-        if _aim_zone:
-            if show:
-                _place_zone(_aim_zone, aim_cell(human, human.get_charge_ratio()), 0.3, 0.85)
-            else:
-                _aim_zone.visible = false
+            # 화살표: 칸 바로 위에서 위아래로 통통 (끝이 칸을 정확히 가리킴)
+            _aim_arrow.position.y = 0.15 + 0.35 * absf(sin(Time.get_ticks_msec() * 0.006))
 
 
 ## 폭탄이 바로 옆(터질 범위 안)에 떨어지면 그 캐릭터가 "헉!" (던진 사람 빼고)

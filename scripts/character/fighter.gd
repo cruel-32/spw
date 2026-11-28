@@ -1514,7 +1514,7 @@ func _update_charge_aura() -> void:
 func _update_arrow() -> void:
     _update_charge_aura()
     # 돌진 거리 화살표는 내 캐릭터에만 (상대에겐 차징 중이라는 것만 보이고 방향·거리는 안 보임)
-    arrow.visible = charging and is_human and not remote
+    arrow.visible = charging and is_human and not remote and not throw_mode   # 던지기 게임은 떨어질 칸 화살표로 따로 보여 줌
     if not arrow.visible:
         return
     var c := get_charge_ratio()
