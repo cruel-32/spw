@@ -230,6 +230,16 @@ func facing() -> Vector3:
     return f.normalized()
 
 
+## 던질 방향: 사람이 던지기 모드(크레이지 봄버)로 차징 중이면 카메라가 보는 수평 방향, 아니면 몸이 보는 방향
+func aim_dir() -> Vector3:
+    if throw_mode and is_human and pitch_pivot != null:
+        var f := -_camera_basis().z
+        f.y = 0.0
+        if f.length() > 0.01:
+            return f.normalized()
+    return facing()
+
+
 func get_charge_ratio() -> float:
     if not charging:
         return 0.0
@@ -962,6 +972,8 @@ func _physics_process(delta: float) -> void:
     # 돌진·밀치기 직후 정지 중이나 경직 중엔 돌지 않음 → 상대가 바라보는 방향을 보고 수를 읽을 수 있음
     if controllable and lock_timer <= 0.0:
         var look := intent_face if intent_face.length() > 0.01 else intent_move
+        if throw_mode and is_human and charging and charge_time >= tap_threshold:
+            look = aim_dir()           # 던지기 차징 중엔 이동 방향과 상관없이 카메라가 보는 쪽으로 몸을 돌림
         look.y = 0.0
         if look.length() > 0.01:
             var yaw := atan2(-look.x, -look.z)

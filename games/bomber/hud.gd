@@ -103,8 +103,7 @@ func _process(delta: float) -> void:
     var bottom := scr.y - (250.0 if _touch else 70.0)
     if human and not human.dead and game.state != PartyGame.State.ENDED:
         var s := human.slot
-        var sz := 4 if game.stat(s, 1) >= 2 else 3
-        _stats.text = "💣 폭탄 %d   🔥 범위 %d×%d   ⚡ 속도 %d   ⏱ 쿨타임 %.2f초" % [game.stat(s, 0), sz, sz, game.stat(s, 2), game.throw_cooldown(human)]
+        _stats.text = "💣 폭탄 %d   🔥 범위 %.1fm   ⚡ 속도 %d   ⏱ 쿨타임 %.2f초" % [game.stat(s, 0), game.Phys.blast_radius(game.stat(s, 1)), game.stat(s, 2), game.throw_cooldown(human)]
         _stats.visible = true
         _place_centered(_stats, bottom - 104.0)
         # 던지기 막대 글자 (돌피하기처럼): 쿨타임 남은 시간 / 차징 / 준비
@@ -215,12 +214,11 @@ func _draw_minimap() -> void:
     var now: float = game.net_now()
     for fl in game.flames:
         if now < float(fl.t1):
-            for i in fl.cells:
-                var c: Vector2i = b.cell(int(i))
-                draw_rect(Rect2(origin + Vector2(c) * cell, Vector2(cell - 1, cell - 1)), Color(1.0, 0.92, 0.25))
+            var fp: Vector3 = fl.p
+            draw_circle(origin + Vector2((fp.x - b.x0) / b.TILE, (fp.z - b.z0) / b.TILE) * cell, float(fl.r) / b.TILE * cell, Color(1.0, 0.92, 0.25, 0.85))
     for id in game.bombs:
-        var c: Vector2i = b.cell(int(game.bombs[id].cell))
-        draw_circle(origin + (Vector2(c) + Vector2(0.5, 0.5)) * cell, cell * 0.4, Color(0.1, 0.1, 0.12))
+        var bp: Vector3 = game.bombs[id].s.p
+        draw_circle(origin + Vector2((bp.x - b.x0) / b.TILE, (bp.z - b.z0) / b.TILE) * cell, cell * 0.4, Color(0.1, 0.1, 0.12))
     for f: Fighter in game.fighters:
         if f.dead:
             continue
