@@ -58,6 +58,7 @@ func _ready() -> void:
     if Net.is_server:
         return
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    preload("res://scripts/core/settings.gd").ensure()     # 옵션(키·소리 크기) 저장해 둔 값 반영
     set_anchors_preset(Control.PRESET_FULL_RECT)
     theme = UI.make_theme()
 

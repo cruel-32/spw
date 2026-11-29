@@ -41,7 +41,7 @@ func _ready() -> void:
     var news := NewsUI.new()
     news.app = app
     top.add_child(news.news_button)
-    top.add_child(UI.sound_button())
+    top.add_child(UI.options_button())
     var help_btn := UI.pill_button("조작법", UI.YELLOW, UI.INK)
     help_btn.pressed.connect(_show_help)
     top.add_child(help_btn)
@@ -273,7 +273,7 @@ const HELP_PAGES := [
     ["공통", [
         ["시점", "오른쪽 위 시점 버튼 (PC 는 V 키): 기본 시점 → 넓은 시점 → 전체 시점(휠로 끝까지 민 거리)"],
         ["확대", "마우스 휠로 카메라를 당기거나 밀어요"],
-        ["메뉴", "Esc = 마우스 커서 보이기. 오른쪽 위에서 소리 켜고 끄기 · 다시 하기 · 나가기"],
+        ["메뉴", "Esc = 마우스 커서 보이기. 오른쪽 위 옵션 = 시점 감도·키 설정·소리 크기 (저장하면 다음에도 유지) · 다시 하기 · 나가기"],
     ]],
 ]
 
@@ -289,7 +289,7 @@ func _build_help() -> void:
     var title := UI.heading("조작법", 30)
     title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     top.add_child(title)
-    var x := UI.pill_button("✕", UI.RED)
+    var x := UI.pill_button("×", UI.RED)
     x.focus_mode = Control.FOCUS_NONE
     x.pressed.connect(func(): _help.visible = false)
     top.add_child(x)

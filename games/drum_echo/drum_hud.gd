@@ -9,6 +9,7 @@ const SeriesPanel := preload("res://scripts/ui/series_panel.gd")
 const LOOK_AHEAD := 2.2             ## 노트 길에 보이는 앞쪽 시간(초)
 const LOOK_BACK := 0.6
 const DrumGame := preload("res://games/drum_echo/drum_game.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 const DON := DrumGame.DON_COLOR
 const KA := DrumGame.KA_COLOR
 const FEVER := DrumGame.FEVER_COLOR
@@ -71,7 +72,7 @@ func _build_menu_bar() -> void:
     _view_btn.focus_mode = Control.FOCUS_NONE
     _view_btn.pressed.connect(func(): _view_btn.text = game.cycle_view())
     bar.add_child(_view_btn)
-    bar.add_child(UI.sound_button())
+    bar.add_child(UI.options_button())
     if not game.is_online_match():
         var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)
         again.pressed.connect(func(): game.restart_offline())
@@ -404,8 +405,8 @@ func _capsule(x0: float, x1: float, y: float, rad: float, r: Rect2, fill: Color,
 # ---------------------------------------------------------------- 남은 개수(칩)
 
 
-## V 키 = 시점 버튼
+## 시점 키(기본 V, 옵션에서 바꿈) = 시점 버튼
 func _unhandled_key_input(event: InputEvent) -> void:
     var k := event as InputEventKey
-    if k and k.pressed and not k.echo and k.keycode == KEY_V and _view_btn:
+    if k and k.is_action_pressed(&"view_cycle") and not k.echo and _view_btn and not Settings.popup_open:
         _view_btn.text = game.cycle_view()

@@ -71,6 +71,7 @@ func _ready() -> void:
 
 # ---------------------------------------------------------------- 입력
 func _setup_input() -> void:
+	preload("res://scripts/core/settings.gd").ensure()     # 옵션의 키 설정·소리 크기 (저장해 둔 값) 먼저
 	_add_key_action(&"move_forward", [KEY_W, KEY_UP])
 	_add_key_action(&"move_back", [KEY_S, KEY_DOWN])
 	_add_key_action(&"move_left", [KEY_A, KEY_LEFT])

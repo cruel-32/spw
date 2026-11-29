@@ -347,7 +347,7 @@ func _build_menu_bar() -> void:
         if h:
             h.cycle_view())
     bar.add_child(_view_btn)
-    bar.add_child(UI.sound_button())
+    bar.add_child(UI.options_button())
     if not game.is_online_match():
         var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)
         again.pressed.connect(func(): game.restart_offline())

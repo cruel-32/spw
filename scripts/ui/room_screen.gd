@@ -130,7 +130,7 @@ func _ready() -> void:
     _state_badge_holder = UI.hbox(8)
     _state_badge_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     rtop.add_child(_state_badge_holder)
-    var snd := UI.sound_button()
+    var snd := UI.options_button()
     snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     rtop.add_child(snd)
     var leave := UI.pill_button("방 나가기")

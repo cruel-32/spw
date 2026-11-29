@@ -1,9 +1,9 @@
 extends "res://games/rock_dodge/hud.gd"
 ## 크레이지 봄버 화면
-##   위: 남은 시간·생존 / 가운데: 카운트다운·결과 / 아래: 내 폭탄·불꽃·신발 개수, 유령이면 던지기 안내
+##   위: 남은 시간·생존 / 왼쪽 위 작은 칸: 내 폭탄·범위·속도·쿨타임 (그림 아이콘) / 가운데: 카운트다운·결과 / 아래: 던지기 막대, 유령이면 던지기 안내
 ##   오른쪽 위 메뉴·결과 버튼은 돌피하기 화면 것을 그대로 씀. 탈락해도 관전 대신 유령으로 계속 참여
 
-var _stats: Label
+var _stats: StatBox
 var _ghost: Label
 var _cool: Label                   ## 던지기 막대 위 글자: 쿨타임 0.5초 / 차징 / 던지기 준비
 
@@ -30,17 +30,16 @@ func _ready() -> void:
     _center.add_theme_constant_override("outline_size", 16)
     _sub = _make_label(22, true)
     _status_label = _make_label(20, true)
-    _stats = _make_label(26, true)
-    _stats.add_theme_constant_override("outline_size", 0)
-    _stats.add_theme_color_override("font_color", UI.CREAM)
-    _stats.add_theme_stylebox_override("normal", UI.box(UI.INK, 18, 12, UI.INK, 0, 4))
+    _stats = StatBox.new()
+    _stats.position = Vector2(22, 54)
+    add_child(_stats)
     _ghost = _make_label(22, true)
     _cool = _make_label(20, true)
     _cool.add_theme_constant_override("outline_size", 0)
     _cool.add_theme_stylebox_override("normal", UI.box(UI.INK, 12, 2, UI.INK, 0, 4))
     for i in 5:
         var l := _make_label(18)
-        l.position = Vector2(22, 62 + i * 30)
+        l.position = Vector2(22, 54 + StatBox.H + 14 + i * 30)
         _feed_labels.append(l)
 
 
@@ -58,7 +57,7 @@ func _process(delta: float) -> void:
     var scr := _screen()
     var left: float = maxf(game.TIME_LIMIT - game.elapsed, 0.0) if game.state == PartyGame.State.PLAYING else game.TIME_LIMIT
     var alive: int = game.alive_fighters().size()
-    _top.text = "⏱ %d:%02d     생존 %d / %d" % [int(ceil(left)) / 60, int(ceil(left)) % 60, alive, game.fighters.size()]
+    _top.text = "%d:%02d     생존 %d / %d" % [int(ceil(left)) / 60, int(ceil(left)) % 60, alive, game.fighters.size()]
     if int(game.teams) >= 2:
         var parts := PackedStringArray()
         for t in int(game.teams):
@@ -103,9 +102,9 @@ func _process(delta: float) -> void:
     var bottom := scr.y - (250.0 if _touch else 70.0)
     if human and not human.dead and game.state != PartyGame.State.ENDED:
         var s := human.slot
-        _stats.text = "💣 폭탄 %d   🔥 범위 %.1fm   ⚡ 속도 %d   ⏱ 쿨타임 %.2f초" % [game.stat(s, 0), game.Phys.blast_radius(game.stat(s, 1)), game.stat(s, 2), game.throw_cooldown(human)]
+        _stats.set_values(["폭탄 %d" % game.stat(s, 0), "범위 %.1fm" % game.Phys.blast_radius(game.stat(s, 1)),
+                "속도 %d" % game.stat(s, 2), "쿨 %.2f초" % game.throw_cooldown(human)])
         _stats.visible = true
-        _place_centered(_stats, bottom - 104.0)
         # 던지기 막대 글자 (돌피하기처럼): 쿨타임 남은 시간 / 차징 / 준비
         var col := UI.TEAL
         if human.cooldown_timer > 0.0:
@@ -128,7 +127,7 @@ func _process(delta: float) -> void:
     if human and human.dead and game.ghosts.has(human.slot) and game.state == PartyGame.State.PLAYING:
         var cd: float = game.ghost_cooldown_left(human.slot)
         var key := "던지기 버튼" if _touch else "좌클릭/E"
-        _ghost.text = "👻 유령: 이동으로 테두리를 돌고 %s로 폭탄 던지기 — %s" % [key, ("%.1f초 뒤 다시 던질 수 있어요" % cd) if cd > 0.0 else "지금 던질 수 있어요!"]
+        _ghost.text = "유령: 이동으로 테두리를 돌고 %s로 폭탄 던지기 — %s" % [key, ("%.1f초 뒤 다시 던질 수 있어요" % cd) if cd > 0.0 else "지금 던질 수 있어요!"]
         _ghost.add_theme_color_override("font_color", UI.CREAM if cd > 0.0 else UI.YELLOW)
         _ghost.visible = true
         _place_centered(_ghost, bottom)
@@ -246,3 +245,49 @@ func _play_sounds(center: String, human: Fighter) -> void:
             Sfx.play("whistle")
     _last_c = center
     _last_s = game.state
+
+
+## 왼쪽 위 작은 능력치 칸: 그림 아이콘(폭탄·불꽃·속도·시계) + 값. 글꼴에 없는 이모지 대신 직접 그림
+class StatBox extends Control:
+    const W := 150.0
+    const H := 116.0
+    const ROW := 26.0
+    var _vals: Array = ["", "", "", ""]
+
+    func _init() -> void:
+        mouse_filter = Control.MOUSE_FILTER_IGNORE
+        size = Vector2(W, H)
+        custom_minimum_size = size
+
+    func set_values(v: Array) -> void:
+        if v != _vals:
+            _vals = v
+            queue_redraw()
+
+    func _draw() -> void:
+        draw_style_box(UI.box(Color(UI.INK, 0.82), 12, 0), Rect2(Vector2.ZERO, size))
+        var font := get_theme_default_font()
+        for i in 4:
+            var c := Vector2(20, 18 + i * ROW)
+            match i:
+                0:      # 폭탄: 검은 공 + 심지 + 불똥
+                    draw_circle(c + Vector2(0, 2), 7.5, Color(0.12, 0.12, 0.16))
+                    draw_circle(c + Vector2(-2.5, -0.5), 2.2, Color(1, 1, 1, 0.35))
+                    draw_line(c + Vector2(4, -4), c + Vector2(7, -8), Color(0.75, 0.6, 0.4), 2.0)
+                    draw_circle(c + Vector2(7.5, -8.5), 2.4, UI.YELLOW)
+                1:      # 불꽃: 주황 물방울 + 노란 속
+                    var pts := PackedVector2Array([c + Vector2(0, -9)])
+                    for k in 13:
+                        var a := -0.15 * PI + 1.3 * PI * k / 12.0      # 아래쪽 둥근 부분
+                        pts.append(c + Vector2(cos(a), sin(a)) * 6.5 + Vector2(0, 2))
+                    draw_colored_polygon(pts, Color(1.0, 0.45, 0.1))
+                    draw_circle(c + Vector2(0, 3), 3.4, Color(1.0, 0.85, 0.3))
+                2:      # 속도: 하늘색 겹화살
+                    for k in 2:
+                        var o := c + Vector2(-5 + k * 6, 0)
+                        draw_polyline(PackedVector2Array([o + Vector2(-3, -6), o + Vector2(3, 0), o + Vector2(-3, 6)]), Color(0.45, 0.85, 1.0), 3.0)
+                3:      # 쿨타임: 초록 시계
+                    draw_arc(c, 7.5, 0, TAU, 20, Color(0.45, 0.9, 0.5), 2.5)
+                    draw_line(c, c + Vector2(0, -5), Color(0.45, 0.9, 0.5), 2.0)
+                    draw_line(c, c + Vector2(4, 0), Color(0.45, 0.9, 0.5), 2.0)
+            draw_string(font, Vector2(36, 24 + i * ROW), String(_vals[i]), HORIZONTAL_ALIGNMENT_LEFT, W - 42, 16, UI.CREAM)

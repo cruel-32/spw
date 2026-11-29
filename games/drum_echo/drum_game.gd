@@ -32,6 +32,7 @@ const BOT_COLORS := Fighter.SLOT_COLORS
 const SND := {"don": preload("res://audio/drum/don.wav"), "ka": preload("res://audio/drum/ka.wav"),
         "cue": preload("res://audio/drum/cue.wav"), "miss": preload("res://audio/drum/miss.wav")}
 const MaskedHost := preload("res://scripts/world/masked_host.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 ## 북 색: 팀 색(빨강·파랑·초록·노랑)과 헷갈리지 않게 주황(둥)·보라(딱)
 const DON_COLOR := Color(0.96, 0.56, 0.16)
 const KA_COLOR := Color(0.60, 0.36, 0.86)
@@ -539,17 +540,16 @@ func is_responder(_slot: int, _turn: int) -> bool:
 
 
 # ================================================================ 입력
-## PC·웹: Space = 둥, Enter = 딱 (F·J 도 됨). 버튼보다 먼저 받아서 Space·Enter 가 화면 버튼을 누르지 않게 한다
+## PC·웹: 둥 = F·Space, 딱 = J·Enter (F·J 는 옵션에서 바꿈). 버튼보다 먼저 받아서 Space·Enter 가 화면 버튼을 누르지 않게 한다
 func _input(event: InputEvent) -> void:
     var key := event as InputEventKey
-    if key == null or key.echo:
+    if key == null or key.echo or Settings.popup_open:
         return
     var lane := -1
-    match key.physical_keycode:
-        KEY_SPACE, KEY_F:
-            lane = 0
-        KEY_ENTER, KEY_KP_ENTER, KEY_J:
-            lane = 1
+    if key.is_action(&"drum_don"):
+        lane = 0
+    elif key.is_action(&"drum_ka"):
+        lane = 1
     if lane < 0:
         return
     get_viewport().set_input_as_handled()

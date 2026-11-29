@@ -16,6 +16,7 @@ const Toon := preload("res://scripts/world/toon.gd")
 const Procedural := preload("res://scripts/world/procedural.gd")
 const SHIELD_SHADER := preload("res://shaders/shield.gdshader")
 const NAME_FONT := preload("res://fonts/Jua-Regular.ttf")
+const Settings := preload("res://scripts/core/settings.gd")
 
 @export_group("Move")
 @export var move_speed := 6.0
@@ -44,7 +45,7 @@ const NAME_FONT := preload("res://fonts/Jua-Regular.ttf")
 @export var display_name := "Bot"
 @export var is_human := false
 @export var look := -1                 # 외형 번호 (머리 모양·피부색). -1 이면 slot 을 씀
-@export var mouse_sensitivity := 0.0025
+@export var mouse_sensitivity := 0.0025   ## (안 씀: 감도는 옵션 Settings.mouse_sensitivity())
 
 ## 슬롯(참가 순서)별 몸 색 — 게임 안 캐릭터와 대기룸 초상화(ui/portraits/slot_N.png)가 같은 색을 쓴다
 ## 팀전 이름표 색 (scripts/core/teams.gd 의 팀 색과 같은 순서, 조금 밝게)
@@ -801,7 +802,7 @@ func _unhandled_input(event: InputEvent) -> void:
         return      # 터치 기기: 시점·버튼은 TouchControls 가 처리 (터치가 흉내 낸 마우스 입력은 무시)
     if event is InputEventMouseMotion and captured:
         var motion := event as InputEventMouseMotion
-        apply_look(motion.relative * mouse_sensitivity)
+        apply_look(motion.relative * Settings.mouse_sensitivity())
     elif event is InputEventMouseButton and event.pressed:
         var mb := event as InputEventMouseButton
         if not captured and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -811,7 +812,7 @@ func _unhandled_input(event: InputEvent) -> void:
             spring_arm.spring_length = clampf(spring_arm.spring_length - _wheel_step(), cam_min_len, cam_max_len)
         elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
             spring_arm.spring_length = clampf(spring_arm.spring_length + _wheel_step(), cam_min_len, cam_max_len)
-    elif event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_V:
+    elif event is InputEventKey and event.is_action_pressed(&"view_cycle") and not event.is_echo():
         cycle_view()
     elif event.is_action_pressed(&"ui_cancel"):
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -868,6 +869,8 @@ static func touch_device() -> bool:
 func apply_look(delta_rad: Vector2) -> void:
     if pitch_pivot == null:
         return
+    if Settings.get_b("invert_y"):
+        delta_rad.y = -delta_rad.y     # 옵션: 위아래 시점 반전
     # 마우스·터치는 카메라만 돌린다. 캐릭터는 이동(방향키) 방향을 바라본다
     pitch_pivot.rotation.y -= delta_rad.x
     pitch_pivot.rotation.x = clampf(pitch_pivot.rotation.x - delta_rad.y,
@@ -892,6 +895,13 @@ func _turn_body_to(yaw: float, weight: float) -> void:
 
 
 func _read_human_input() -> void:
+    if Settings.popup_open:
+        # 옵션 창이 떠 있는 동안은 조작하지 않음 (창 버튼 클릭·키 설정 입력이 캐릭터를 움직이지 않게)
+        intent_move = Vector3.ZERO
+        intent_jump = false
+        intent_charge = false
+        touch_jump = false
+        return
     if touch_mode:
         var tv := touch_move
         var td := _camera_basis() * Vector3(tv.x, 0.0, tv.y)
@@ -1029,8 +1039,9 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
     _check_cheer()
     if camera:
-        camera.h_offset = randf_range(-1.0, 1.0) * shake * 0.15
-        camera.v_offset = randf_range(-1.0, 1.0) * shake * 0.15
+        var sk := shake if Settings.get_b("shake") else 0.0     # 옵션: 화면 흔들림 끄기
+        camera.h_offset = randf_range(-1.0, 1.0) * sk * 0.15
+        camera.v_offset = randf_range(-1.0, 1.0) * sk * 0.15
     if pitch_pivot and pitch_pivot.top_level:
         # 관전: 카메라 받침대가 다른 캐릭터를 부드럽게 따라간다 (시점 회전은 그대로 내 마우스·터치)
         var who: Node3D = spectating if is_instance_valid(spectating) else self

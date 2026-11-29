@@ -89,6 +89,20 @@ static func _link_font_fallbacks() -> void:
         f.fallbacks = [BODY_FONT]
 
 
+## 동그라미 그림 (밀대 손잡이): 안 색 + 테두리
+static func _circle_tex(px: int, fill: Color, edge: Color) -> ImageTexture:
+    var img := Image.create(px, px, false, Image.FORMAT_RGBA8)
+    var r := px * 0.5
+    for y in px:
+        for x in px:
+            var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
+            if d <= r - 0.5:
+                var c := edge if d > r - 4.0 else fill
+                c.a = clampf(r - 0.5 - d + 0.5, 0.0, 1.0)
+                img.set_pixel(x, y, c)
+    return ImageTexture.create_from_image(img)
+
+
 static func make_theme() -> Theme:
     _link_font_fallbacks()
     var t := Theme.new()
@@ -140,6 +154,22 @@ static func make_theme() -> Theme:
     t.set_color("font_hover_pressed_color", "CheckBox", TEXT)
     for st in ["normal", "hover", "pressed", "focus", "hover_pressed", "disabled"]:
         t.set_stylebox(st, "CheckBox", StyleBoxEmpty.new())
+
+    # 밀대 (옵션 창 감도·소리 크기)
+    var track := box(Color(INK, 0.16), 8, 0)
+    track.content_margin_top = 5
+    track.content_margin_bottom = 5
+    t.set_stylebox("slider", "HSlider", track)
+    var fill := box(TEAL, 8, 0)
+    fill.content_margin_top = 5
+    fill.content_margin_bottom = 5
+    t.set_stylebox("grabber_area", "HSlider", fill)
+    t.set_stylebox("grabber_area_highlight", "HSlider", fill)
+    var knob := _circle_tex(30, CREAM, INK)
+    t.set_icon("grabber", "HSlider", knob)
+    t.set_icon("grabber_highlight", "HSlider", _circle_tex(30, Color.WHITE, TEAL))
+    t.set_icon("grabber_disabled", "HSlider", knob)
+    t.set_icon("tick", "HSlider", ImageTexture.new())
 
     t.set_color("default_color", "RichTextLabel", TEXT)
     t.set_stylebox("normal", "RichTextLabel", box(Color.WHITE, 14, 12, Color(INK, 0.25), 2))
@@ -193,6 +223,14 @@ static func plain_button(text: String) -> Button:
 
 
 ## 소리 켜기/끄기 알약 버튼 (누르면 글자도 바뀜). 설정은 저장된다
+## 옵션 버튼 (모든 화면 공통): 누르면 옵션 창 (감도·키 설정·소리·화면)
+static func options_button() -> Button:
+    var b := pill_button("옵션", BLUE)
+    b.focus_mode = Control.FOCUS_NONE
+    b.pressed.connect(func(): load("res://scripts/ui/options_popup.gd").open(b))
+    return b
+
+
 static func sound_button() -> Button:
     var b := pill_button("", BLUE)
     var refresh := func(): b.text = "소리 켬" if Sfx.enabled else "소리 끔"

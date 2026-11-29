@@ -11,11 +11,11 @@ extends Control
 ##    기준으로 계산돼 크게 튀는 경우가 있어, 그 값을 쓰지 않는다)
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 
 const STICK_RADIUS := 80.0
 const KNOB_RADIUS := 34.0
 const DEAD_ZONE := 0.15
-const LOOK_SENSITIVITY := 0.0045
 const BUTTON_LOOK_SLOP := 10.0      # 버튼 손가락이 이만큼(px) 움직여야 시점 회전 시작 (누를 때 떨림 무시)
 const MAX_LOOK_STEP := 90.0         # 한 번의 드래그 이벤트에서 인정하는 최대 이동(px) — 튀는 값 방지
 
@@ -97,7 +97,7 @@ func _input(event: InputEvent) -> void:
 func _look(delta_px: Vector2) -> void:
     if delta_px.length() > MAX_LOOK_STEP:
         delta_px = delta_px.normalized() * MAX_LOOK_STEP
-    fighter.apply_look(delta_px * LOOK_SENSITIVITY)
+    fighter.apply_look(delta_px * Settings.touch_sensitivity())
 
 
 func _on_touch_down(index: int, pos: Vector2) -> void:
