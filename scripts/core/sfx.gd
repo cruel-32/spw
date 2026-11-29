@@ -24,6 +24,10 @@ const MIX := {
     "pickup_cooldown": [-4.0, 0.0], "pickup_glove": [-4.0, 0.0], "shield_on": [-4.0, 0.0],
     "shield_off": [-6.0, 0.0], "ready_ping": [-12.0, 0.0], "wind": [-10.0, 0.08],
     # 크레이지 봄버 (tools/audio/gen_bomber.py)
+    # 꽈당 레이스 (tools/audio/gen_race.py)
+    "race_whoosh": [-9.0, 0.1], "race_punch": [-6.0, 0.08], "race_slam": [-6.0, 0.05], "race_cannon": [-7.0, 0.08],
+    "race_boing": [-6.0, 0.06], "race_roll": [-9.0, 0.08], "race_tick": [-14.0, 0.05], "race_splash": [-5.0, 0.08],
+    "race_check": [-6.0, 0.0], "race_finish": [-3.0, 0.0], "race_firework": [-6.0, 0.1],
     "bomb_place": [-8.0, 0.06], "boom": [-3.0, 0.08], "kick": [-6.0, 0.06], "crate_break": [-8.0, 0.1], "ghost_throw": [-8.0, 0.05],
     # 캐릭터 목소리 (tools/audio/gen_voice.py) — 음높이는 캐릭터마다 다르게 Fighter.voice_pitch()
     "voice_push": [-5.0, 0.04], "voice_hit": [-3.0, 0.04], "voice_die": [-2.0, 0.03], "voice_jump": [-9.0, 0.05],

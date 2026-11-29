@@ -165,6 +165,22 @@ class Section extends Node3D:
 		m.size = s
 		return m
 
+	## 효과음: 안쪽 위치 lp 에서. 내 캐릭터에서 near m 안일 때만 (멀리 있는 장애물 소리로 시끄럽지 않게)
+	func snd(name: String, lp: Vector3, db: float = 0.0, near: float = 28.0) -> void:
+		if srv() or game.human == null:
+			return
+		var gp := global_position + lp
+		if gp.distance_to(game.human.global_position) > near:
+			return
+		Sfx.play_at(name, gp, self, db)
+
+	## 꺼짐 → 켜짐이 되는 순간 true (소리 낼 때)
+	var _ev := {}
+	func rising(key: Variant, on: bool) -> bool:
+		var was: bool = bool(_ev.get(key, on))
+		_ev[key] = on
+		return on and not was
+
 	## 장애물에 맞음 (같은 사람은 0.7초에 한 번)
 	func hit(f: Fighter, imp: Vector3, stun: float = 0.5) -> void:
 		var now := Time.get_ticks_msec() * 0.001
@@ -226,6 +242,9 @@ class Sweep extends Section:
 		# 움직이는 몸은 물리 프레임마다 위치까지 다시 정함
 		bar.position = Vector3(0, 0.45, -2.0 - R)
 		bar.rotation.y = angle(t)
+		if game.human and not srv():
+			if rising(&"pass", until(game.human, t) < 0.18):
+				snd("race_whoosh", local(game.human.global_position) + Vector3(0, 0.5, 0))
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
 		var l := local(f.global_position) - Vector3(0, 0, -2.0 - R)
@@ -303,6 +322,8 @@ class Pendulum extends Section:
 			(arms[k] as Node3D).rotation.z = ang(k, t)
 			(heads[k] as Node3D).position = head_pos(k, t)
 			(heads[k] as Node3D).rotation.z = ang(k, t)
+			if rising(k, ang(k, t) > 0.0) or rising(k + 100, ang(k, t) < 0.0):
+				snd("race_whoosh", head_pos(k, t), 0.0, 18.0)       # 맨 아래를 지날 때 휙
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
 		var l := local(f.global_position) + Vector3(0, 1.0, 0)
@@ -378,7 +399,8 @@ class Doors extends Section:
 				(c as CollisionShape3D).set_deferred("disabled", true)
 		if srv():
 			return
-		Sfx.play_at("bump", d.global_position, self, 2.0)
+		Sfx.play_at("crate_break", d.global_position, self, 4.0)
+		Sfx.play_at("race_punch", d.global_position, self, -2.0)
 		var tw := d.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(d, "position", d.position + Vector3(0, -0.6, -2.5), 0.45)
@@ -479,6 +501,8 @@ class Blink extends Section:
 				mi.visible = on
 				var warn := on and u > ON - 0.22
 				mi.transparency = 0.5 if warn and fmod(t * 8.0, 1.0) < 0.5 else 0.0
+				if rising(k, warn):
+					snd("race_tick", b.position, 0.0, 9.0)
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
 		var l := local(f.global_position)
@@ -554,6 +578,10 @@ class Balls extends Section:
 	func update(t: float) -> void:
 		if balls.is_empty():
 			return
+		var k1 := int(floor(t / interval))
+		if int(_ev.get(&"k", k1)) != k1:
+			snd("race_roll", Vector3(lane_x(k1), rise + R_, -SLOPE), 0.0, 32.0)
+		_ev[&"k"] = k1
 		var list := active(t)
 		for i in balls.size():
 			var mi: MeshInstance3D = balls[i]
@@ -670,6 +698,8 @@ class Conveyor extends Section:
 			var side := float(e[2])
 			var x := side * (width * 0.5 + 2.0 - float(ext(k, t)[0]) * 4.6)
 			(e[0] as Node3D).position = Vector3(x, 0.8, float(e[1]))
+			if rising(k, bool(ext(k, t)[1])):
+				snd("race_punch", Vector3(x, 0.8, float(e[1])), 2.0, 22.0)
 		for i in stripes.size():
 			(stripes[i] as Node3D).position.z = -fposmod(i * 3.0 - t * BELT, length)
 
@@ -743,7 +773,7 @@ class Pads extends Section:
 				f.knock = Vector3(0, 0, -42.0)
 				f.control_vel = Vector3.ZERO
 				if not srv():
-					Sfx.play_at("jump", f.global_position, f, 4.0)
+					Sfx.play_at("race_boing", f.global_position, f, 2.0)
 
 	func bot_hint(f: Fighter, _t: float) -> Dictionary:
 		return {"x": 0.0}
@@ -789,6 +819,8 @@ class Wind extends Section:
 			var bl = fans[k][3]
 			if bl:
 				(bl as Node3D).rotation.x += (0.5 if on(k, t) else 0.05)
+			if rising(k, on(k, t)):
+				snd("wind", Vector3(float(fans[k][1]) * 5.6, 2.0, float(fans[k][0])), 4.0, 20.0)
 		for e in streaks:
 			var st: Node3D = e[0]
 			var k := int(e[1])
@@ -893,6 +925,8 @@ class Crush extends Section:
 			var z := float(pairs[k][0])
 			(pairs[k][2] as Node3D).position = Vector3(-g - 2.5, 1.5, z)
 			(pairs[k][3] as Node3D).position = Vector3(g + 2.5, 1.5, z)
+			if rising(k, g <= 0.01):
+				snd("race_slam", Vector3(0, 1.5, z), 0.0, 22.0)
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
 		var l := local(f.global_position)
@@ -965,6 +999,9 @@ class Cannon extends Section:
 			mi.visible = p != null
 			if p != null:
 				mi.position = p
+			var u := fposmod(t / period + float(guns[k][1]), 1.0)
+			if rising(k, u < 0.15):
+				snd("race_cannon", Vector3(-width * 0.5 - 1.6, 1.4, float(guns[k][0])), 0.0, 26.0)
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
 		var l := local(f.global_position) + Vector3(0, 1.0, 0)

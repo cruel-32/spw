@@ -69,6 +69,9 @@ var _wait_time := 0.0
 var _snap_timer := 0.0
 var _send_timer := 0.0
 var _hurried := false
+var goal_t := -10.0               ## 내가 도착한 시각 (화면 "골인!")
+var _splashed := {}               ## slot -> true (이번에 떨어지며 물보라를 냈나)
+var _confetti_mat: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -248,6 +251,95 @@ func _build_scenery() -> void:
 		isl.position = Vector3(side * rng.randf_range(28, 70), course_y - WATER_DEPTH + rng.randf_range(-1, 4), lerpf(start_z + 20, finish_z - 20, rng.randf()))
 
 
+# ================================================================ 연출
+## 결승선 통과: 그 자리에서 색종이가 터지고 팡파르. 1등이면 아치 위로 폭죽 세 방. 내가 들어오면 화면에 "골인!"
+func _finish_fx(f: Fighter, order: int) -> void:
+	var p := Vector3(f.global_position.x, finish_y + 0.5, finish_z)
+	_burst(p, 90, 9.0, 1.6)
+	if f == human:
+		goal_t = net_now()
+		Sfx.play("race_finish")
+		f.voice("win")
+	else:
+		Sfx.play_at("race_finish", p, self, -4.0)
+	if order == 1:
+		for i in 3:
+			get_tree().create_timer(0.25 + i * 0.45).timeout.connect(func():
+				if not is_inside_tree():
+					return
+				var fp := Vector3((i - 1) * 5.0, finish_y + 8.0 + i, finish_z - 2.0)
+				_burst(fp, 130, 12.0, 1.6, true)
+				Sfx.play_at("race_firework", fp, self, 0.0))
+
+
+## 색종이·폭죽 입자 한 번 터뜨리기. sphere = 사방으로 (폭죽), 아니면 위로 솟음 (색종이)
+func _burst(p: Vector3, amount: int, speed: float, life: float, sphere: bool = false) -> void:
+	if _confetti_mat == null:
+		_confetti_mat = StandardMaterial3D.new()
+		_confetti_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_confetti_mat.vertex_color_use_as_albedo = true
+		_confetti_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ps := CPUParticles3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.22, 0.14) if not sphere else Vector2(0.45, 0.45)
+	qm.material = _confetti_mat
+	ps.mesh = qm
+	ps.amount = amount
+	ps.one_shot = true
+	ps.explosiveness = 0.95
+	ps.lifetime = life
+	ps.direction = Vector3.UP
+	ps.spread = 180.0 if sphere else 35.0
+	ps.initial_velocity_min = speed * 0.5
+	ps.initial_velocity_max = speed
+	ps.gravity = Vector3(0, -4.0 if sphere else -9.0, 0)
+	ps.damping_min = 1.0
+	ps.damping_max = 2.5
+	ps.angular_velocity_min = -360.0
+	ps.angular_velocity_max = 360.0
+	ps.particle_flag_rotate_y = true
+	var grad := Gradient.new()
+	grad.colors = PackedColorArray([Color(1, 0.3, 0.35), Color(1, 0.85, 0.2), Color(0.35, 0.9, 0.5), Color(0.35, 0.65, 1.0), Color(0.85, 0.45, 1.0)])
+	grad.offsets = PackedFloat32Array([0.0, 0.25, 0.5, 0.75, 1.0])
+	grad.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	ps.color_initial_ramp = grad
+	add_child(ps)
+	ps.global_position = p
+	ps.emitting = true
+	get_tree().create_timer(life + 0.5).timeout.connect(ps.queue_free)
+
+
+## 물에 떨어짐: 물보라 + 첨벙
+func _splash(p: Vector3) -> void:
+	if is_server():
+		return
+	var wp := Vector3(p.x, course_y - WATER_DEPTH + 0.2, p.z)
+	var ps := CPUParticles3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.12
+	sm.height = 0.24
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.85, 0.95, 1.0)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.material = m
+	ps.mesh = sm
+	ps.amount = 40
+	ps.one_shot = true
+	ps.explosiveness = 0.9
+	ps.lifetime = 1.0
+	ps.direction = Vector3.UP
+	ps.spread = 30.0
+	ps.initial_velocity_min = 4.0
+	ps.initial_velocity_max = 8.0
+	ps.gravity = Vector3(0, -14.0, 0)
+	add_child(ps)
+	ps.global_position = wp
+	ps.emitting = true
+	get_tree().create_timer(1.5).timeout.connect(ps.queue_free)
+	if human and wp.distance_to(human.global_position) < 40.0:
+		Sfx.play_at("race_splash", wp, self, 0.0)
+
+
 func section_at(z: float) -> Course.Section:
 	for s: Course.Section in sections:
 		if z <= s.z0 + 0.5 and z >= s.z_end() - 0.5:
@@ -329,7 +421,6 @@ func _spawn_fighters(entries: Array) -> void:
 			f.add_child(brain)
 			f.set_meta(&"brain", brain)
 		add_child(f)
-		f.collision_mask = 1 | 4          # 사람끼리는 몸이 겹쳐 지나감 (좁은 발판에서 서로 올라타 막히지 않게). 밀치기는 그대로
 		fighters.append(f)
 		if f.is_human:
 			human = f
@@ -367,7 +458,7 @@ func _track(f: Fighter, pos: Vector3) -> void:
 		if pos.z <= float(c.z) and pos.y > float(c.y) - 1.5:
 			cp[f.slot] = j
 			if f == human and not is_server():
-				Sfx.play("ready_ping")
+				Sfx.play("race_check")
 				popup_text(f.global_position + Vector3(0, 2.6, 0), "체크포인트!", Color(0.5, 1.0, 0.6))
 
 
@@ -388,8 +479,22 @@ func _local_tick(f: Fighter, t: float, dt: float) -> void:
 		if s and is_playing():
 			s.affect(f, t, dt)
 		_track(f, pos)
+	# 남의 머리 위에 올라서면 옆으로 미끄러져 내려옴 (사람끼리 몸은 부딪히지만 쌓여서 막히지 않게)
+	for i in f.get_slide_collision_count():
+		var c := f.get_slide_collision(i)
+		var o := c.get_collider() as Fighter
+		if o and c.get_normal().y > 0.5:
+			var away := f.global_position - o.global_position
+			away.y = 0.0
+			if away.length() < 0.05:
+				away = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+			f.knock += away.normalized() * 6.0
+			break
 	# 떨어짐 → 잠깐 뒤 체크포인트에서 다시
 	var k := int(cp.get(f.slot, 0))
+	if pos.y < course_y - WATER_DEPTH + 0.3 and not _splashed.has(f.slot):
+		_splashed[f.slot] = true
+		_splash(pos)
 	if pos.y < float(checkpoints[k].y) - FALL_DEPTH:
 		if not _fall_t.has(f.slot):
 			_fall_t[f.slot] = t
@@ -397,6 +502,7 @@ func _local_tick(f: Fighter, t: float, dt: float) -> void:
 				Sfx.play("lose")
 		elif t - float(_fall_t[f.slot]) >= RESPAWN_DELAY:
 			_fall_t.erase(f.slot)
+			_splashed.erase(f.slot)
 			f.global_position = respawn_point(f)
 			f.velocity = Vector3.ZERO
 			f.knock = Vector3.ZERO
@@ -479,6 +585,7 @@ func _on_finished(f: Fighter) -> void:
 		human_result = "도착! %d등" % order
 	if not is_server():
 		popup_text(f.global_position + Vector3(0, 2.6, 0), "%d등!" % order, Color(1.0, 0.9, 0.35))
+		_finish_fx(f, order)
 
 
 func _feed(text: String, color: Color) -> void:
@@ -841,6 +948,12 @@ func _client_tick(delta: float) -> void:
 		if f.remote:
 			Sync.apply_interpolated(f, _render_time(f))
 			_track(f, f.global_position)        # 진행 막대용
+			var fy := f.global_position.y
+			if fy < course_y - WATER_DEPTH + 0.3 and not _splashed.has(f.slot):
+				_splashed[f.slot] = true
+				_splash(f.global_position)
+			elif fy > course_y - 2.0:
+				_splashed.erase(f.slot)
 	_send_timer -= delta
 	if _send_timer <= 0.0 and human:
 		_send_timer += 1.0 / SEND_HZ

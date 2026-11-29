@@ -90,6 +90,13 @@ func _process(delta: float) -> void:
             if now - _go_t < 1.0:
                 center = "출발!"
                 center_col = Color(0.55, 1.0, 0.6)
+            if human and game.is_finished(human) and now - float(game.goal_t) < 2.4:
+                center = "골인!"
+                center_col = UI.YELLOW
+                _center.pivot_offset = _center.size * 0.5
+                _center.scale = Vector2.ONE * (1.0 + 0.35 * maxf(0.0, 1.0 - (now - float(game.goal_t)) * 3.0))
+            else:
+                _center.scale = Vector2.ONE
             if human and game.is_finished(human):
                 sub = game.human_result + " · 다른 사람을 기다려요"
             elif human:
