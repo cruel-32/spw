@@ -43,8 +43,8 @@ const BODY_SCALE := 1.3           ## 캐릭터 크기 (블록 2m 에 맞춰 키�
 const BASE_SPEED := 7.2           ## 이동 속도 (속도 아이템 1개마다 +SPEED_STEP) — 처음(4.8)의 1.5배
 const SPEED_STEP := 0.9
 const CHARGE_TIME := 0.7          ## 끝까지 멀리 던지려면 누르는 시간
-const THROW_LOCK := 0.45          ## 던지거나 놓은 뒤 이 시간 동안은 움직이지도 못 함 (짧게 고정)
-const RELOAD := 1.8               ## 폭탄 쿨타임: 던진 폭탄 하나가 손에 다시 채워지기까지 (터지는 것과 상관없음)
+const THROW_LOCK := 0.2           ## 던지거나 놓은 뒤 이 시간 동안은 움직이지도 못 함 (아주 짧게 — 폭탄이 남아 있으면 곧바로 다음 것)
+const RELOAD := 1.8               ## 폭탄 쿨타임: 손의 폭탄을 모두 던진 뒤 이 시간이 지나면 전부 다시 채워짐 (터지는 것과 상관없음)
 const COOL_STEP := 0.15           ##   쿨타임 아이템 1개마다 이만큼 줄어듦 (최대 MAX_COOL 개 → 1.35초)
 const MAX_COOL := 3
 const BOMB_HIT_R := 1.1           ## 날아가는 폭탄이 캐릭터 몸(세로 막대)에 이만큼 가까이 지나가면 맞음 → 살짝 밀려남
@@ -105,7 +105,8 @@ var _bomb_timer := 0.0
 var _ghost_send_timer := 0.0
 var _ghost_charge_was := false
 var _pending_throws := 0          ## (안 씀: 예전 '터져야 다시 던짐' 규칙용)
-var _reload := {}                 ## slot -> [던진 폭탄이 다시 채워지는 시각, ...]. 서버·오프라인은 모두, 클라이언트는 내 것만
+var _used := {}                   ## slot -> 손에서 던진 폭탄 수 (다 채워지면 0). 서버·오프라인은 모두, 클라이언트는 내 것만
+var _refill_at := {}              ## slot -> 전부 다시 채워지는 시각 (모두 던졌을 때 쿨타임 시작)
 
 # 화면
 var _col_bodies := {}             ## 칸 -> StaticBody3D (블록 기둥 충돌)
@@ -594,41 +595,36 @@ func throw_cooldown(_f: Fighter) -> float:
     return THROW_LOCK
 
 
-## 폭탄 쿨타임: 던진 폭탄 하나가 다시 채워지는 시간 (쿨타임 아이템으로 줄어듦)
+## 폭탄 쿨타임: 손의 폭탄을 모두 던진 뒤 전부 다시 채워지기까지 (쿨타임 아이템으로 줄어듦)
 func reload_time(slot: int) -> float:
     return RELOAD - COOL_STEP * stat(slot, 3)
 
 
-## 지금 손에 있는 폭탄 수 = 폭탄 개수 − 아직 다시 채워지지 않은 수. 폭탄이 안 터져도 쿨타임이 지나면 다시 던질 수 있음
+## 지금 손에 있는 폭탄 수. 폭탄 개수만큼 쿨타임 없이 연달아 던지고, 모두 던진 뒤 쿨타임이 지나면 한꺼번에 다시 채워짐
+##   (폭탄이 안 터져도 상관없음)
 func bombs_ready(slot: int, at: float = -1.0) -> int:
     var now := net_now() if at < 0.0 else at
-    var used := 0
-    for t in _reload.get(slot, []):
-        if float(t) > now:
-            used += 1
+    var used := int(_used.get(slot, 0))
+    if float(_refill_at.get(slot, INF)) <= now:
+        used = 0
     return maxi(stat(slot, 0) - used, 0)
 
 
-## 다음 폭탄이 채워지기까지 남은 시간 (손에 하나라도 있으면 0)
+## 다시 채워지기까지 남은 시간 (손에 하나라도 있으면 0)
 func next_reload_in(slot: int) -> float:
     if bombs_ready(slot) > 0:
         return 0.0
-    var now := net_now()
-    var best := INF
-    for t in _reload.get(slot, []):
-        if float(t) > now:
-            best = minf(best, float(t) - now)
-    return 0.0 if best == INF else best
+    return maxf(float(_refill_at.get(slot, 0.0)) - net_now(), 0.0)
 
 
 func _use_bomb(slot: int) -> void:
     var now := net_now()
-    var list: Array = []
-    for t in _reload.get(slot, []):
-        if float(t) > now:
-            list.append(t)
-    list.append(now + reload_time(slot))
-    _reload[slot] = list
+    if float(_refill_at.get(slot, INF)) <= now:
+        _used[slot] = 0
+        _refill_at.erase(slot)
+    _used[slot] = int(_used.get(slot, 0)) + 1
+    if int(_used[slot]) >= stat(slot, 0) and not _refill_at.has(slot):
+        _refill_at[slot] = now + reload_time(slot)      # 마지막 폭탄을 던진 순간부터 쿨타임
 
 
 ## Fighter 가 누르기 시작할 때 물어봄: 던질 폭탄이 없으면 탭·차징 모두 안 됨
