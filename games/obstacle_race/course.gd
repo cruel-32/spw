@@ -1,5 +1,5 @@
 extends RefCounted
-## 꽈당 레이스 코스 구간 16가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
+## 꽈당 레이스 코스 구간 15가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
 ##
 ## 모든 구간의 공통 약속
 ##   - 구간 노드의 위치 = (0, 들어오는 바닥 높이, 구간 시작 z). 안쪽 좌표: x = 옆, y = 위(0 = 바닥 윗면), z = 0 → -length (앞으로)
@@ -11,12 +11,12 @@ extends RefCounted
 
 const Toon := preload("res://scripts/world/toon.gd")
 
-const KINDS := ["sweep", "pendulum", "doors", "blink", "balls", "movers", "conveyor", "pads", "wind", "discs", "cannon",
+const KINDS := ["sweep", "pendulum", "doors", "blink", "balls", "movers", "conveyor", "pads", "discs", "cannon",
 	"windmill", "hop", "logs", "rope", "pistons"]
 const NAMES := {
 	"sweep": "빙글빙글 막대", "pendulum": "흔들 망치 다리", "doors": "가짜 문 찾기", "blink": "깜빡 발판",
 	"balls": "굴러오는 공 언덕", "movers": "움직이는 발판", "conveyor": "벨트 펀치", "pads": "점프대 섬",
-	"wind": "바람 다리", "discs": "회전 원판", "cannon": "대포 다리",
+	"discs": "회전 원판", "cannon": "대포 다리",
 	"windmill": "누운 풍차", "hop": "징검다리 기둥", "logs": "통나무 굴리기", "rope": "줄넘기", "pistons": "솟구치는 바닥",
 }
 
@@ -38,7 +38,6 @@ static func make(kind: String) -> Section:
 		"movers": return Movers.new()
 		"conveyor": return Conveyor.new()
 		"pads": return Pads.new()
-		"wind": return Wind.new()
 		"discs": return Discs.new()
 		"cannon": return Cannon.new()
 		"windmill": return Windmill.new()
@@ -163,6 +162,25 @@ class Section extends Node3D:
 			n.add_child(mi)
 		return n
 
+	## 가시 띠 (보이기만 — 밟으면 어지러운 건 affect 에서). 가운데 바닥 높이 c.y, 크기 sz (x, z)
+	func spike_strip(c: Vector3, sz: Vector2) -> void:
+		if srv():
+			return
+		box(c + Vector3(0, 0.05, 0), Vector3(sz.x, 0.1, sz.y), Color(0.5, 0.2, 0.25), false)
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = 0.22
+		cone.height = 0.6
+		var nx := maxi(int(sz.x / 0.55), 1)
+		var nz := maxi(int(sz.y / 0.5), 1)
+		for i in nx:
+			for j in nz:
+				var mi := MeshInstance3D.new()
+				mi.mesh = cone
+				mi.material_override = mat(Color(0.3, 0.3, 0.38))
+				add_child(mi)
+				mi.position = c + Vector3(-sz.x * 0.5 + (i + 0.5) * sz.x / nx, 0.4, -sz.y * 0.5 + (j + 0.5) * sz.y / nz)
+
 	static func box_shape(s: Vector3) -> BoxShape3D:
 		var sh := BoxShape3D.new()
 		sh.size = s
@@ -222,106 +240,110 @@ class Section extends Node3D:
 		return not space.intersect_ray(q).is_empty()
 
 
-# ====================================================================== 1. 빙글빙글 막대
-
 # ====================================================================== 빙글빙글 막대
-## 반지름 15m 둥근 판. 낮은 막대 둘(발목 — 점프로 넘기)과 높은 막대 둘(머리 위 2.6m — 서 있으면 지나가고 점프하면 맞음)이
-## 서로 다른 방향·빠르기로 돈다. 긴 막대는 판 끝까지, 짧은 막대는 안쪽 반만 (폴가이즈 "점프 쇼다운" 참고)
+## 넓은 바닥 위 회전축 5개가 지그재그로 서서 서로 맞물리며 반대로 돈다 (톱니처럼 날개가 엇갈려 지나감).
+## 축마다 십자 막대 — 낮은 막대(발목, 점프로 넘기) 축과 높은 막대(2.65m, 서 있으면 머리 위로 지나가고 점프하면 맞음) 축이 번갈아
 class Sweep extends Section:
-	const R := 15.0
+	const R := 8.5
 	const LOW_Y := 0.45
 	const HIGH_Y := 2.65
-	var bars: Array = []           ## [몸, 높이, 빠르기, 방향, 위상, 반지름]
+	const STEP := 12.0
+	const N := 5
+	var hubs: Array = []           ## [보이는 몸, 가운데, 막대 높이, 방향, 위상]
+	var omega := 2.5
 
 	func build() -> void:
-		length = 2.0 * R + 4.0
-		width = 2.0 * R
-		var d0 := 1.0 if rng.randf() < 0.5 else -1.0
-		floor_box(0, 0, -2.2, 8)
-		floor_box(0, -length + 2.2, -length, 8)
-		var disc := StaticBody3D.new()
-		disc.collision_layer = 1
-		var cs := CollisionShape3D.new()
-		cs.shape = disc_shape(R, 1.0)
-		disc.add_child(cs)
-		add_child(disc)
-		disc.position = Vector3(0, -0.5, -2.0 - R)
-		if not srv():
-			var mi := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = R
-			cm.bottom_radius = R
-			cm.height = 1.0
-			mi.mesh = cm
-			mi.material_override = mat(C_FLOOR2)
-			disc.add_child(mi)
-		box(Vector3(0, 1.8, -2.0 - R), Vector3(1.6, 3.6, 1.6), C_METAL)
-		_bar(R - 0.2, LOW_Y, 0.5, rng.randf_range(1.5, 1.9), d0, C_HAZ)
-		_bar(8.0, LOW_Y + 0.12, 0.5, rng.randf_range(2.3, 2.8), -d0, C_EDGE)
-		_bar(R - 0.2, HIGH_Y, 0.6, rng.randf_range(1.0, 1.3), -d0, C_HAZ2)
-		_bar(9.0, HIGH_Y, 0.6, rng.randf_range(1.7, 2.1), d0, C_HAZ2)
+		width = 26.0
+		omega = rng.randf_range(2.3, 2.8)
+		length = R + 1.0 + (N - 1) * STEP + R + 2.0
+		floor_box(0, 0, -length, width)
+		var prev := Vector3.ZERO
+		var prev_ph := 0.0
+		for k in N:
+			var c := Vector3(-4.5 if k % 2 == 0 else 4.5, 0, -(R + 1.0) - k * STEP)
+			var y := LOW_Y if k % 2 == 0 else HIGH_Y
+			var dir := 1.0 if k % 2 == 0 else -1.0
+			var ph := rng.randf() * TAU
+			if k > 0:
+				# 맞물림: 앞 축의 날개가 두 축을 잇는 선에 올 때 이 축의 날개는 45° 비켜 있게
+				var v := c - prev
+				var phi := atan2(-v.z, v.x)
+				ph = 2.0 * phi - prev_ph + PI + PI * 0.25
+			var root := Node3D.new()
+			add_child(root)
+			if not srv():
+				for i in 2:
+					var mi := MeshInstance3D.new()
+					mi.mesh = box_mesh(Vector3(2.0 * R, 0.6, 0.6))
+					mi.material_override = mat(C_HAZ if y < 1.0 else C_HAZ2)
+					mi.rotation.y = i * PI * 0.5
+					root.add_child(mi)
+			box(c + Vector3(0, 1.9, 0), Vector3(1.4, 3.8, 1.4), C_METAL)
+			hubs.append([root, c, y, dir, ph])
+			prev = c
+			prev_ph = ph
 
-	func _bar(r: float, y: float, th: float, sp: float, dir: float, c: Color) -> void:
-		var b := ghost(Vector3(2.0 * r, th, th), c)
-		bars.append([b, y, sp, dir, rng.randf() * TAU, r])
-
-	func angle(i: int, t: float) -> float:
-		var e: Array = bars[i]
-		return wrapf(float(e[4]) + float(e[3]) * float(e[2]) * t, 0.0, TAU)
+	func angle(k: int, t: float) -> float:
+		var e: Array = hubs[k]
+		return float(e[4]) + float(e[3]) * omega * t
 
 	func update(t: float) -> void:
-		for i in bars.size():
-			var b: Node3D = bars[i][0]
-			b.position = Vector3(0, float(bars[i][1]), -2.0 - R)      # 움직이는 몸은 물리 프레임마다 위치까지 다시 정함
-			b.rotation.y = angle(i, t)
-		if game.human and not srv():
-			for i in bars.size():
-				if rising(i, until(i, game.human, t) < 0.18):
-					snd("race_whoosh", local(game.human.global_position) + Vector3(0, float(bars[i][1]), 0))
+		for k in hubs.size():
+			var e: Array = hubs[k]
+			var root: Node3D = e[0]
+			root.position = (e[1] as Vector3) + Vector3(0, float(e[2]), 0)
+			root.rotation.y = angle(k, t)
+			if game.human and not srv() and rising(k, until(k, game.human, t) < 0.15):
+				snd("race_whoosh", local(game.human.global_position) + Vector3(0, float(e[2]), 0), 0.0, 14.0)
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
-		var l := local(f.global_position) - Vector3(0, 0, -2.0 - R)
-		var r := Vector2(l.x, l.z).length()
-		if r < 0.9:
-			return
-		for i in bars.size():
-			if r > float(bars[i][5]):
+		var l := local(f.global_position)
+		for k in hubs.size():
+			var e: Array = hubs[k]
+			var rel := l - (e[1] as Vector3)
+			var r := Vector2(rel.x, rel.z).length()
+			if r > R + 0.4 or r < 0.8:
 				continue
-			var y := float(bars[i][1])
-			# 낮은 막대: 발이 막대 위로 넘어가 있으면 안 맞음 / 높은 막대: 서 있으면 머리 위로 지나감, 떠 있으면 맞음
+			var y := float(e[2])
 			if y < 1.0 and l.y > y + 0.32:
 				continue
 			if y > 1.0 and l.y < 0.2:
 				continue
-			var a := angle(i, t)
-			var d := Vector3(cos(a), 0, -sin(a))
-			if absf(d.x * l.z - d.z * l.x) < 0.85:
-				var tan_v := Vector3(l.z, 0, -l.x).normalized() * float(bars[i][3])
-				hit(f, tan_v * 18.0 + Vector3(0, 7.0, 0), 0.9)
+			for i in 2:
+				var a := angle(k, t) + i * PI * 0.5
+				var d := Vector3(cos(a), 0, -sin(a))
+				if absf(d.x * rel.z - d.z * rel.x) < 0.85:
+					var tan_v := Vector3(rel.z, 0, -rel.x).normalized() * float(e[3])
+					hit(f, tan_v * 20.0 + Vector3(0, 8.0, 0), 0.9)
+					return
 
-	## 막대 i 가 봇 자리까지 오는 데 걸리는 시간
-	func until(i: int, f: Fighter, t: float) -> float:
-		var l := local(f.global_position) - Vector3(0, 0, -2.0 - R)
-		var r := Vector2(l.x, l.z).length()
-		if r < 1.0 or r > float(bars[i][5]):
+	## 축 k 의 날개가 봇 자리까지 오는 시간
+	func until(k: int, f: Fighter, t: float) -> float:
+		var e: Array = hubs[k]
+		var rel := local(f.global_position) - (e[1] as Vector3)
+		var r := Vector2(rel.x, rel.z).length()
+		if r < 0.8 or r > R + 0.6:
 			return INF
-		var phi := atan2(-l.z, l.x)
-		var rel := wrapf((phi - angle(i, t)) * float(bars[i][3]), 0.0, PI)
-		return rel / float(bars[i][2])
+		var phi := atan2(-rel.z, rel.x)
+		return wrapf((phi - angle(k, t)) * float(e[3]), 0.0, PI * 0.5) / omega
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
-		var lo := minf(until(0, f, t), until(1, f, t))
-		var hi := minf(until(2, f, t), until(3, f, t))
-		# 낮은 막대가 오면 점프, 단 높은 막대가 곧 오면 점프하지 않고 맞더라도 땅에 붙어 있음
-		return {"x": 0.0, "jump": lo < 0.28 and hi > 1.0}
+		var lo := INF
+		var hi := INF
+		for k in hubs.size():
+			if float(hubs[k][2]) < 1.0:
+				lo = minf(lo, until(k, f, t))
+			else:
+				hi = minf(hi, until(k, f, t))
+		return {"x": 0.0, "jump": lo < 0.24 and hi > 0.9}
 
 
 # ====================================================================== 흔들 망치 다리
 ## 폭 7m 다리 위로 거대한 망치 6개가 다리를 가로질러 흔들린다. 망치마다 빠르기가 달라 박자를 하나로 못 맞춤
 class Pendulum extends Section:
-	const PIVOT := 17.0
-	const ARM := 14.5
-	const HEAD := Vector3(4.2, 3.4, 3.6)
+	const PIVOT := 19.0
+	const ARM := 16.0
+	const HEAD := Vector3(5.0, 4.0, 4.4)
 	var zs: Array = []
 	var phases: Array = []
 	var omegas: Array = []
@@ -329,17 +351,17 @@ class Pendulum extends Section:
 	var arms: Array = []
 
 	func build() -> void:
-		length = 52.0
-		width = 7.0
+		length = 60.0
+		width = 8.0
 		floor_box(0, 0, -length, width)
 		for k in 6:
-			var z := -5.0 - k * 8.2
+			var z := -6.0 - k * 9.4
 			zs.append(z)
 			phases.append(rng.randf() * TAU)
-			omegas.append(rng.randf_range(1.1, 2.1))
-			box(Vector3(0, PIVOT, z), Vector3(12.0, 0.8, 0.8), C_METAL, false)
-			box(Vector3(-5.8, PIVOT * 0.5, z), Vector3(0.6, PIVOT, 0.6), C_METAL, false)
-			box(Vector3(5.8, PIVOT * 0.5, z), Vector3(0.6, PIVOT, 0.6), C_METAL, false)
+			omegas.append(rng.randf_range(1.4, 2.4))
+			box(Vector3(0, PIVOT, z), Vector3(14.0, 0.9, 0.9), C_METAL, false)
+			box(Vector3(-6.8, PIVOT * 0.5, z), Vector3(0.7, PIVOT, 0.7), C_METAL, false)
+			box(Vector3(6.8, PIVOT * 0.5, z), Vector3(0.7, PIVOT, 0.7), C_METAL, false)
 			var arm := Node3D.new()
 			add_child(arm)
 			arm.position = Vector3(0, PIVOT, z)
@@ -385,14 +407,23 @@ class Pendulum extends Section:
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
 		var l := local(f.global_position)
+		var zone := HEAD.z * 0.5 + 0.7
 		for k in heads.size():
 			var dz := l.z - float(zs[k])
-			if dz > 0.6 and dz < 4.5:
+			if dz < -zone:
+				continue
+			if dz <= zone:
+				return {"x": 0.0}                # 망치 길 안: 멈추지 말고 빠져나감
+			if dz < zone + 2.0:
 				var near := false
-				for s in 5:                      # 앞으로 1초 안에 망치가 다리 위에 오나
-					if absf(head_pos(k, t + s * 0.2).x) < 4.5:
+				var cross := (dz + zone) / 5.5
+				var s := 0.0
+				while s <= cross + 0.1:           # 지나가는 동안 망치가 다리 위에 오나
+					if absf(head_pos(k, t + s).x) < HEAD.x * 0.5 + 1.2:
 						near = true
+					s += 0.1
 				return {"x": 0.0, "wait": near}
+			return {"x": 0.0}
 		return {"x": 0.0}
 
 
@@ -401,7 +432,7 @@ class Pendulum extends Section:
 class Doors extends Section:
 	const WALLS := 5
 	const N := 6
-	const DW := 3.6
+	const DW := 4.0
 	const REAL := [3, 2, 2, 1, 1]
 	var wall_z: Array = []
 	var real := {}                 ## 문 번호 -> true (진짜)
@@ -409,11 +440,11 @@ class Doors extends Section:
 	var doors := {}
 
 	func build() -> void:
-		length = 50.0
+		length = 56.0
 		width = N * DW
 		floor_box(0, 0, -length, width + 0.6)
 		for w in WALLS:
-			var z := -6.0 - w * 9.0
+			var z := -6.0 - w * 10.2
 			wall_z.append(z)
 			var picks := range(N)
 			for i in range(N - 1, 0, -1):
@@ -423,12 +454,12 @@ class Doors extends Section:
 				picks[j] = tmp
 			for r in int(REAL[w]):
 				real[w * N + int(picks[r])] = true
-			box(Vector3(0, 4.4, z), Vector3(width + 0.6, 1.2, 0.7), C_METAL, false)
+			box(Vector3(0, 5.0, z), Vector3(width + 0.6, 1.2, 0.7), C_METAL, false)
 			for i in N:
 				var x := -width * 0.5 + (i + 0.5) * DW
-				doors[w * N + i] = box(Vector3(x, 1.9, z), Vector3(DW - 0.2, 3.8, 0.6), C_FLOOR2 if (i + w) % 2 == 0 else C_EDGE)
-				box(Vector3(-width * 0.5 + i * DW, 2.2, z), Vector3(0.25, 4.4, 0.8), C_METAL, false)
-			box(Vector3(width * 0.5, 2.2, z), Vector3(0.25, 4.4, 0.8), C_METAL, false)
+				doors[w * N + i] = box(Vector3(x, 2.2, z), Vector3(DW - 0.2, 4.4, 0.6), C_FLOOR2 if (i + w) % 2 == 0 else C_EDGE)
+				box(Vector3(-width * 0.5 + i * DW, 2.5, z), Vector3(0.25, 5.0, 0.8), C_METAL, false)
+			box(Vector3(width * 0.5, 2.5, z), Vector3(0.25, 5.0, 0.8), C_METAL, false)
 
 	func door_x(i: int) -> float:
 		return -width * 0.5 + (i % N + 0.5) * DW
@@ -511,27 +542,40 @@ class Doors extends Section:
 
 
 # ====================================================================== 깜빡 발판
-## 구멍 위 6×10 발판이 주기마다 사라졌다 나타난다 (사라지기 전에 깜빡). 같은 줄엔 늘 몇 개 남아 있음 — 빈 칸은 점프로
+## 구멍 위 6×9 발판이 주기마다 사라졌다 나타난다 (사라지기 전에 깜빡). 줄마다 높이가 달라(1.4m 계단) 점프로 오르내림
 class Blink extends Section:
 	const COLS := 6
 	const ROWS := 9
-	const TS := 3.56
-	const SP := 3.6
-	const ON := 0.65
+	const TS := 3.96
+	const SP := 4.0
+	const ON := 0.72
+	const STEP_H := 1.4
 	var tiles: Array = []
-	var period := 3.3
+	var hs: Array = []             ## 줄 높이
+	var period := 3.0
 
 	func build() -> void:
-		length = 2.0 + ROWS * SP + 2.0
+		length = 3.0 + ROWS * SP + 3.0
 		width = COLS * SP
-		floor_box(0, 0, -2.0, width)
-		floor_box(0, -length + 2.0, -length, width)
-		period = rng.randf_range(3.0, 3.6)
+		floor_box(0, 0, -3.0, width)
+		period = rng.randf_range(2.8, 3.2)
+		var h := 0.0
+		for r in ROWS:
+			var u := rng.randf()
+			if r == 0:
+				h = STEP_H if u < 0.5 else 0.0
+			elif u < 0.5 and h < STEP_H * 3.0:
+				h += STEP_H
+			elif u < 0.75 and h > 0.0:
+				h -= STEP_H
+			hs.append(h)
+		rise = float(hs[ROWS - 1])
+		floor_box(0, -length + 3.0, -length, width, rise)
 		for r in ROWS:
 			for c in COLS:
 				var x := -width * 0.5 + (c + 0.5) * SP
-				var z := -2.0 - (r + 0.5) * SP
-				var b := box(Vector3(x, -0.4, z), Vector3(TS, 0.8, TS), C_FLOOR2 if (r + c) % 2 == 0 else C_FLOOR)
+				var z := -3.0 - (r + 0.5) * SP
+				var b := box(Vector3(x, float(hs[r]) - 0.4, z), Vector3(TS, 0.8, TS), C_FLOOR2 if (r + c) % 2 == 0 else C_FLOOR)
 				var ph := float(c) / COLS + r * 0.37 + rng.randf_range(-0.05, 0.05)
 				tiles.append([b, period, ph, b.get_child(b.get_child_count() - 1) if not srv() else null])
 
@@ -561,7 +605,8 @@ class Blink extends Section:
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
 		var l := local(f.global_position)
-		var r := clampi(int(floor((-l.z - 2.0) / SP)) + 1, 0, ROWS - 1)
+		var cur := int(floor((-l.z - 3.0) / SP))
+		var r := clampi(cur + 1, 0, ROWS - 1)
 		var best := 0
 		var best_v := -1.0
 		for c in COLS:
@@ -571,25 +616,28 @@ class Blink extends Section:
 			if v > best_v:
 				best_v = v
 				best = c
-		return {"x": col_x(best), "wait": best_v < 0.5}
+		var to_edge := l.z - (-3.0 - r * SP)
+		var up := float(hs[r]) - l.y > 0.4
+		var jump := f.is_on_floor() and up and to_edge < 1.4 and to_edge > 0.0 and best_v > 0.5
+		return {"x": col_x(best), "wait": best_v < 0.5, "jump": jump}
 
 
 # ====================================================================== 굴러오는 공 언덕
 ## 40m 오르막 위에서 거대한 공(반지름 2.4m)이 줄줄이 굴러 내려온다. 맞으면 언덕 아래로 크게 밀림
 class Balls extends Section:
-	const SLOPE := 40.0
-	const R_ := 2.4
-	const SPEED := 11.0
+	const SLOPE := 46.0
+	const R_ := 2.8
+	const SPEED := 13.0
 	const LANES := 6
-	const LSP := 3.4
+	const LSP := 3.7
 	var interval := 0.8
 	var balls: Array = []
 
 	func build() -> void:
 		length = SLOPE + 6.0
-		rise = 7.0
-		width = 20.0
-		interval = rng.randf_range(0.7, 0.9)
+		rise = 8.0
+		width = 23.0
+		interval = rng.randf_range(0.7, 0.85)
 		var ang := atan2(rise, SLOPE)
 		var hyp := sqrt(SLOPE * SLOPE + rise * rise)
 		var s := box(Vector3(0, rise * 0.5 - 0.5 / cos(ang), -SLOPE * 0.5), Vector3(width, 1.0, hyp), C_FLOOR)
@@ -684,14 +732,14 @@ class Movers extends Section:
 	func build() -> void:
 		length = 43.0
 		width = 14.0
-		omega = rng.randf_range(1.0, 1.3)
+		omega = rng.randf_range(1.3, 1.6)
 		floor_box(0, 0, -2.5, 10)
 		floor_box(0, -length + 2.5, -length, 10)
 		for k in 7:
 			var z := -5.2 - k * 5.3
 			var kind := 1 if k % 3 == 1 else 0
 			var amp := rng.randf_range(2.2, 3.2) if kind == 0 else 1.2
-			var b := mover(box_shape(Vector3(4.2, 0.6, 4.0)), box_mesh(Vector3(4.2, 0.6, 4.0)), C_FLOOR2 if k % 2 == 0 else C_EDGE)
+			var b := mover(box_shape(Vector3(4.8, 0.6, 4.4)), box_mesh(Vector3(4.8, 0.6, 4.4)), C_FLOOR2 if k % 2 == 0 else C_EDGE)
 			plats.append([b, Vector3(0, -0.3, z), kind, rng.randf() * TAU, amp])
 
 	func plat_pos(k: int, t: float) -> Vector3:
@@ -717,30 +765,48 @@ class Movers extends Section:
 
 
 # ====================================================================== 벨트 펀치
-## 뒤로 흐르는 벨트 위에서 양옆의 높은 펀치(4.5m — 점프로 못 넘음) 8개가 반대편 끝까지 튀어나온다 (난간 없음)
+## 벨트 여러 토막이 제각각 — 앞으로·뒤로·왼쪽·오른쪽, 길이·빠르기도 다름. 양옆에서 높이 5m 펀치(점프로 못 넘음)가
+## 가운데 너머까지 튀어나온다 (난간 없음 — 옆으로 흐르는 벨트에선 버티지 않으면 떨어짐)
 class Conveyor extends Section:
-	const BELT := 2.4
-	const REACH := 9.0
-	const PL := 10.0
+	const REACH := 10.0
+	const PL := 11.0
+	var segs: Array = []           ## [z 시작, z 끝, 방향, 빠르기, 줄무늬들]
 	var punches: Array = []
-	var period := 2.0
-	var stripes: Array = []
+	var period := 2.2
 
 	func build() -> void:
-		length = 48.0
-		width = 12.0
-		period = rng.randf_range(2.2, 2.8)
-		floor_box(0, 0, -length, width, 0.0, Color(0.32, 0.34, 0.4))
-		for k in 7:
+		width = 14.0
+		period = rng.randf_range(2.0, 2.5)
+		var z := 0.0
+		var last := -1
+		while z > -54.0:
+			var ln := rng.randf_range(5.0, 11.0)
+			var kind := rng.randi_range(0, 4)
+			if kind == last:
+				kind = (kind + 1 + rng.randi_range(0, 3)) % 5
+			last = kind
+			var dir: Vector3 = [Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(-1, 0, 0), Vector3(1, 0, 0)][kind]
+			var sp := rng.randf_range(2.8, 3.6) if dir.z > 0.0 else (rng.randf_range(4.0, 5.5) if dir.z < 0.0 else rng.randf_range(2.4, 3.4))
+			var col := Color(0.32, 0.34, 0.4) if dir.z > 0.0 else (Color(0.28, 0.42, 0.36) if dir.z < 0.0 else Color(0.42, 0.32, 0.4))
+			floor_box(0, z, z - ln, width, 0.0, col)
+			var st: Array = []
+			if not srv():
+				var span := ln if dir.x == 0.0 else width
+				for i in int(span / 2.5):
+					if dir.x == 0.0:
+						st.append(box(Vector3(0, 0.02, z), Vector3(width - 0.4, 0.04, 0.45), Color(0.98, 0.85, 0.3), false))
+					else:
+						st.append(box(Vector3(0, 0.02, z - ln * 0.5), Vector3(0.45, 0.04, ln - 0.3), Color(0.98, 0.85, 0.3), false))
+			segs.append([z, z - ln, dir, sp, st])
+			z -= ln
+		length = -z
+		var n := int(length / 8.6)
+		for k in n:
 			var side := -1.0 if k % 2 == 0 else 1.0
-			var z := -4.5 - k * 6.4
-			box(Vector3(side * (width * 0.5 + 5.6), 2.4, z), Vector3(9.0, 5.2, 3.2), C_METAL, false)
-			var b := ghost(Vector3(PL, 4.5, 2.2), C_HAZ)
-			punches.append([b, z, side, rng.randf()])
-		if srv():
-			return
-		for i in 16:
-			stripes.append(box(Vector3(0, 0.02, -i * 3.0), Vector3(width - 0.4, 0.04, 0.5), Color(0.98, 0.85, 0.3), false))
+			var pz := -5.0 - k * 8.6
+			box(Vector3(side * (width * 0.5 + 6.0), 2.7, pz), Vector3(10.0, 5.8, 3.2), C_METAL, false)
+			var b := ghost(Vector3(PL, 5.0, 2.4), C_HAZ)
+			punches.append([b, pz, side, rng.randf()])
 
 	func ext(k: int, t: float) -> Array:
 		var u := fposmod(t / period + float(punches[k][3]), 1.0)
@@ -752,185 +818,236 @@ class Conveyor extends Section:
 			return [1.0 - (u - 0.24) / 0.14, false]
 		return [0.0, false]
 
-	## 펀치 앞면 x (안쪽 좌표)
 	func face(k: int, t: float) -> float:
-		var side := float(punches[k][2])
-		return side * (width * 0.5 + 0.2 - float(ext(k, t)[0]) * REACH)
+		return float(punches[k][2]) * (width * 0.5 + 0.2 - float(ext(k, t)[0]) * REACH)
 
 	func update(t: float) -> void:
 		for k in punches.size():
 			var e: Array = punches[k]
 			var side := float(e[2])
-			(e[0] as Node3D).position = Vector3(face(k, t) + side * PL * 0.5, 2.25, float(e[1]))
+			(e[0] as Node3D).position = Vector3(face(k, t) + side * PL * 0.5, 2.5, float(e[1]))
 			if rising(k, bool(ext(k, t)[1])):
 				snd("race_punch", Vector3(face(k, t), 1.5, float(e[1])), 3.0, 24.0)
-		for i in stripes.size():
-			(stripes[i] as Node3D).position.z = -fposmod(i * 3.0 - t * BELT, length)
+		for s in segs:
+			var st: Array = s[4]
+			var dir: Vector3 = s[2]
+			var zf := float(s[0])
+			var ln := zf - float(s[1])
+			for i in st.size():
+				var n: Node3D = st[i]
+				if dir.x == 0.0:
+					var u := fposmod(i * 2.5 + t * float(s[3]), ln)
+					n.position.z = (float(s[1]) + u) if dir.z > 0.0 else (zf - u)
+				else:
+					var u := fposmod(i * 2.5 + t * float(s[3]), width - 0.6)
+					n.position.x = (-width * 0.5 + 0.3 + u) if dir.x > 0.0 else (width * 0.5 - 0.3 - u)
+
+	func seg_at(z: float) -> Array:
+		for s in segs:
+			if z <= float(s[0]) and z >= float(s[1]):
+				return s
+		return []
 
 	func affect(f: Fighter, t: float, dt: float) -> void:
 		var l := local(f.global_position)
 		if f.is_on_floor() and absf(l.x) < width * 0.5 and l.y < 0.5:
-			f.global_position.z += BELT * dt
+			var s := seg_at(l.z)
+			if not s.is_empty():
+				f.global_position += (s[2] as Vector3) * float(s[3]) * dt
 		for k in punches.size():
 			var e: Array = punches[k]
 			var ex: Array = ext(k, t)
 			if not bool(ex[1]) and float(ex[0]) < 0.3:
 				continue
 			var side := float(e[2])
-			if absf(l.z - float(e[1])) < 1.5 and l.y < 4.5 and (l.x - face(k, t)) * side > -0.6:
+			if absf(l.z - float(e[1])) < 1.6 and l.y < 5.0 and (l.x - face(k, t)) * side > -0.6:
 				hit(f, Vector3(-side * 22.0, 7.0, 0), 1.0)
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
 		var l := local(f.global_position)
+		var s := seg_at(l.z)
+		var lean := 0.0
+		if not s.is_empty():
+			lean = -(s[2] as Vector3).x * 3.0          # 옆으로 흐르면 거슬러 붙음
 		for k in punches.size():
 			var dz := l.z - float(punches[k][1])
-			if dz > -1.6 and dz < 6.0:
-				# 펀치가 들어가 있는 동안 지나갈 수 있을 때만 들어감 (아니면 펀치 앞에서 기다림 — 벨트에 조금씩 밀려남)
+			if dz > -1.7 and dz < 6.0:
 				var side := float(punches[k][2])
 				var u := fposmod(t / period + float(punches[k][3]), 1.0)
-				var cross := (dz + 1.6) / 3.0
+				var cross := (dz + 1.7) / 4.5
 				var safe := u >= 0.36 and (1.0 - u) * period > cross
-				return {"x": -side * 1.5, "wait": dz > 1.5 and dz < 2.6 and not safe}
-		return {"x": 0.0}
+				return {"x": -side * 1.5 + lean * 0.5, "wait": dz > 1.6 and dz < 2.6 and not safe}
+		return {"x": lean}
 
 
 # ====================================================================== 점프대 섬
-## 좁은 섬 다섯 개가 옆으로 어긋나 있어, 점프대로 날아가는 동안 방향을 틀어 내려앉아야 함
+## 3줄 × 4칸 섬이 높이가 제각각(1.4m 단위). 섬마다 점프대가 8방향 중 둘 — 앞·옆·대각선, 가끔 뒤로 보내는 것도.
+## 길이 여럿이라 어느 점프대를 밟을지 고르는 게 승부
 class Pads extends Section:
-	var pads: Array = []
-	var isl: Array = []            ## [z 시작, z 끝, 높이, x]
+	const COLS := [-11.0, 0.0, 11.0]
+	const ROWS := 4
+	const ZS := 11.0
+	const IS := 6.0
+	const ENTRY := 4.0
+	var isl := {}                  ## 섬 번호(r*3+c) -> 윗면 가운데
+	var pads: Array = []           ## [점프대 위치, 날아갈 곳]
+	var aim := {}                  ## 캐릭터 -> 날아가는 곳 (봇)
+	var exit_z := 0.0
 
 	func build() -> void:
-		width = 10.0
-		var z := 0.0
-		var y := 0.0
-		var x := 0.0
-		for k in 5:
-			var ln := 6.0 if k == 4 else 4.6
-			isl.append([z, z - ln, y, x])
-			z -= ln + 8.2
-			y += 1.0
-			x = rng.randf_range(1.4, 2.4) * (1.0 if rng.randf() < 0.5 else -1.0) if k < 3 else 0.0
-		length = -float(isl[4][1])
-		rise = float(isl[4][2])
-		for k in isl.size():
-			var e: Array = isl[k]
-			floor_box(float(e[3]), float(e[0]), float(e[1]), 5.2 if k in [1, 2, 3] else 10.0, float(e[2]), C_FLOOR2 if k % 2 == 0 else C_FLOOR)
-			if k < 4:
-				var p := Vector3(float(e[3]), float(e[2]), float(e[1]) + 1.4)
-				pads.append(p)
-				if not srv():
-					var mi := MeshInstance3D.new()
-					var cm := CylinderMesh.new()
-					cm.top_radius = 1.3
-					cm.bottom_radius = 1.4
-					cm.height = 0.2
-					mi.mesh = cm
-					mi.material_override = mat(Color(1.0, 0.85, 0.2))
-					add_child(mi)
-					mi.position = p + Vector3(0, 0.1, 0)
-					var ar := MeshInstance3D.new()
-					var pm := PrismMesh.new()
-					pm.size = Vector3(1.2, 0.9, 0.1)
-					ar.mesh = pm
-					ar.material_override = mat(C_EDGE)
-					ar.rotation.x = -PI * 0.5
-					add_child(ar)
-					ar.position = p + Vector3(0, 0.25, -0.2)
+		width = 34.0
+		floor_box(0, 0, -ENTRY, 30.0)
+		for r in ROWS:
+			var drop := rng.randi_range(0, 2) if rng.randf() < 0.35 else -1
+			for c in 3:
+				if c == drop:
+					continue
+				var h := float(rng.randi_range(0, 3)) * 1.4
+				var p := Vector3(float(COLS[c]), h, -ENTRY - 7.0 - r * ZS)
+				isl[r * 3 + c] = p
+				floor_box(p.x, p.z + IS * 0.5, p.z - IS * 0.5, IS, h, C_FLOOR2 if (r + c) % 2 == 0 else C_FLOOR)
+		rise = 2.8 if rng.randf() < 0.5 else 1.4
+		exit_z = -ENTRY - 7.0 - (ROWS - 1) * ZS - 12.0
+		length = -exit_z + 4.0
+		floor_box(0, exit_z + 4.0, -length, 30.0, rise)
+		# 들어가는 점프대: 첫 줄 섬마다
+		for c in 3:
+			if isl.has(c):
+				_pad(Vector3(float(COLS[c]), 0, -ENTRY + 1.6), isl[c])
+		for key in isl.keys():
+			var r := int(key) / 3
+			var c := int(key) % 3
+			var p: Vector3 = isl[key]
+			var fwd: Array = []
+			if r == ROWS - 1:
+				fwd.append(Vector3(p.x, rise, exit_z))
+			else:
+				for dc in [0, -1, 1]:
+					if isl.has((r + 1) * 3 + c + dc):
+						fwd.append(isl[(r + 1) * 3 + c + dc])
+			var other: Array = []
+			for dr in [-1, 0, 1]:
+				for dc in [-1, 0, 1]:
+					if (dr == 0 and dc == 0) or c + dc < 0 or c + dc > 2:
+						continue
+					var kk: int = (r + dr) * 3 + c + dc
+					if r + dr >= 0 and r + dr < ROWS and isl.has(kk) and not fwd.has(isl[kk]):
+						other.append(isl[kk])
+			var used: Array = []
+			if not fwd.is_empty():
+				used.append(fwd[0] if rng.randf() < 0.6 else fwd[rng.randi_range(0, fwd.size() - 1)])
+			if not other.is_empty():
+				used.append(other[rng.randi_range(0, other.size() - 1)])
+			elif fwd.size() > 1:
+				used.append(fwd[1] if fwd[0] == used[0] else fwd[0])
+			for tgt: Vector3 in used:
+				var d := Vector3(tgt.x - p.x, 0, tgt.z - p.z).normalized()
+				_pad(p + d * 1.6, tgt)
+
+	func _pad(p: Vector3, tgt: Vector3) -> void:
+		pads.append([p, tgt])
+		if srv():
+			return
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 1.2
+		cm.bottom_radius = 1.3
+		cm.height = 0.2
+		mi.mesh = cm
+		var back := tgt.z > p.z + 1.0
+		mi.material_override = mat(Color(1.0, 0.5, 0.3) if back else Color(1.0, 0.85, 0.2))
+		add_child(mi)
+		mi.position = p + Vector3(0, 0.1, 0)
+		var yaw := Node3D.new()
+		add_child(yaw)
+		yaw.position = p + Vector3(0, 0.25, 0)
+		var d := Vector3(tgt.x - p.x, 0, tgt.z - p.z)
+		yaw.rotation.y = atan2(-d.x, -d.z)
+		var ar := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(1.1, 0.9, 0.1)
+		ar.mesh = pm
+		ar.material_override = mat(C_EDGE)
+		ar.rotation.x = -PI * 0.5
+		yaw.add_child(ar)
 
 	func affect(f: Fighter, _t: float, _dt: float) -> void:
 		var l := local(f.global_position)
-		for p: Vector3 in pads:
-			if Vector2(l.x - p.x, l.z - p.z).length() < 1.4 and absf(l.y - p.y) < 0.4 and f.velocity.y < 3.0:
-				f.velocity.y = sqrt(2.0 * f.gravity * 4.8)
-				f.knock = Vector3(0, 0, -44.0)
+		for e in pads:
+			var p: Vector3 = e[0]
+			if Vector2(l.x - p.x, l.z - p.z).length() < 1.25 and absf(l.y - p.y) < 0.4 and f.velocity.y < 3.0:
+				var tgt: Vector3 = e[1]
+				var dh := tgt.y - p.y
+				var hgt := maxf(dh, 0.0) + 3.6
+				var g := f.gravity
+				var vy := sqrt(2.0 * g * hgt)
+				var tt := vy / g + sqrt(2.0 * maxf(hgt - dh, 0.1) / g)
+				var dist := Vector2(tgt.x - l.x, tgt.z - l.z).length()
+				var k := dist * 4.5 / (1.0 - exp(-4.5 * tt))
+				f.velocity.y = vy
+				f.knock = Vector3(tgt.x - l.x, 0, tgt.z - l.z).normalized() * k
 				f.control_vel = Vector3.ZERO
+				aim[f.slot] = tgt
 				if not srv():
 					Sfx.play_at("race_boing", f.global_position, f, 2.0)
+				return
 
 	func bot_hint(f: Fighter, _t: float) -> Dictionary:
 		var l := local(f.global_position)
-		for k in isl.size():
-			var e: Array = isl[k]
-			if l.z > float(e[1]) - 0.5:
-				return {"x": float(e[3])}
-		return {"x": 0.0}
-
-
-# ====================================================================== 바람 다리
-## 폭 3m 다리 양옆 선풍기 일곱 대가 번갈아 센 바람을 불어 밀어낸다
-class Wind extends Section:
-	var fans: Array = []
-	var period := 2.6
-	var streaks: Array = []
-
-	func build() -> void:
-		length = 50.0
-		width = 3.2
-		period = rng.randf_range(2.2, 3.0)
-		floor_box(0, 0, -length, width)
-		for k in 7:
-			var side := -1.0 if k % 2 == 0 else 1.0
-			var z := -4.0 - k * 6.6
-			box(Vector3(side * 6.5, 0.0, z), Vector3(0.7, 5.0, 0.7), C_METAL, false)
-			var blade: Node3D = null
-			if not srv():
-				blade = Node3D.new()
-				add_child(blade)
-				blade.position = Vector3(side * 6.0, 2.4, z)
-				for b in 3:
-					var mi := MeshInstance3D.new()
-					mi.mesh = box_mesh(Vector3(0.18, 3.4, 0.6))
-					mi.material_override = mat(C_FLOOR2)
-					mi.rotation.x = b * TAU / 3.0
-					blade.add_child(mi)
-				for s in 4:
-					streaks.append([box(Vector3(0, 1.0 + s * 0.45, z + (s - 1.5) * 0.9), Vector3(1.6, 0.06, 0.06), Color(1, 1, 1, 1), false), k, side, s])
-			fans.append([z, side, rng.randf(), blade])
-
-	func on(k: int, t: float) -> bool:
-		return fposmod(t / period + float(fans[k][2]), 1.0) < 0.6
-
-	func update(t: float) -> void:
-		for k in fans.size():
-			var bl = fans[k][3]
-			if bl:
-				(bl as Node3D).rotation.x += (0.5 if on(k, t) else 0.05)
-			if rising(k, on(k, t)):
-				snd("wind", Vector3(float(fans[k][1]) * 6.0, 2.0, float(fans[k][0])), 4.0, 20.0)
-		for e in streaks:
-			var st: Node3D = e[0]
-			st.visible = on(int(e[1]), t)
-			st.position.x = float(e[2]) * (5.0 - fposmod(t * 9.0 + float(e[3]) * 2.3, 10.0))
-
-	func affect(f: Fighter, t: float, dt: float) -> void:
-		var l := local(f.global_position)
-		for k in fans.size():
-			if absf(l.z - float(fans[k][0])) < 2.8 and on(k, t) and l.y < 4.0:
-				f.knock.x += -float(fans[k][1]) * 30.0 * dt
-
-	func bot_hint(f: Fighter, t: float) -> Dictionary:
-		var l := local(f.global_position)
-		for k in fans.size():
-			if absf(l.z - float(fans[k][0])) < 3.6 and on(k, t):
-				return {"x": float(fans[k][1]) * 0.8}
-		return {"x": 0.0}
+		if not f.is_on_floor():
+			if aim.has(f.slot):
+				var a: Vector3 = aim[f.slot]
+				return {"x": a.x, "tz": a.z}
+			return {"x": l.x, "tz": l.z}
+		if l.z < exit_z + 4.5:
+			return {"x": 0.0}
+		# 지금 선 곳(입구 또는 섬)의 점프대 중 가장 앞으로 보내는 것
+		var best: Array = []
+		for e in pads:
+			var p: Vector3 = e[0]
+			var here := (l.z > -ENTRY - 0.5 and p.z > -ENTRY) or (absf(p.x - l.x) < IS * 0.5 + 1.0 and absf(p.z - l.z) < IS * 0.5 + 1.0 and absf(p.y - l.y) < 0.6)
+			if not here:
+				continue
+			var score := (e[1] as Vector3).z + absf(p.x - l.x) * 0.3 + (0.0 if l.z < -ENTRY else absf(p.x - (f.slot % 3 - 1) * 11.0) * 0.5)
+			if best.is_empty() or score < float(best[1]):
+				best = [p, score]
+		if best.is_empty():
+			return {"x": 0.0}
+		var bp: Vector3 = best[0]
+		return {"x": bp.x, "tz": bp.z}
 
 
 # ====================================================================== 회전 원판
-## 서로 반대로 도는 큰 원판 다섯 개. 판마다 기둥 셋이 같이 돌며 길을 막음
+## 높이가 다른(1.4m 계단) 원판 다섯 개가 천천히 돌고, 가운데 기둥에 달린 판(날개)이 빠르게 반대로 돌며 쓸어 냄 — 맞으면 날아감, 점프로 넘기
 class Discs extends Section:
-	const R := 6.5
-	const STEP := 13.4
-	var discs: Array = []
-	var omega := 1.1
+	const R := 7.0
+	const STEP := 14.4
+	const BOARD_TOP := 1.35
+	var discs: Array = []          ## [몸, 가운데, 방향]
+	var arms: Array = []           ## [보이는 몸, 가운데, 방향, 위상, 빠르기]
+	var hs: Array = []
+	var omega_d := 0.6
 
 	func build() -> void:
 		width = 2.0 * R
-		length = 0.5 + 4.0 * STEP + 2.0 * R + 1.5
-		omega = rng.randf_range(0.9, 1.2)
-		floor_box(0, -length + 1.6, -length, 8)
+		length = 0.5 + 4.0 * STEP + 2.0 * R + 3.0
+		omega_d = rng.randf_range(0.5, 0.7)
+		var h := 0.0
 		for k in 5:
+			var u := rng.randf()
+			if k == 0:
+				h = 1.4 if u < 0.5 else 0.0
+			elif u < 0.55 and h < 4.2:
+				h += 1.4
+			elif u < 0.85 and h > 0.0:
+				h -= 1.4
+			elif h < 4.2:
+				h += 1.4
+			hs.append(h)
+		rise = float(hs[4])
+		floor_box(0, -length + 3.2, -length, 10, rise)
+		for k in 5:
+			var c := Vector3(0, float(hs[k]), -0.5 - R - k * STEP)
 			var cm: CylinderMesh = null
 			if not srv():
 				cm = CylinderMesh.new()
@@ -938,55 +1055,139 @@ class Discs extends Section:
 				cm.bottom_radius = R
 				cm.height = 0.8
 			var b := mover(disc_shape(R, 0.8), cm, C_FLOOR2 if k % 2 == 0 else C_FLOOR)
-			for p in 3:
-				var a := p * TAU / 3.0 + k
-				var post := CollisionShape3D.new()
-				post.shape = box_shape(Vector3(1.0, 2.4, 1.0))
-				post.position = Vector3(cos(a) * 3.8, 1.6, sin(a) * 3.8)
-				b.add_child(post)
-				if not srv():
-					var mi := MeshInstance3D.new()
-					mi.mesh = box_mesh(Vector3(1.0, 2.4, 1.0))
-					mi.material_override = mat(C_HAZ)
-					mi.position = post.position
-					b.add_child(mi)
-			discs.append([b, 1.0 if k % 2 == 0 else -1.0])
+			var dir := 1.0 if k % 2 == 0 else -1.0
+			discs.append([b, c, dir])
+			box(c + Vector3(0, 1.8, 0), Vector3(1.2, 3.6, 1.2), C_METAL)
+			var root := Node3D.new()
+			add_child(root)
+			if not srv():
+				var mi := MeshInstance3D.new()
+				mi.mesh = box_mesh(Vector3(2.0 * R - 0.8, BOARD_TOP - 0.25, 0.4))
+				mi.material_override = mat(C_HAZ)
+				mi.position.y = (BOARD_TOP + 0.25) * 0.5
+				root.add_child(mi)
+				var rod := MeshInstance3D.new()
+				rod.mesh = box_mesh(Vector3(2.0 * R - 0.8, 0.2, 0.2))
+				rod.material_override = mat(C_METAL)
+				rod.position.y = BOARD_TOP + 0.1
+				root.add_child(rod)
+			arms.append([root, c, -dir, rng.randf() * TAU, rng.randf_range(1.9, 2.4)])
+
+	func arm_angle(k: int, t: float) -> float:
+		var e: Array = arms[k]
+		return float(e[3]) + float(e[2]) * float(e[4]) * t
 
 	func update(t: float) -> void:
 		for k in discs.size():
 			var b: Node3D = discs[k][0]
-			b.position = Vector3(0, -0.4, -0.5 - R - k * STEP)
-			b.rotation.y = float(discs[k][1]) * omega * t
+			b.position = (discs[k][1] as Vector3) + Vector3(0, -0.4, 0)
+			b.rotation.y = float(discs[k][2]) * omega_d * t
+			var a: Node3D = arms[k][0]
+			a.position = arms[k][1]
+			a.rotation.y = arm_angle(k, t)
 
-	func bot_hint(_f: Fighter, _t: float) -> Dictionary:
-		return {"x": 0.0}
+	func affect(f: Fighter, t: float, _dt: float) -> void:
+		var l := local(f.global_position)
+		for k in arms.size():
+			var e: Array = arms[k]
+			var rel := l - (e[1] as Vector3)
+			if rel.y > BOARD_TOP - 0.05 or rel.y < -0.5:
+				continue
+			var r := Vector2(rel.x, rel.z).length()
+			if r > R or r < 0.7:
+				continue
+			var a := arm_angle(k, t)
+			var d := Vector3(cos(a), 0, -sin(a))
+			if absf(d.x * rel.z - d.z * rel.x) < 0.75:
+				var tan_v := Vector3(rel.z, 0, -rel.x).normalized() * float(e[2])
+				hit(f, tan_v * 24.0 + Vector3(0, 10.0, 0), 0.9)
+				snd("race_punch", rel + (e[1] as Vector3), 0.0, 18.0)
+
+	func until(k: int, f: Fighter, t: float) -> float:
+		var e: Array = arms[k]
+		var rel := local(f.global_position) - (e[1] as Vector3)
+		var r := Vector2(rel.x, rel.z).length()
+		if r < 0.7 or r > R + 0.5 or absf(rel.y) > 1.0:
+			return INF
+		var phi := atan2(-rel.z, rel.x)
+		return wrapf((phi - arm_angle(k, t)) * float(e[2]), 0.0, PI) / float(e[4])
+
+	func bot_hint(f: Fighter, t: float) -> Dictionary:
+		var l := local(f.global_position)
+		var soon := INF
+		for k in arms.size():
+			soon = minf(soon, until(k, f, t))
+		var jump := soon < 0.22
+		# 다음 판이 더 높으면 가장자리에서 점프
+		for k in discs.size():
+			var c: Vector3 = discs[k][1]
+			if absf(l.z - c.z) <= R + 0.3:
+				var edge := l.z - (c.z - R)
+				var nh := rise if k == discs.size() - 1 else float(hs[k + 1])
+				if nh - l.y > 0.4 and edge < 1.5 and absf(l.x) < 2.5:
+					jump = true
+				break
+		return {"x": 0.0, "jump": jump and f.is_on_floor()}
 
 
 # ====================================================================== 대포 다리
-## 양쪽 대포 10문이 번갈아 다리를 가로질러 공을 쏜다. 세 문에 하나는 낮게 쏴서 점프로 넘어야 함
+## 두 줄 다리가 토막마다 높이가 다르다(1.4m 계단) — 높은 길·낮은 길을 오르내림. 군데군데 가시(밟으면 어지러움).
+## 양쪽 대포 10문이 번갈아 가로질러 쏨 — 높은 쪽 토막 높이에 맞춰 쏘므로 낮은 길은 머리 위로 지나가기도
 class Cannon extends Section:
-	const SPEED := 16.0
-	const R_ := 0.9
-	var guns: Array = []           ## [z, 위상, 쪽, 높이]
-	var period := 1.6
+	const SEG := 5.0
+	const NSEG := 10
+	const SPEED := 18.0
+	const R_ := 1.0
+	var hl: Array = []             ## [왼쪽 높이들, 오른쪽 높이들]
+	var spikes: Array = []         ## [x0, x1, z0, z1, 높이]
+	var guns: Array = []
+	var period := 1.5
 	var shots: Array = []
 
 	func build() -> void:
-		length = 52.0
-		width = 9.0
-		period = rng.randf_range(1.4, 1.8)
-		floor_box(0, 0, -length, width)
-		for k in 10:
-			var z := -3.5 - k * 4.6
+		width = 14.0
+		length = 3.0 + NSEG * SEG + 3.0
+		period = rng.randf_range(1.3, 1.7)
+		floor_box(0, 0, -3.0, width)
+		hl = [[], []]
+		for lane in 2:
+			var h := 0.0
+			for k in NSEG:
+				var u := rng.randf()
+				if u < 0.4 and h < 2.8:
+					h += 1.4
+				elif u < 0.7 and h > 0.0:
+					h -= 1.4
+				hl[lane].append(h)
+		# 끝 토막은 두 줄 같은 높이 (나가는 바닥)
+		rise = float(hl[0][NSEG - 1])
+		if absf(float(hl[1][NSEG - 2]) - rise) > 1.4:
+			hl[1][NSEG - 2] = 1.4
+		hl[1][NSEG - 1] = rise
+		floor_box(0, -length + 3.0, -length, width, rise)
+		for lane in 2:
+			var x := -3.5 if lane == 0 else 3.5
+			for k in NSEG:
+				var h := float(hl[lane][k])
+				var z0 := -3.0 - k * SEG
+				box(Vector3(x, (h - 3.0) * 0.5, z0 - SEG * 0.5), Vector3(7.0, h + 3.0, SEG), C_FLOOR if (k + lane) % 2 == 0 else C_FLOOR2)
+				if k > 0 and k < NSEG - 1 and rng.randf() < 0.3:
+					var sz := z0 - rng.randf_range(1.6, SEG - 1.6)
+					spikes.append([x - 3.4, x + 3.4, sz + 0.5, sz - 0.5, h])
+					spike_strip(Vector3(x, h, sz), Vector2(6.8, 1.0))
+		for k in NSEG:
+			var z := -3.0 - (k + 0.5) * SEG
 			var side := -1.0 if k % 2 == 0 else 1.0
-			var y := 0.75 if k % 3 == 2 else 1.4
+			var top := maxf(float(hl[0][k]), float(hl[1][k]))
+			var y := top + (0.75 if k % 3 == 2 else 1.5)
 			guns.append([z, rng.randf(), side, y])
 			box(Vector3(side * (width * 0.5 + 2.4), y - 0.5, z), Vector3(1.8, 1.6, 1.8), C_METAL)
+			box(Vector3(side * (width * 0.5 + 2.4), (y - 1.3 - 4.0) * 0.5, z), Vector3(1.0, y - 1.3 + 4.0, 1.0), C_METAL, false)
 			if not srv():
 				var barrel := MeshInstance3D.new()
 				var cm := CylinderMesh.new()
-				cm.top_radius = 0.7
-				cm.bottom_radius = 0.85
+				cm.top_radius = 0.75
+				cm.bottom_radius = 0.9
 				cm.height = 2.2
 				barrel.mesh = cm
 				barrel.material_override = mat(Color(0.2, 0.2, 0.26))
@@ -1002,6 +1203,12 @@ class Cannon extends Section:
 				ball.visible = false
 				add_child(ball)
 				shots.append(ball)
+
+	func lane_h(x: float, z: float) -> float:
+		var k := clampi(int(floor((-z - 3.0) / SEG)), 0, NSEG - 1)
+		if z > -3.0:
+			return 0.0
+		return float(hl[0 if x < 0.0 else 1][k])
 
 	func shot_pos(k: int, t: float):
 		var u := fposmod(t / period + float(guns[k][1]), 1.0) * period
@@ -1021,7 +1228,7 @@ class Cannon extends Section:
 		for k in guns.size():
 			var u := fposmod(t / period + float(guns[k][1]), 1.0)
 			if rising(k, u < 0.15):
-				snd("race_cannon", Vector3(float(guns[k][2]) * (width * 0.5 + 1.6), 1.4, float(guns[k][0])), 0.0, 26.0)
+				snd("race_cannon", Vector3(float(guns[k][2]) * (width * 0.5 + 1.6), float(guns[k][3]), float(guns[k][0])), 0.0, 26.0)
 
 	func affect(f: Fighter, t: float, _dt: float) -> void:
 		var l := local(f.global_position)
@@ -1030,44 +1237,54 @@ class Cannon extends Section:
 			if p == null:
 				continue
 			var q: Vector3 = p
-			# 몸(발 ~ 머리)과 공이 겹치면
 			if absf(q.x - l.x) < R_ + 0.5 and absf(q.z - l.z) < R_ + 0.5 and q.y > l.y - R_ and q.y < l.y + 2.1 + R_:
 				hit(f, Vector3(-float(guns[k][2]) * 22.0, 7.0, 0), 1.0)
+		for s in spikes:
+			if l.x > float(s[0]) and l.x < float(s[1]) and l.z < float(s[2]) and l.z > float(s[3]) and l.y < float(s[4]) + 0.5:
+				hit(f, Vector3(0, 6.0, 5.0), 1.6)
 
 	func bot_hint(f: Fighter, t: float) -> Dictionary:
 		var l := local(f.global_position)
+		var lx := -3.5 if f.slot % 2 == 0 else 3.5
+		var on := f.is_on_floor()
+		var jump := false
+		# 바로 앞 토막이 더 높으면 / 가시가 바로 앞이면 점프
+		var ahead := lane_h(lx, l.z - 1.3)
+		if ahead - l.y > 0.4:
+			jump = true
+		for s in spikes:
+			if l.x > float(s[0]) and l.x < float(s[1]) and l.z - float(s[2]) > 0.2 and l.z - float(s[2]) < 1.5:
+				jump = true
+		var wait := false
 		for k in guns.size():
 			var dz := l.z - float(guns[k][0])
 			if dz > -0.8 and dz < 3.0:
-				var low := float(guns[k][3]) < 1.0
-				var danger := false
-				var jump := false
+				var low := float(guns[k][3]) - lane_h(lx, l.z) < 1.0
 				for s in 5:
 					var p = shot_pos(k, t + s * 0.15)
-					if p != null and absf((p as Vector3).x - l.x) < 2.4:
-						danger = true
+					if p != null and absf((p as Vector3).x - l.x) < 2.6 and (p as Vector3).y < l.y + 2.6:
 						if low and s <= 1 and absf(dz) < 1.0:
 							jump = true
-				if low:
-					return {"x": 0.0, "jump": jump}
-				return {"x": 0.0, "wait": danger and dz > 0.6}
-		return {"x": 0.0}
+						elif not low and dz > 0.6:
+							wait = true
+				break
+		return {"x": lx, "jump": jump and on, "wait": wait and not jump}
 
 
 # ====================================================================== 누운 풍차
 ## 거대한 풍차 셋이 누워서(날개가 바닥과 나란히) 양쪽에서 엇갈려 돈다. 도는 날개 위에 올라타 점프로 다음 풍차로 건너감
 class Windmill extends Section:
-	const R := 12.0
-	const BW := 4.0
-	const HUB := 4.5
+	const R := 14.0
+	const BW := 4.4
+	const HUB := 5.0
 	const BLADES := 6
-	const GAP := 17.0
+	const GAP := 19.5
 	var rotors: Array = []         ## [몸, 중심, 방향, 위상]
 	var omega := 0.5
 
 	func build() -> void:
 		width = 30.0
-		omega = rng.randf_range(0.3, 0.4)
+		omega = rng.randf_range(0.4, 0.5)
 		floor_box(0, 0, -3.0, 8)
 		var d0 := 1.0 if rng.randf() < 0.5 else -1.0
 		for k in 3:
@@ -1146,7 +1363,7 @@ class Hop extends Section:
 
 	func build() -> void:
 		width = 14.0
-		omega = rng.randf_range(1.2, 1.6)
+		omega = rng.randf_range(1.7, 2.1)
 		floor_box(0, 0, -3.0, 14)
 		var z := -3.0
 		var y := 0.0
@@ -1154,12 +1371,12 @@ class Hop extends Section:
 			var k := n / 2
 			var lane := -1.0 if n % 2 == 0 else 1.0
 			if n % 2 == 0:
-				z -= rng.randf_range(4.0, 4.6)
+				z -= rng.randf_range(4.4, 5.0)
 				y = clampf(y + rng.randf_range(-0.6, 0.9), -0.5, 2.5)
 			var x := lane * 3.6 + rng.randf_range(-1.0, 1.0) * (1.0 if k % 2 == 0 else -1.0)
-			var bob := 0.0 if (k + (1 if lane > 0 else 0)) % 3 != 2 else rng.randf_range(1.0, 1.6)
+			var bob := 0.0 if (k + (1 if lane > 0 else 0)) % 3 != 2 else rng.randf_range(1.2, 1.8)
 			var top := Vector3(x, y + (rng.randf_range(-0.4, 0.4) if lane > 0 else 0.0), z)
-			var r := rng.randf_range(1.5, 1.9)
+			var r := rng.randf_range(1.8, 2.2)
 			var body: Node3D
 			if bob > 0.0:
 				var cm: CylinderMesh = null
@@ -1224,24 +1441,19 @@ class Hop extends Section:
 
 
 # ====================================================================== 통나무 굴리기
-## 구멍 위로 가로로 누운 통나무 여덟 개가 뒤로 굴러간다 (위에 서면 뒤로 밀림). 통나무 사이를 점프로 건넘
+## 구멍 위로 가로누운 큰 통나무 8개가 뒤로 굴러간다 (위에 서면 뒤로 밀림). 통나무 몇 개엔 가시가 붙어 같이 돌아 —
+## 가시가 위로 올라왔을 때 밟으면 어지러워 쓰러짐. 통나무 사이는 점프로
 class Logs extends Section:
-	const LR := 1.5
-	const STEP := 4.6
-	var logs: Array = []           ## [몸, z, 빠르기]
+	const LR := 1.8
+	const STEP := 5.0
+	var logs: Array = []           ## [보이는 몸, z, 빠르기, 가시들 [[x0, x1, 각도]]]
 
 	func build() -> void:
-		width = 14.0
-		floor_box(0, 0, -2.5, 10)
+		width = 16.0
+		floor_box(0, 0, -2.5, 12)
+		var spiky := 0
 		for k in 8:
 			var z := -2.5 - LR - 0.3 - k * STEP
-			var cm: CylinderMesh = null
-			if not srv():
-				cm = CylinderMesh.new()
-				cm.top_radius = LR
-				cm.bottom_radius = LR
-				cm.height = width
-			# 충돌 모양은 가만히 있고(움직이는 몸은 엉뚱하게 튕겨 낼 수 있어서) 보이는 통나무만 돈다. 미는 것은 affect 에서
 			var b := StaticBody3D.new()
 			b.collision_layer = 1
 			b.collision_mask = 0
@@ -1251,16 +1463,26 @@ class Logs extends Section:
 			b.add_child(cs)
 			add_child(b)
 			b.position = Vector3(0, -LR, z)
+			var sp: Array = []
+			if k > 0 and (rng.randf() < 0.55 or (k == 6 and spiky < 2)):
+				spiky += 1
+				for p in rng.randi_range(1, 2):
+					var x0 := rng.randf_range(-width * 0.5, width * 0.5 - 4.0)
+					sp.append([x0, x0 + 4.0, rng.randf() * TAU])
 			var vis: Node3D = null
-			if cm:
+			if not srv():
 				vis = Node3D.new()
 				b.add_child(vis)
 				var mi := MeshInstance3D.new()
+				var cm := CylinderMesh.new()
+				cm.top_radius = LR
+				cm.bottom_radius = LR
+				cm.height = width
 				mi.mesh = cm
 				mi.material_override = mat(C_FLOOR if k % 2 == 0 else Color(0.85, 0.6, 0.35))
 				mi.rotation.z = PI * 0.5
 				vis.add_child(mi)
-				for r in 3:                   # 굴러가는 게 보이게 줄무늬
+				for r in 3:
 					var st := MeshInstance3D.new()
 					st.mesh = box_mesh(Vector3(width + 0.04, 0.12, 0.5))
 					st.material_override = mat(Color(0.55, 0.35, 0.2))
@@ -1268,9 +1490,25 @@ class Logs extends Section:
 					st.position = Vector3(0, sin(a) * LR, cos(a) * LR)
 					st.rotation.x = -a
 					vis.add_child(st)
-			logs.append([vis, z, rng.randf_range(1.6, 2.6)])
+				var cone := CylinderMesh.new()
+				cone.top_radius = 0.0
+				cone.bottom_radius = 0.3
+				cone.height = 0.9
+				for s in sp:
+					var x := float(s[0]) + 0.3
+					while x < float(s[1]):
+						for da in [-0.22, 0.0, 0.22]:
+							var a: float = float(s[2]) + da
+							var c := MeshInstance3D.new()
+							c.mesh = cone
+							c.material_override = mat(Color(0.3, 0.3, 0.38))
+							c.position = Vector3(x, sin(a) * (LR + 0.4), cos(a) * (LR + 0.4))
+							c.rotation.x = PI * 0.5 - a
+							vis.add_child(c)
+						x += 0.55
+			logs.append([vis, z, rng.randf_range(1.8, 2.1), sp])
 		length = 2.5 + 8.0 * STEP + 3.0
-		floor_box(0, -length + 3.0, -length, 10)
+		floor_box(0, -length + 3.0, -length, 12)
 
 	func _log_shape() -> Shape3D:
 		var cm := CylinderMesh.new()
@@ -1278,31 +1516,48 @@ class Logs extends Section:
 		cm.bottom_radius = LR
 		cm.height = width
 		cm.radial_segments = 20
-		var sh := cm.create_convex_shape(true, false)
-		return sh
+		return cm.create_convex_shape(true, false)
 
 	func update(t: float) -> void:
 		for e in logs:
 			if e[0]:
 				(e[0] as Node3D).rotation.x = float(e[2]) * t
 
-	## 통나무 위에 서 있으면 뒤로 밀림 (윗면이 뒤로 굴러감)
-	func affect(f: Fighter, _t: float, dt: float) -> void:
+	func affect(f: Fighter, t: float, dt: float) -> void:
 		if not f.is_on_floor():
 			return
 		var l := local(f.global_position)
 		for e in logs:
 			if absf(l.z - float(e[1])) < LR + 0.3 and l.y > -1.0:
 				f.global_position.z += float(e[2]) * LR * dt
+				var th := float(e[2]) * t
+				for s in e[3]:
+					if l.x > float(s[0]) - 0.4 and l.x < float(s[1]) + 0.4 and absf(wrapf(float(s[2]) - th - PI * 0.5, -PI, PI)) < 0.55:
+						hit(f, Vector3(0, 5.0, 0), 1.2)
 				return
 
 	func bot_hint(f: Fighter, _t: float) -> Dictionary:
 		var l := local(f.global_position)
+		var cur: Array = []
+		for e in logs:
+			if absf(l.z - float(e[1])) < LR + 0.4:
+				cur = e[3]
 		for e in logs:
 			var z := float(e[1])
 			if z < l.z - 0.6:
+				# 지금 통나무와 다음 통나무에서 가시가 없는 자리로
+				var bx := 0.0
+				var bv := -INF
+				for cx in [-6.0, -3.5, -1.0, 1.0, 3.5, 6.0]:
+					var v := -absf(cx - l.x) * 0.15
+					for s in e[3] + cur:
+						if cx > float(s[0]) - 1.0 and cx < float(s[1]) + 1.0:
+							v -= 10.0
+					if v > bv:
+						bv = v
+						bx = cx
 				var d := l.z - z
-				return {"x": 0.0, "jump": f.is_on_floor() and d < STEP + 0.4 and d > 2.4}
+				return {"x": bx, "jump": f.is_on_floor() and d < STEP + 0.4 and d > 2.6 and absf(bx - l.x) < 1.5}
 		return {"x": 0.0}
 
 
@@ -1312,17 +1567,17 @@ class Rope extends Section:
 	var ropes: Array = []          ## [몸, 가운데 z, 폭(앞뒤), 높이, 빠르기, 위상]
 
 	func build() -> void:
-		length = 54.0
-		width = 12.0
+		length = 68.0
+		width = 14.0
 		floor_box(0, 0, -length, width)
-		for k in 5:
-			var zc := -6.0 - k * 10.5
+		for k in 6:
+			var zc := -6.5 - k * 11.0
 			var high := k % 2 == 1
 			var y := 2.65 if high else 0.45
-			var b := ghost(Vector3(width + 2.0, 0.55, 0.55), C_HAZ2 if high else C_HAZ)
-			ropes.append([b, zc, 4.5, y, rng.randf_range(1.6, 2.4), rng.randf() * TAU])
-			box(Vector3(-width * 0.5 - 1.2, y * 0.5 + 0.5, zc), Vector3(0.4, y + 1.0, 9.6), C_METAL, false)
-			box(Vector3(width * 0.5 + 1.2, y * 0.5 + 0.5, zc), Vector3(0.4, y + 1.0, 9.6), C_METAL, false)
+			var b := ghost(Vector3(width + 2.0, 0.65, 0.65), C_HAZ2 if high else C_HAZ)
+			ropes.append([b, zc, 5.0, y, rng.randf_range(2.2, 3.0), rng.randf() * TAU])
+			box(Vector3(-width * 0.5 - 1.2, y * 0.5 + 0.5, zc), Vector3(0.4, y + 1.0, 10.6), C_METAL, false)
+			box(Vector3(width * 0.5 + 1.2, y * 0.5 + 0.5, zc), Vector3(0.4, y + 1.0, 10.6), C_METAL, false)
 
 	func rope_z(k: int, t: float) -> float:
 		var e: Array = ropes[k]
@@ -1366,21 +1621,21 @@ class Rope extends Section:
 ## 5×8 바닥 칸이 차례로 4m 높이까지 쾅 솟았다 내려간다. 솟는 칸 위에 있으면 공중으로 튕겨 나감, 솟은 칸은 벽이 됨
 class Pistons extends Section:
 	const COLS := 5
-	const ROWS := 8
-	const SP := 3.6
-	const UP := 4.0
+	const ROWS := 9
+	const SP := 4.2
+	const UP := 4.5
 	var cells: Array = []          ## [몸, 위상]
 	var period := 2.8
 
 	func build() -> void:
 		width = COLS * SP
 		length = 2.0 + ROWS * SP + 2.0
-		period = rng.randf_range(2.5, 3.1)
+		period = rng.randf_range(2.2, 2.7)
 		floor_box(0, 0, -2.0, width)
 		floor_box(0, -length + 2.0, -length, width)
 		for r in ROWS:
 			for c in COLS:
-				var sz := Vector3(SP - 0.06, 8.0, SP - 0.06)
+				var sz := Vector3(SP - 0.06, 9.0, SP - 0.06)
 				var b := mover(box_shape(sz), box_mesh(sz), C_FLOOR if (r + c) % 2 == 0 else C_FLOOR2)
 				cells.append([b, rng.randf()])
 
@@ -1403,7 +1658,7 @@ class Pistons extends Section:
 	func update(t: float) -> void:
 		for k in cells.size():
 			var lf: Array = lift(k, t)
-			(cells[k][0] as Node3D).position = cell_pos(k) + Vector3(0, float(lf[0]) - 4.0, 0)
+			(cells[k][0] as Node3D).position = cell_pos(k) + Vector3(0, float(lf[0]) - 4.5, 0)
 			if rising(k, bool(lf[1])):
 				snd("race_slam", cell_pos(k) + Vector3(0, UP, 0), -4.0, 14.0)
 

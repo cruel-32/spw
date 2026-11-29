@@ -83,7 +83,7 @@ func _physics_process(delta: float) -> void:
 	if wait and absf(tx - pos.x) < 0.3:
 		f.intent_move = Vector3.ZERO
 	var jump := bool(hint.get("jump", false))
-	if not jump and not wait and f.is_on_floor() and _jump_cool <= 0.0 and s and not (s.kind in ["movers", "windmill", "hop"]) and s.gap_ahead(f):
+	if not jump and not wait and f.is_on_floor() and _jump_cool <= 0.0 and s and not (s.kind in ["movers", "windmill", "hop", "pads"]) and s.gap_ahead(f):
 		jump = true
 	if jump and _jump_cool <= 0.0:
 		f.intent_jump = true

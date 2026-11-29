@@ -840,7 +840,7 @@ func on_client_message(pid: int, msg: Array) -> void:
 				var sec := int(msg[1])
 				var id := int(msg[2])
 				if sec >= 0 and sec < sections.size() and sections[sec].has_method(&"is_real") and sections[sec].is_real(id) \
-						and absf(f.global_position.z - (sections[sec].z0 + float(sections[sec].wall_z[id / 5]))) < 4.0:
+						and absf(f.global_position.z - (sections[sec].z0 + float(sections[sec].wall_z[sections[sec].wall_of(id)]))) < 4.0:
 					_break_door(sec, id)
 					broadcast(["door", sec, id])
 		"pop":
