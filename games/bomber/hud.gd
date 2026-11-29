@@ -102,20 +102,19 @@ func _process(delta: float) -> void:
     var bottom := scr.y - (250.0 if _touch else 70.0)
     if human and not human.dead and game.state != PartyGame.State.ENDED:
         var s := human.slot
-        _stats.set_values(["폭탄 %d" % game.stat(s, 0), "범위 %.1fm" % game.Phys.blast_radius(game.stat(s, 1)),
-                "속도 %d" % game.stat(s, 2), "쿨 %.2f초" % game.throw_cooldown(human)])
+        _stats.set_values(["폭탄 %d / %d" % [game.bombs_ready(s), game.stat(s, 0)], "범위 %.1fm" % game.Phys.blast_radius(game.stat(s, 1)),
+                "속도 %d" % game.stat(s, 2), "쿨 %.2f초" % game.reload_time(s)])
         _stats.visible = true
         # 던지기 막대 글자 (돌피하기처럼): 쿨타임 남은 시간 / 차징 / 준비
         var col := UI.TEAL
-        if human.cooldown_timer > 0.0:
-            _cool.text = "쿨타임 %.1f초" % human.cooldown_timer
-            col = UI.BLUE
-        elif human.charging and human.charge_time >= human.tap_threshold:
+        if human.charging and human.charge_time >= human.tap_threshold:
             _cool.text = "차징 %d%%" % int(round(human.get_charge_ratio() * 100.0))
             col = UI.YELLOW
-        elif game.active_bombs_of(s) >= game.stat(s, 0):
-            _cool.text = "폭탄이 터지길 기다리는 중"
-            col = UI.CREAM
+        elif game.bombs_ready(s) <= 0:
+            _cool.text = "쿨타임 %.1f초" % game.next_reload_in(s)
+            col = UI.BLUE
+        elif game.stat(s, 0) > 1:
+            _cool.text = "던지기 준비! (폭탄 %d개)" % game.bombs_ready(s)
         else:
             _cool.text = "던지기 준비!"
         _cool.add_theme_color_override("font_color", col.lightened(0.35))
@@ -173,16 +172,15 @@ func _draw_cool_bar() -> void:
     draw_style_box(frame, Rect2(pos - Vector2(5, 5), Vector2(BAR_W + 10, BAR_H + 10)))
     var fill := 1.0
     var col := UI.TEAL
-    if h.cooldown_timer > 0.0:
-        fill = 1.0 - h.cooldown_timer / maxf(h.cooldown_total, 0.01)
-        col = UI.BLUE
-    elif h.charging and h.charge_time >= h.tap_threshold:
+    if h.charging and h.charge_time >= h.tap_threshold:
         fill = h.get_charge_ratio()
         col = UI.YELLOW.lerp(UI.RED, fill)
         if fill >= 0.999:
             col = col.lerp(Color.WHITE, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.025))
-    elif game.active_bombs_of(h.slot) >= game.stat(h.slot, 0):
-        col = Color(UI.INK, 0.3)
+    elif game.bombs_ready(h.slot) <= 0:
+        # 폭탄 쿨타임: 다음 폭탄이 채워질 때까지 파랗게 차오름
+        fill = 1.0 - game.next_reload_in(h.slot) / maxf(game.reload_time(h.slot), 0.01)
+        col = UI.BLUE
     if fill > 0.02:
         var bar := StyleBoxFlat.new()
         bar.bg_color = col

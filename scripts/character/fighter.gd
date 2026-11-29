@@ -1112,8 +1112,10 @@ func _update_push(delta: float, pressed: bool) -> void:
                     Sfx.play("charge_full")
             if not pressed:
                 _release_push()
-    elif pressed and not _charge_was_pressed and cooldown_timer <= 0.0 and dash_timer <= 0.0:
+    elif pressed and not _charge_was_pressed and cooldown_timer <= 0.0 and dash_timer <= 0.0 \
+            and not (throw_mode and game and game.has_method(&"can_throw") and not game.can_throw(self)):
         # 쿨타임 중에 누른 것은 아예 무시 (탭·차징 모두). 쿨타임이 끝난 뒤 새로 눌러야 함
+        # 던지기 모드: 던질 폭탄이 없으면(폭탄 쿨타임 중) 탭·차징 모두 안 됨
         charging = true
         charge_time = 0.0
         _full_sfx = false

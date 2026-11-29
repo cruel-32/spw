@@ -43,8 +43,9 @@ const BODY_SCALE := 1.3           ## 캐릭터 크기 (블록 2m 에 맞춰 키�
 const BASE_SPEED := 7.2           ## 이동 속도 (속도 아이템 1개마다 +SPEED_STEP) — 처음(4.8)의 1.5배
 const SPEED_STEP := 0.9
 const CHARGE_TIME := 0.7          ## 끝까지 멀리 던지려면 누르는 시간
-const THROW_COOLDOWN := 0.8       ## 던지거나 놓은 뒤 이 시간 동안은 아무것도 못 함 (쿨타임 아이템마다 -COOL_STEP)
-const COOL_STEP := 0.15
+const THROW_LOCK := 0.45          ## 던지거나 놓은 뒤 이 시간 동안은 움직이지도 못 함 (짧게 고정)
+const RELOAD := 1.8               ## 폭탄 쿨타임: 던진 폭탄 하나가 손에 다시 채워지기까지 (터지는 것과 상관없음)
+const COOL_STEP := 0.15           ##   쿨타임 아이템 1개마다 이만큼 줄어듦 (최대 MAX_COOL 개 → 1.35초)
 const MAX_COOL := 3
 const BOMB_HIT_R := 1.1           ## 날아가는 폭탄이 캐릭터 몸(세로 막대)에 이만큼 가까이 지나가면 맞음 → 살짝 밀려남
 const BOMB_HIT_PUSH := 7.0
@@ -103,7 +104,8 @@ var _ghost_timer := 0.0
 var _bomb_timer := 0.0
 var _ghost_send_timer := 0.0
 var _ghost_charge_was := false
-var _pending_throws := 0          ## 클라이언트: 서버에 던지기를 보냈지만 아직 폭탄 알림을 못 받은 수
+var _pending_throws := 0          ## (안 씀: 예전 '터져야 다시 던짐' 규칙용)
+var _reload := {}                 ## slot -> [던진 폭탄이 다시 채워지는 시각, ...]. 서버·오프라인은 모두, 클라이언트는 내 것만
 
 # 화면
 var _col_bodies := {}             ## 칸 -> StaticBody3D (블록 기둥 충돌)
@@ -587,9 +589,51 @@ func stat(slot: int, k: int) -> int:
     return int(stats[slot][k]) if stats.has(slot) else 0
 
 
-## 던지거나 놓은 뒤 쿨타임 (Fighter 가 던질 때 물어봄 — 이 동안 움직이지도 못함)
-func throw_cooldown(f: Fighter) -> float:
-    return maxf(THROW_COOLDOWN - COOL_STEP * stat(f.slot, 3), 0.3)
+## 던지거나 놓은 뒤 잠깐 멈춤 (Fighter 가 던질 때 물어봄 — 이 동안 움직이지도 못함)
+func throw_cooldown(_f: Fighter) -> float:
+    return THROW_LOCK
+
+
+## 폭탄 쿨타임: 던진 폭탄 하나가 다시 채워지는 시간 (쿨타임 아이템으로 줄어듦)
+func reload_time(slot: int) -> float:
+    return RELOAD - COOL_STEP * stat(slot, 3)
+
+
+## 지금 손에 있는 폭탄 수 = 폭탄 개수 − 아직 다시 채워지지 않은 수. 폭탄이 안 터져도 쿨타임이 지나면 다시 던질 수 있음
+func bombs_ready(slot: int, at: float = -1.0) -> int:
+    var now := net_now() if at < 0.0 else at
+    var used := 0
+    for t in _reload.get(slot, []):
+        if float(t) > now:
+            used += 1
+    return maxi(stat(slot, 0) - used, 0)
+
+
+## 다음 폭탄이 채워지기까지 남은 시간 (손에 하나라도 있으면 0)
+func next_reload_in(slot: int) -> float:
+    if bombs_ready(slot) > 0:
+        return 0.0
+    var now := net_now()
+    var best := INF
+    for t in _reload.get(slot, []):
+        if float(t) > now:
+            best = minf(best, float(t) - now)
+    return 0.0 if best == INF else best
+
+
+func _use_bomb(slot: int) -> void:
+    var now := net_now()
+    var list: Array = []
+    for t in _reload.get(slot, []):
+        if float(t) > now:
+            list.append(t)
+    list.append(now + reload_time(slot))
+    _reload[slot] = list
+
+
+## Fighter 가 누르기 시작할 때 물어봄: 던질 폭탄이 없으면 탭·차징 모두 안 됨
+func can_throw(f: Fighter) -> bool:
+    return not f.dead and is_playing() and bombs_ready(f.slot) > 0
 
 
 func active_bombs_of(slot: int, ghost: bool = false) -> int:
@@ -646,14 +690,11 @@ func throw_predict(f: Fighter, r: float, dir: Vector3 = Vector3.ZERO) -> Array:
 func on_throw(f: Fighter, r: float) -> bool:
     if f.dead or not is_playing() or f.remote:
         return false
-    if active_bombs_of(f.slot) >= stat(f.slot, 0):
-        if f == human:
-            popup_text(f.global_position + Vector3(0, 2.4, 0), "폭탄이 터져야 다시 던져요", Color(0.9, 0.9, 0.9))
+    if bombs_ready(f.slot) <= 0:
         return false
     var st := throw_start(f, r)
+    _use_bomb(f.slot)
     if is_client():
-        _pending_throws += 1           # 서버가 폭탄을 알려 줄 때까지 내 폭탄 수에 미리 셈 (연타로 두 번 보내지 않게)
-        get_tree().create_timer(0.6).timeout.connect(func(): _pending_throws = maxi(_pending_throws - 1, 0))
         send_to_server(["throw", st[0], st[1]])
         return true
     _create_bomb(f.slot, stat(f.slot, 1), false, st[0], st[1])
@@ -1841,8 +1882,10 @@ func on_client_message(pid: int, msg: Array) -> void:
             if f and not f.dead and msg.size() >= 3 and _loaded.has(pid) and play_start_t > 0.0 and float(msg[1]) >= play_start_t:
                 _server_receive_state(f, float(msg[1]), msg[2])
         "throw":
+            # 클라이언트 시계가 조금 빠를 수 있어 0.2초 여유
             if ok and not f.dead and msg.size() >= 3 and msg[1] is Vector3 and msg[2] is Vector3 \
-                    and active_bombs_of(f.slot) < stat(f.slot, 0):
+                    and bombs_ready(f.slot, net_now() + 0.2) > 0:
+                _use_bomb(f.slot)
                 var from: Vector3 = msg[1]
                 var vel: Vector3 = msg[2]
                 if from.distance_to(hand_pos(f)) < 4.0:
@@ -1963,8 +2006,6 @@ func on_server_message(msg: Array) -> void:
                 f.net_lag = lerpf(f.net_lag, now - float(e[0]), 0.1)
                 Sync.push_entry(f, e)
         "bomb":
-            if human and int(msg[2]) == human.slot and not bool(msg[4]):
-                _pending_throws = maxi(_pending_throws - 1, 0)
             if not bombs.has(int(msg[1])):
                 _add_bomb(int(msg[1]), int(msg[2]), int(msg[3]), bool(msg[4]), msg[5], msg[6], float(msg[7]))
         "sink":
