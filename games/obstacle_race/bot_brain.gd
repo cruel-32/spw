@@ -65,11 +65,16 @@ func _physics_process(delta: float) -> void:
 	var hint: Dictionary = s.bot_hint(f, now) if s else {}
 	var tx: float = float(hint.get("x", lane)) + (lane * 0.25 if not hint.has("x") else 0.0)
 	var wait := bool(hint.get("wait", false))
+	if wait:
+		_stuck_t = 0.0             # 일부러 기다리는 건 막힌 게 아님
+		stuck = false
 	_commit = maxf(_commit - delta, 0.0)
 	if _commit > 0.0:
 		wait = false
 	var to_x := clampf((tx - pos.x) * 0.6, -1.0, 1.0)
 	var fwd := 0.0 if wait else -1.0
+	if bool(hint.get("align", false)) and absf(tx - pos.x) > 0.9:
+		fwd *= 0.2                 # 옆으로 먼저 맞추고 나아감 (발판 고르기 등)
 	f.intent_face = Vector3.ZERO
 	f.intent_move = Vector3(to_x, 0, fwd).limit_length(1.0) * speed
 	if wait and absf(tx - pos.x) < 0.3:

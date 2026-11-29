@@ -31,7 +31,7 @@ const FALL_DEPTH := 9.0           ## 체크포인트보다 이만큼 아래로 �
 const RESPAWN_DELAY := 0.6
 const WATER_DEPTH := 13.0         ## 물 높이 (코스 아래)
 
-const TIME_LIMIT := 120.0
+const TIME_LIMIT := 150.0
 const HURRY := 20.0
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
