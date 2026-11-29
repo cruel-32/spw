@@ -77,17 +77,21 @@ func _physics_process(delta: float) -> void:
 		fwd *= 0.2                 # 옆으로 먼저 맞추고 나아감 (발판 고르기 등)
 	f.intent_face = Vector3.ZERO
 	f.intent_move = Vector3(to_x, 0, fwd).limit_length(1.0) * speed
+	if hint.has("tz") and s:                # 목표 지점(안쪽 x·z)으로 곧장 (풍차·징검다리)
+		var to := Vector3(tx - pos.x, 0, s.global_position.z + float(hint["tz"]) - pos.z)
+		f.intent_move = (to.normalized() if to.length() > 0.3 else Vector3.ZERO) * (0.0 if wait else speed)
 	if wait and absf(tx - pos.x) < 0.3:
 		f.intent_move = Vector3.ZERO
 	var jump := bool(hint.get("jump", false))
-	if not jump and not wait and f.is_on_floor() and _jump_cool <= 0.0 and s and s.kind != "movers" and s.gap_ahead(f):
+	if not jump and not wait and f.is_on_floor() and _jump_cool <= 0.0 and s and not (s.kind in ["movers", "windmill", "hop"]) and s.gap_ahead(f):
 		jump = true
 	if jump and _jump_cool <= 0.0:
 		f.intent_jump = true
 		_jump_cool = 0.5
 		if bool(hint.get("jump", false)):
 			_commit = 0.8
-			f.intent_move = Vector3(to_x * 0.5, 0, -1.0).limit_length(1.0)
+			if not hint.has("tz"):
+				f.intent_move = Vector3(to_x * 0.5, 0, -1.0).limit_length(1.0)
 	if stuck and s == null:
 		stuck = false
 		lane = randf_range(-2.0, 2.0)

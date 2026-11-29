@@ -1,6 +1,6 @@
 extends PartyGame
 ## [게임 모듈] 꽈당 레이스 — 장애물 달리기
-## - 하늘에 떠 있는 코스: 출발 → 구간 SECTIONS 개 → 결승 오르막. 구간은 12가지(course.gd) 중에서 판마다 무작위로 골라 이어 붙임
+## - 하늘에 떠 있는 코스: 출발 → 구간 SECTIONS 개 → 결승 오르막. 구간은 16가지(course.gd) 중에서 판마다 무작위로 골라 이어 붙임
 ##   (방이 정한 시드 online_match.seed 로 모든 기기가 같은 코스를 만든다)
 ## - 구간 사이마다 체크포인트(깃발). 떨어지면 잠깐 뒤 마지막으로 지난 깃발에서 다시 시작 (탈락 없음)
 ## - 먼저 결승선을 넘을수록 높은 순위: 점수는 무궁화와 같음 (12명이면 1등 12점, 2등 11점 …). 팀전은 팀원 점수 합
@@ -18,12 +18,12 @@ const Toon := preload("res://scripts/world/toon.gd")
 const Sync := preload("res://scripts/core/fighter_sync.gd")
 const Teams := preload("res://scripts/core/teams.gd")
 
-const SECTIONS := 4               ## 한 판에 쓰는 구간 수
-const LIFT := 50.0                ## 코스 높이 (땅 위) — 경기장 밖 산보다 높게. 코스는 z +100 → 약 -110 (지형 가장자리 산 안쪽)
+const SECTIONS := 8               ## 한 판에 쓰는 구간 수
+const LIFT := 80.0                ## 코스 높이 (땅 위) — 경기장 밖 산(약 64m)보다 높게. 코스는 z +250 → 약 -250
 const START_LEN := 14.0
-const START_W := 18.0
+const START_W := 22.0
 const PAD_LEN := 6.0
-const PAD_W := 12.0
+const PAD_W := 16.0
 const RAMP_LEN := 12.0
 const RAMP_RISE := 3.0
 const GOAL_LEN := 16.0
@@ -31,8 +31,8 @@ const FALL_DEPTH := 9.0           ## 체크포인트보다 이만큼 아래로 �
 const RESPAWN_DELAY := 0.6
 const WATER_DEPTH := 13.0         ## 물 높이 (코스 아래)
 
-const TIME_LIMIT := 150.0
-const HURRY := 20.0
+const TIME_LIMIT := 300.0
+const HURRY := 30.0
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
@@ -111,7 +111,7 @@ func _build_course() -> void:
 	var force := OS.get_environment("RACE_KINDS")          # 개발용 (혼자 연습): 구간 지정 "discs,doors"
 	if force != "" and not is_online_match():
 		kinds = Array(force.split(","))
-	var z := 100.0
+	var z := 250.0
 	var y := course_y
 	# 출발대
 	_plat(Vector3(0, y, z - START_LEN * 0.5), Vector3(START_W, 1.0, START_LEN), Course.C_FLOOR)
@@ -238,7 +238,7 @@ func _build_scenery() -> void:
 	water.position = Vector3(0, course_y - WATER_DEPTH, (start_z + finish_z) * 0.5)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed + 5
-	for i in 14:
+	for i in 26:
 		var isl := MeshInstance3D.new()
 		var cm := CylinderMesh.new()
 		cm.top_radius = rng.randf_range(4, 10)
@@ -455,7 +455,7 @@ func _track(f: Fighter, pos: Vector3) -> void:
 		best[f.slot] = p
 	for j in range(k + 1, checkpoints.size()):
 		var c: Dictionary = checkpoints[j]
-		if pos.z <= float(c.z) and pos.y > float(c.y) - 1.5:
+		if pos.z <= float(c.z) and pos.y > float(c.y) - 1.5 and pos.y < float(c.y) + 5.0:
 			cp[f.slot] = j
 			if f == human and not is_server():
 				Sfx.play("race_check")
@@ -474,6 +474,8 @@ func _local_tick(f: Fighter, t: float, dt: float) -> void:
 	if f.remote or left.has(f.slot):
 		return
 	var pos := f.global_position
+	if f.velocity.y > 14.0:                # 움직이는 장애물에 끼어 하늘로 튕겨 나가는 일 막기 (점프대도 10 안쪽)
+		f.velocity.y = 14.0
 	if not finished.has(f.slot):
 		var s := section_at(pos.z)
 		if s and is_playing():
