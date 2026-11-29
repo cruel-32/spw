@@ -1,40 +1,37 @@
 extends Control
 const LoadingOverlay := preload("res://scripts/ui/loading_overlay.gd")
-## 3단계: 대기룸 — 참가자 슬롯(캐릭터 초상화, 최대 12), 레디, 방장 설정/강퇴/위임, 채팅, 게임 시작
-## 슬롯 색 = 게임 안 캐릭터 색 (Fighter.SLOT_COLORS, 초상화 ui/portraits/slot_N.png)
+## 3단계: 대기룸 — 웹 페이지처럼: 왼쪽 = 위 막대(방 이름·상태·나가기) · 경기 설정 한 장 · 참가자 · 아래 레디/시작, 오른쪽 = 채팅만
+##   경기 설정: [경기] R1 게임 ▼ · R2 게임 ▼ … [+ 라운드]  (라운드 수 = 칸 수)  /  [팀] 개인전·2팀… ▼ [인원] [봇 채우기]
+##   참가자: 팀전 = 팀 색 열 (내 팀은 굵은 테두리·'내 팀'), 개인전 = 목록. 봇 자리도 사람처럼 (얼굴·이름·BOT)
+##   사람에게 하는 일(팀 옮기기·방장 넘기기·강퇴·신고·차단)은 줄 오른쪽 '•••' 메뉴
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
 const Series := preload("res://scripts/core/series.gd")
 const Teams := preload("res://scripts/core/teams.gd")
+const CHAT_W := 300.0
 
 var app: Node
 var _title: Label
+var _s_name: LineEdit
 var _state_badge_holder: HBoxContainer
+var _rounds_box: HBoxContainer        ## 경기: 가로 아코디언 (라운드마다 한 칸 + '+ 라운드' 칸)
+var _mode_row: HBoxContainer          ## 참가자 제목 옆: 팀 수 · 최대 인원 · 봇 채우기
+const ACC_H := 98.0                   ## 아코디언 칸 높이 (모두 같은 높이, 위아래 줄 맞춤)
+const ACC_TAB_W := 104.0              ## 접힌 칸 너비
+var _focus_round := 0                 ## 지금 보고 있는 라운드 (썸네일·소개)
 var _slots_label: Label
-var _grid: GridContainer
-var _game_img_holder: Control
-var _game_name: Label
-var _game_desc: Label
-var _settings_box: VBoxContainer
+var _my_team_label: Label
+var _slots: VBoxContainer
+var _last_slots_key := ""
+var _last_settings_key := ""
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
 var _status: Label
 var _ready_btn: Button
 var _start_btn: Button
 var _playing_overlay: Control
-var _s_name: LineEdit
-var _s_max: SpinBox
-var _s_bots: CheckBox
-var _mode_bar: HBoxContainer          # 상단 '경기 방식' 바 (팀 · 라운드)
-var _mode_key := ""
-var _s_round_box: GridContainer
-var _s_round_opts: Array[OptionButton] = []
 var _overlay_text: Label
-var _settings_mode := ""
-var _shown_game := ""
-
-
 var _last_members := -1
 var _last_ready := false
 
@@ -43,113 +40,113 @@ func _ready() -> void:
     var margin := MarginContainer.new()
     margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     for side in ["left", "right"]:
-        margin.add_theme_constant_override("margin_" + side, 28)
+        margin.add_theme_constant_override("margin_" + side, 24)
     margin.add_theme_constant_override("margin_top", 16)
     margin.add_theme_constant_override("margin_bottom", 22)
     add_child(margin)
-    var root := UI.vbox(14)
+    var root := UI.hbox(18)
     margin.add_child(root)
 
-    # 상단 바: 방 이름 · 게임/상태 배지 · 나가기
+    # ---- 왼쪽
+    var left := UI.vbox(10)
+    left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    root.add_child(left)
+
+    # 위 막대: 방 이름 (방장은 바로 고침) · 상태 · 소리 · 나가기
     var top := UI.hbox(12)
-    root.add_child(top)
-    _title = UI.title("", 38)
+    left.add_child(top)
+    _title = UI.title("", 32)
     _title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
     _title.clip_text = true
     _title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     _title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _title.size_flags_stretch_ratio = 3.0
     top.add_child(_title)
-    _state_badge_holder = UI.hbox(8)
-    top.add_child(_state_badge_holder)
-    var snd := UI.sound_button()
-    snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    top.add_child(snd)
-    var leave := UI.pill_button("방 나가기")
-    leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    leave.pressed.connect(func(): Net.leave_room())
-    top.add_child(leave)
+    _s_name = UI.line_edit("방 이름", "", Net.ROOM_NAME_MAX)
+    _s_name.custom_minimum_size = Vector2(0, 42)
+    _s_name.add_theme_font_size_override("font_size", 21)
+    _s_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    _s_name.tooltip_text = "방 이름 (방장만 바꿀 수 있어요)"
+    _s_name.text_submitted.connect(func(t): Net.update_settings({"name": t}))
+    _s_name.focus_exited.connect(func(): Net.update_settings({"name": _s_name.text}))
+    _s_name.visible = false
+    top.add_child(_s_name)
 
-    # 경기 방식: 팀 · 라운드 — 한눈에 보이게 크게 (방장만 바꿀 수 있음)
-    var mode_panel := PanelContainer.new()
-    mode_panel.add_theme_stylebox_override("panel", UI.box(Color(1, 0.99, 0.95), 18, 10, UI.INK, 3, 4))
-    root.add_child(mode_panel)
-    _mode_bar = UI.hbox(18)
-    _mode_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-    mode_panel.add_child(_mode_bar)
+    # 경기 설정 한 장
+    var setp := PanelContainer.new()
+    var ssb := UI.box(Color(1, 0.99, 0.95), 16, 18, UI.INK, 3, 4)
+    ssb.content_margin_top = 8
+    ssb.content_margin_bottom = 10
+    setp.add_theme_stylebox_override("panel", ssb)
+    left.add_child(setp)
+    # 경기: 가로 아코디언 (칸 높이 모두 같음), 펼친 라운드 = 게임 고르기 · 썸네일 칸 · 설명 칸
+    var sv := UI.vbox(4)
+    setp.add_child(sv)
+    var cap := UI.hbox(8)
+    sv.add_child(cap)
+    cap.add_child(UI.heading("경기", 18))
+    var pts := UI.label("라운드마다 1등 3점 · 2등 2점 · 3등 1점, 합계 1위가 우승", 12, UI.MUTED)
+    pts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    cap.add_child(pts)
+    _rounds_box = UI.hbox(6)
+    sv.add_child(_rounds_box)
 
-    # 본문: 왼쪽 슬롯 / 오른쪽 게임 카드 + 채팅
-    var body := UI.hbox(16)
-    body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    root.add_child(body)
-
-    var left := PanelContainer.new()
-    left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    body.add_child(left)
-    var lv := UI.vbox(10)
-    left.add_child(lv)
-    _slots_label = UI.heading("참가자", 26)
-    lv.add_child(_slots_label)
+    # 참가자
+    var pp := PanelContainer.new()
+    pp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    left.add_child(pp)
+    var pv := UI.vbox(8)
+    pp.add_child(pv)
+    var ph := UI.hbox(12)
+    pv.add_child(ph)
+    _slots_label = UI.heading("참가자", 22)
+    ph.add_child(_slots_label)
+    _my_team_label = UI.label("", 15, UI.MUTED)
+    _my_team_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    _my_team_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    ph.add_child(_my_team_label)
+    _mode_row = UI.hbox(8)
+    _mode_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    ph.add_child(_mode_row)
     var scroll := ScrollContainer.new()
     scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
     scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-    lv.add_child(scroll)
+    pv.add_child(scroll)
     var pad := MarginContainer.new()
     pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    pad.add_theme_constant_override("margin_bottom", 8)
-    pad.add_theme_constant_override("margin_right", 6)
+    pad.add_theme_constant_override("margin_bottom", 2)
+    pad.add_theme_constant_override("margin_right", 8)
     scroll.add_child(pad)
-    _grid = GridContainer.new()
-    _grid.columns = 4
-    _grid.add_theme_constant_override("h_separation", 12)
-    _grid.add_theme_constant_override("v_separation", 12)
-    _grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    pad.add_child(_grid)
+    _slots = UI.vbox(12)
+    _slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    pad.add_child(_slots)
 
-    var right := UI.vbox(14)
-    right.custom_minimum_size.x = 370
-    body.add_child(right)
-
-    # 게임 카드 (썸네일 + 이름 + 설명 + 설정)
-    var game_panel := PanelContainer.new()
-    right.add_child(game_panel)
-    var gv := UI.vbox(10)
-    game_panel.add_child(gv)
-    var gh := UI.hbox(12)
-    gv.add_child(gh)
-    _game_img_holder = UI.vbox(0)
-    gh.add_child(_game_img_holder)
-    var gt := UI.vbox(2)
-    gt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    gt.alignment = BoxContainer.ALIGNMENT_CENTER
-    gh.add_child(gt)
-    _game_name = UI.heading("", 22)
-    _game_name.clip_text = true
-    _game_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-    gt.add_child(_game_name)
-    # 게임 설명: 높이 고정 + 넘치면 스크롤 (게임이 바뀌어도 화면 배치가 흔들리지 않게)
-    var desc_scroll := ScrollContainer.new()
-    desc_scroll.custom_minimum_size = Vector2(0, 58)
-    desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-    gt.add_child(desc_scroll)
-    _game_desc = UI.label("", 13, UI.MUTED)
-    _game_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _game_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    desc_scroll.add_child(_game_desc)
-    _settings_box = UI.vbox(8)
-    gv.add_child(_settings_box)
-
+    # ---- 오른쪽: 위 = 상태·소리·나가기 / 가운데 = 채팅 / 아래 = 안내 글·레디(시작) 버튼
+    var right := UI.vbox(10)
+    right.custom_minimum_size.x = CHAT_W
+    root.add_child(right)
+    var rtop := UI.hbox(8)
+    rtop.alignment = BoxContainer.ALIGNMENT_END
+    right.add_child(rtop)
+    _state_badge_holder = UI.hbox(8)
+    _state_badge_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    rtop.add_child(_state_badge_holder)
+    var snd := UI.sound_button()
+    snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    rtop.add_child(snd)
+    var leave := UI.pill_button("방 나가기")
+    leave.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    leave.pressed.connect(func(): Net.leave_room())
+    rtop.add_child(leave)
     var chat_panel := PanelContainer.new()
     chat_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
     right.add_child(chat_panel)
-    var cv := UI.vbox(8)
+    var cv := UI.vbox(10)
     chat_panel.add_child(cv)
-    cv.add_child(UI.heading("채팅", 20))
+    cv.add_child(UI.heading("채팅", 22))
     _chat_log = RichTextLabel.new()
     _chat_log.bbcode_enabled = true
     _chat_log.scroll_following = true
     _chat_log.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    _chat_log.custom_minimum_size.y = 50
     _chat_log.add_theme_font_size_override("normal_font_size", 16)
     _chat_log.add_theme_font_size_override("bold_font_size", 16)
     cv.add_child(_chat_log)
@@ -158,27 +155,23 @@ func _ready() -> void:
     _chat_input.add_theme_font_size_override("font_size", 17)
     _chat_input.text_submitted.connect(_on_chat_submit)
     cv.add_child(_chat_input)
-
-    # 하단 바: 상태 문구 + 큰 버튼
-    var bottom := UI.hbox(14)
-    root.add_child(bottom)
-    _status = UI.heading("", 19, UI.CREAM)
-    _status.add_theme_stylebox_override("normal", UI.box(UI.INK, 22, 18))
-    _status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    bottom.add_child(_status)
-    bottom.add_child(UI.spacer())
+    _status = UI.label("", 15, UI.CREAM)
+    _status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _status.add_theme_stylebox_override("normal", UI.box(UI.INK, 14, 14))
+    right.add_child(_status)
     _ready_btn = UI.good_button("레디!")
-    _ready_btn.custom_minimum_size = Vector2(230, 62)
-    _ready_btn.add_theme_font_size_override("font_size", 28)
+    _ready_btn.custom_minimum_size = Vector2(0, 54)
+    _ready_btn.add_theme_font_size_override("font_size", 26)
     _ready_btn.pressed.connect(_on_ready_pressed)
-    bottom.add_child(_ready_btn)
+    right.add_child(_ready_btn)
     _start_btn = UI.cta_button("게임 시작!")
-    _start_btn.custom_minimum_size = Vector2(250, 62)
-    _start_btn.add_theme_font_size_override("font_size", 28)
+    _start_btn.custom_minimum_size = Vector2(0, 54)
+    _start_btn.add_theme_font_size_override("font_size", 26)
     _start_btn.pressed.connect(func():
         LoadingOverlay.open(get_tree(), "게임 시작 준비 중…")
         Net.start_game())
-    bottom.add_child(_start_btn)
+    right.add_child(_start_btn)
 
     # 게임 중 대기 오버레이
     _playing_overlay = ColorRect.new()
@@ -199,7 +192,6 @@ func _ready() -> void:
     for e in Net.chat_log:
         _append_chat(e.nick, e.text, e.system)
     resized.connect(_update_columns)
-    _update_columns()
     _refresh(Net.room)
 
 
@@ -209,8 +201,18 @@ func _exit_tree() -> void:
 
 
 func _update_columns() -> void:
-    if _grid:
-        _grid.columns = 4 if size.x >= 1180 else 3
+    _last_slots_key = ""
+    if not Net.room.is_empty():
+        _refresh(Net.room)
+
+
+func _row_title(text: String) -> Label:
+    var l := UI.heading(text, 17, UI.MUTED)
+    l.custom_minimum_size.x = 44
+    l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+    l.custom_minimum_size.y = 40
+    l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+    return l
 
 
 func _refresh(r: Dictionary) -> void:
@@ -229,15 +231,15 @@ func _refresh(r: Dictionary) -> void:
     _last_members = member_count
     _last_ready = my_ready
     var host := Net.is_host()
-    var first_choice := String(r.get("game", ""))
-    var module = GameRegistry.get_or_default(first_choice)
-    var rounds: int = int(r.get("rounds", 1))
-    _title.text = String(r.name)
-    for c in _state_badge_holder.get_children():
-        c.queue_free()
     var playing: bool = r.state == "playing"
     var teams := int(r.get("teams", 0))
-    _update_mode_bar(teams, rounds, host and not playing)
+    _title.text = String(r.name)
+    _title.visible = not host
+    _s_name.visible = host
+    if host and not _s_name.has_focus():
+        _s_name.text = String(r.name)
+    for c in _state_badge_holder.get_children():
+        c.queue_free()
     _state_badge_holder.add_child(UI.badge("게임 중" if playing else "대기 중", UI.DANGER if playing else UI.GOOD))
     _playing_overlay.visible = playing
     var ser: Dictionary = r.get("series", {})
@@ -246,48 +248,24 @@ func _refresh(r: Dictionary) -> void:
     else:
         _overlay_text.text = "다른 플레이어가 돌아오기를 기다리는 중…"
 
-    # 게임 카드
-    var card_id: String = first_choice if first_choice == Series.RANDOM else String(module.id)
-    if _shown_game != card_id:
-        _shown_game = card_id
-        for c in _game_img_holder.get_children():
-            c.queue_free()
-        if card_id == Series.RANDOM:
-            _game_img_holder.add_child(UI.image_card(null, Vector2(150, 86), UI.YELLOW))
-        else:
-            _game_img_holder.add_child(UI.image_card(module.thumbnail(), Vector2(150, 86), module.accent))
-    var rg: Array = r.get("round_games", [first_choice])
-    var names := PackedStringArray()
-    for g in rg:
-        names.append(Series.choice_name(String(g)))
-    _game_name.text = Series.choice_name(first_choice) if rounds == 1 else "%d라운드 경기" % rounds
-    if rounds > 1:
-        _game_desc.text = "%s\n라운드마다 1등 3점 · 2등 2점 · 3등 1점, 합계 1위가 우승" % " → ".join(names)
-    else:
-        _game_desc.text = module.description if first_choice != Series.RANDOM else "게임을 무작위로 골라요"
+    _build_settings(r, host and not playing)
 
-    # 슬롯
-    for c in _grid.get_children():
-        c.queue_free()
     var members: Array = r.members
     _slots_label.text = "참가자  %d / %d" % [members.size(), int(r.max)]
-    for i in int(r.max):
-        if i < members.size():
-            _grid.add_child(_member_card(members[i], i, host, teams))
-        else:
-            _grid.add_child(_empty_card(i, bool(r.bot_fill)))
+    var my_team := int(_my_entry(r).get("team", -1)) if teams >= 2 else -1
+    _my_team_label.text = ("내 팀: %s" % Teams.team_name(my_team)) if my_team >= 0 else ""
+    if my_team >= 0:
+        _my_team_label.add_theme_color_override("font_color", Teams.color(my_team).darkened(0.25))
+    _build_slots(r, host, teams)
 
-    _build_settings(r, host, module)
-
-    # 하단 버튼/상태
+    # 아래 버튼/상태
     var me := _my_entry(r)
     _ready_btn.visible = not host
     _start_btn.visible = host
     if not host:
         var rd: bool = me.get("ready", false)
         _ready_btn.text = "레디 취소" if rd else "레디!"
-        var sb := UI.toon_box(UI.MUTED if rd else UI.GOOD)
-        _ready_btn.add_theme_stylebox_override("normal", sb)
+        _ready_btn.add_theme_stylebox_override("normal", UI.toon_box(UI.MUTED if rd else UI.GOOD))
         _ready_btn.disabled = playing
     var reason := Net.start_block_reason(r)
     _start_btn.disabled = reason != ""
@@ -300,6 +278,7 @@ func _refresh(r: Dictionary) -> void:
                 ready_count += 1
         _status.text = "준비 %d / %d  ·  방장이 시작하면 게임이 열려요" % [ready_count, members.size()]
     _status.add_theme_color_override("font_color", UI.YELLOW if (host and reason == "") else UI.CREAM)
+    _status.visible = _status.text != ""
 
 
 func _my_entry(r: Dictionary) -> Dictionary:
@@ -309,118 +288,569 @@ func _my_entry(r: Dictionary) -> Dictionary:
     return {}
 
 
-func _slot_card(index: int, border: Color, border_w: int, bg: Color) -> PanelContainer:
-    var card := PanelContainer.new()
-    var sb := UI.box(bg, 16, 8, border, border_w, 4 if border_w > 0 else 0)
-    sb.content_margin_top = 6
-    sb.content_margin_bottom = 8
-    card.add_theme_stylebox_override("panel", sb)
-    card.custom_minimum_size = Vector2(0, 160)
-    card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    return card
+# ---------------------------------------------------------------- 경기 설정
+## 경기: 라운드 1~5 칸 고정 (2열 × 3줄, R1 R2 / R3 R4 / R5). 쓰는 라운드는 [R1][게임 ▼], 안 쓰는 줄은 '+ 라운드 추가'(방장, 바로 다음 줄만)·흐린 칸
+##   줄을 누르면 그 라운드 게임의 썸네일·소개를 오른쪽에. 마지막 라운드 줄 끝 × = 빼기
+## 참가자 제목 옆: [팀 수 ▼] [최대 n명] [봇 채우기]  (방장이 아니면 작은 배지)
+func _build_settings(r: Dictionary, editable: bool) -> void:
+    var rg: Array = r.get("round_games", [String(r.get("game", ""))])
+    var teams := int(r.get("teams", 0))
+    _focus_round = clampi(_focus_round, 0, rg.size() - 1)
+    var key := "%s|%s|%d|%d|%s|%d" % [str(rg), editable, teams, int(r.max), r.get("bot_fill", false), _focus_round]
+    if key == _last_settings_key:
+        return
+    _last_settings_key = key
+    for c in _rounds_box.get_children():
+        c.queue_free()
+    for c in _mode_row.get_children():
+        c.queue_free()
+    var n_items := rg.size() + (1 if editable and rg.size() < Series.MAX_ROUNDS else 0)
+    _rounds_box.custom_minimum_size.y = ACC_H
+    for i in n_items:
+        var wrap := MarginContainer.new()
+        if i < rg.size() and i == _focus_round:
+            wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+            wrap.add_child(_acc_open(i, rg, editable))
+        elif i < rg.size():
+            wrap.add_child(_acc_tab(i, Series.choice_name(String(rg[i])), false, String(rg[i])))
+        else:
+            wrap.add_child(_acc_tab(i, "라운드 추가", true))
+        _rounds_box.add_child(wrap)
+
+    # 팀 · 인원 · 봇 (참가자 제목 옆, 작게)
+    if editable:
+        var tsel := _small_option()
+        tsel.custom_minimum_size = Vector2(92, 30)
+        for t in Teams.MODES:
+            tsel.add_item("개인전" if t == 0 else "%d팀" % t)
+        tsel.select(Teams.MODES.find(teams))
+        tsel.tooltip_text = "팀 나누기"
+        tsel.item_selected.connect(func(idx): Net.update_settings({"teams": int(Teams.MODES[idx])}))
+        _mode_row.add_child(tsel)
+        var mx := SpinBox.new()
+        mx.min_value = teams if teams >= 2 else 2
+        mx.step = teams if teams >= 2 else 1
+        mx.max_value = mini(Net.MAX_PLAYERS_LIMIT, Series.max_players_for(rg))
+        mx.value = int(r.max)
+        mx.prefix = "최대"
+        mx.suffix = "명"
+        mx.custom_minimum_size = Vector2(112, 30)
+        mx.tooltip_text = "%d팀전: 인원은 %d명 단위" % [teams, teams] if teams >= 2 else "최대 인원"
+        mx.get_line_edit().add_theme_font_size_override("font_size", 14)
+        for st in ["normal", "focus"]:
+            var lsb := UI.box(Color.WHITE, 10, 10, Color(UI.INK, 0.3), 2, 0)
+            lsb.content_margin_top = 2
+            lsb.content_margin_bottom = 2
+            mx.get_line_edit().add_theme_stylebox_override(st, lsb)
+        mx.value_changed.connect(func(v): Net.update_settings({"max": int(v)}))
+        _mode_row.add_child(mx)
+        var bots := CheckBox.new()
+        bots.text = "봇 채우기"
+        bots.add_theme_font_size_override("font_size", 14)
+        bots.button_pressed = bool(r.bot_fill)
+        bots.toggled.connect(func(on): Net.update_settings({"bot_fill": on}))
+        _mode_row.add_child(bots)
+    else:
+        _mode_row.add_child(_mini_badge(Teams.mode_name(teams) if teams >= 2 else "개인전", UI.PRIMARY))
+        _mode_row.add_child(_mini_badge("최대 %d명" % int(r.max), UI.SECONDARY))
+        _mode_row.add_child(_mini_badge("봇 %s" % ("ON" if r.bot_fill else "OFF"), UI.GOOD if r.bot_fill else UI.MUTED))
 
 
+func _mini_badge(text: String, color: Color) -> Control:
+    var b := UI.badge(text, color)
+    (b.get_child(0) as Label).add_theme_font_size_override("font_size", 13)
+    return b
+
+
+## 라운드 번호 알약 (접힌 칸·펼친 칸 같은 모양)
+func _round_pill(i: int, on: bool) -> Control:
+    var p := PanelContainer.new()
+    var sb := UI.box(UI.YELLOW if on else Color(UI.INK, 0.08), 10, 8)
+    sb.content_margin_top = 1
+    sb.content_margin_bottom = 2
+    p.add_theme_stylebox_override("panel", sb)
+    var l := UI.label("R%d" % (i + 1), 13, UI.INK)
+    l.add_theme_font_override("font", UI.DISPLAY_FONT)
+    p.add_child(l)
+    p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+    return p
+
+
+## 접힌 칸 (높이 고정, 위에서부터: R 번호 → 작은 썸네일 → 제목 한 줄). 제목 길이와 상관없이 R 번호 자리는 그대로
+##   add = '+ 라운드 추가' 칸 (같은 틀)
+func _acc_tab(i: int, title: String, add: bool, choice: String = "") -> Control:
+    var b := Button.new()
+    b.focus_mode = Control.FOCUS_NONE
+    b.custom_minimum_size = Vector2(ACC_TAB_W, ACC_H)
+    b.tooltip_text = ("%d라운드 추가" % (i + 1)) if add else ("R%d · %s" % [i + 1, title])
+    var line := Color(UI.TEAL, 0.55) if add else Color(UI.INK, 0.2)
+    for st in ["normal", "hover", "pressed"]:
+        var bg: Color
+        if add:
+            bg = Color(UI.TEAL, 0.08) if st == "normal" else Color(UI.TEAL, 0.18)
+        else:
+            bg = Color.WHITE if st == "normal" else Color(1.0, 0.96, 0.86)
+        b.add_theme_stylebox_override(st, UI.box(bg, 12, 0, line if st == "normal" else (UI.TEAL if add else UI.YELLOW.darkened(0.2)), 2, 0))
+    var m := MarginContainer.new()
+    m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    for side in ["left", "right"]:
+        m.add_theme_constant_override("margin_" + side, 8)
+    m.add_theme_constant_override("margin_top", 7)
+    m.add_theme_constant_override("margin_bottom", 6)
+    b.add_child(m)
+    var v := UI.vbox(5)
+    v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.alignment = BoxContainer.ALIGNMENT_BEGIN
+    m.add_child(v)
+    if add:
+        v.add_child(_round_pill(i, false))
+        var plus := UI.label("+", 30, UI.TEAL.darkened(0.15))
+        plus.add_theme_font_override("font", UI.DISPLAY_FONT)
+        plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        plus.custom_minimum_size.y = 34
+        plus.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        v.add_child(plus)
+        var t := UI.label("라운드 추가", 12, UI.TEAL.darkened(0.3))
+        t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        v.add_child(t)
+        b.pressed.connect(func():
+            _focus_round = i
+            Net.update_settings({"rounds": i + 1}))
+        return b
+    v.add_child(_round_pill(i, false))
+    # 작은 썸네일
+    var thumb_size := Vector2(ACC_TAB_W - 16, 38)
+    var th: Control
+    if choice == Series.RANDOM:
+        th = UI.image_card(null, thumb_size, UI.YELLOW, 8)
+        th.add_theme_stylebox_override("panel", UI.box(UI.YELLOW, 8, 0))       # 다른 썸네일처럼 테두리 없이
+        var q := UI.label("?", 22, UI.INK)
+        q.add_theme_font_override("font", UI.DISPLAY_FONT)
+        q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+        th.add_child(q)
+    else:
+        var gm = GameRegistry.get_or_default(choice)
+        th = UI.image_card(gm.thumbnail(), thumb_size, gm.accent, 8)
+    th.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.add_child(th)
+    var t := UI.label(title, 12, UI.INK)
+    t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    t.clip_text = true
+    t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+    t.custom_minimum_size.x = ACC_TAB_W - 16
+    t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    v.add_child(t)
+    b.pressed.connect(func(): _set_focus_round(i))
+    return b
+
+
+## 펼친 칸: [R# 게임 ▼ ×] / [썸네일 칸] [설명 칸]
+func _acc_open(i: int, rg: Array, editable: bool) -> Control:
+    var choice := String(rg[i])
+    var panel := PanelContainer.new()
+    panel.custom_minimum_size.y = ACC_H
+    var sb := UI.box(Color(1.0, 0.96, 0.84), 12, 10, UI.YELLOW.darkened(0.2), 2, 3)
+    sb.content_margin_top = 7
+    sb.content_margin_bottom = 7
+    panel.add_theme_stylebox_override("panel", sb)
+    var v := UI.vbox(4)
+    panel.add_child(v)
+    var head := UI.hbox(8)
+    v.add_child(head)
+    var pill := _round_pill(i, true)
+    pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    head.add_child(pill)
+    if editable:
+        var o := _small_option()
+        o.custom_minimum_size = Vector2(0, 24)
+        o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        o.add_theme_font_size_override("font_size", 14)
+        for st in ["normal", "hover", "pressed", "focus"]:
+            (o.get_theme_stylebox(st) as StyleBoxFlat).content_margin_top = 1
+            (o.get_theme_stylebox(st) as StyleBoxFlat).content_margin_bottom = 1
+        for m in GameRegistry.all():
+            o.add_item(m.display_name)
+        o.add_item("랜덤")
+        o.select(_choice_index(choice))
+        o.item_selected.connect(func(idx): Net.update_settings({"round_game": [i, _choice_at(idx)]}))
+        head.add_child(o)
+        if i == rg.size() - 1 and rg.size() > Series.MIN_ROUNDS:
+            var x := _tiny_button("×", "%d라운드 빼기" % (i + 1))
+            x.custom_minimum_size = Vector2(26, 24)
+            x.pressed.connect(func():
+                _focus_round = maxi(i - 1, 0)
+                Net.update_settings({"rounds": rg.size() - 1}))
+            head.add_child(x)
+    else:
+        var l := UI.heading(Series.choice_name(choice), 16)
+        l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        head.add_child(l)
+    var body := UI.hbox(10)
+    body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    v.add_child(body)
+    # 이미지 칸
+    var img_size := Vector2(110, 62)
+    if choice == Series.RANDOM:
+        var card := UI.image_card(null, img_size, UI.YELLOW)
+        card.add_theme_stylebox_override("panel", UI.box(UI.YELLOW, 14, 0))
+        var q := UI.title("?", 36, UI.INK)
+        q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        q.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+        card.add_child(q)
+        body.add_child(card)
+    else:
+        var m = GameRegistry.get_or_default(choice)
+        body.add_child(UI.image_card(m.thumbnail(), img_size, m.accent))
+    # 설명 칸
+    var dp := PanelContainer.new()
+    dp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var dsb := UI.box(Color.WHITE, 10, 10, Color(UI.INK, 0.15), 2, 0)
+    dsb.content_margin_top = 3
+    dsb.content_margin_bottom = 3
+    dp.add_theme_stylebox_override("panel", dsb)
+    body.add_child(dp)
+    var d := UI.label("이 라운드는 시작할 때 게임을 무작위로 골라요" if choice == Series.RANDOM
+            else String(GameRegistry.get_or_default(choice).description), 12, UI.INK)
+    d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    d.custom_minimum_size.x = 120
+    d.max_lines_visible = 3
+    dp.add_child(d)
+    return panel
+
+
+func _set_focus_round(i: int) -> void:
+    if i == _focus_round:
+        return
+    _focus_round = i
+    _last_settings_key = ""
+    _refresh(Net.room)
+
+
+func _choice_at(idx: int) -> String:
+    var mods: Array = GameRegistry.all()
+    return mods[idx].id if idx < mods.size() else Series.RANDOM
+
+
+func _choice_index(id: String) -> int:
+    return GameRegistry.all().size() if id == Series.RANDOM else _module_index(id)
+
+
+func _module_index(id: String) -> int:
+    var mods: Array = GameRegistry.all()
+    for i in mods.size():
+        if mods[i].id == id:
+            return i
+    return 0
+
+
+## 작은 고르기 상자 (설정 줄용: 높이 34)
+func _small_option() -> OptionButton:
+    var o := OptionButton.new()
+    o.custom_minimum_size = Vector2(120, 34)
+    o.clip_text = true
+    o.focus_mode = Control.FOCUS_NONE
+    o.add_theme_font_size_override("font_size", 15)
+    for st in ["normal", "hover", "pressed", "focus"]:
+        var sb := UI.box(Color.WHITE if st != "hover" else Color(1.0, 0.96, 0.88), 10, 12, Color(UI.INK, 0.3), 2, 0)
+        sb.content_margin_top = 4
+        sb.content_margin_bottom = 4
+        o.add_theme_stylebox_override(st, sb)
+    return o
+
+
+## 작은 글자 단추 (×, + 라운드)
+func _tiny_button(text: String, tip: String) -> Button:
+    var b := Button.new()
+    b.text = text
+    b.tooltip_text = tip
+    b.focus_mode = Control.FOCUS_NONE
+    b.custom_minimum_size = Vector2(30, 30)
+    b.add_theme_font_size_override("font_size", 15)
+    for st in ["normal", "hover", "pressed"]:
+        var sb := UI.box(Color(UI.TEAL, 0.12) if st == "normal" else Color(UI.TEAL, 0.25), 10, 8, Color(UI.TEAL, 0.5), 2, 0)
+        sb.content_margin_top = 2
+        sb.content_margin_bottom = 2
+        b.add_theme_stylebox_override(st, sb)
+    for st in ["font_color", "font_hover_color", "font_pressed_color"]:
+        b.add_theme_color_override(st, UI.TEAL.darkened(0.3))
+    return b
+
+
+# ---------------------------------------------------------------- 참가자
 func _portrait_rect(index: int, alpha: float = 1.0) -> TextureRect:
     var t := TextureRect.new()
     t.texture = UI.portrait(index)
     t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-    t.custom_minimum_size = Vector2(0, 104)
+    t.custom_minimum_size = Vector2(42, 44)
     t.modulate.a = alpha
     t.mouse_filter = Control.MOUSE_FILTER_IGNORE
     return t
 
 
-func _member_card(m: Dictionary, index: int, viewer_is_host: bool, teams: int = 0) -> Control:
-    var is_me := int(m.id) == Net.my_id
-    var color: Color = Fighter.SLOT_COLORS[index % Fighter.SLOT_COLORS.size()]
-    var team := int(m.get("team", 0)) if teams >= 2 else -1
-    if team >= 0:
-        color = Teams.color(team)            # 팀전: 카드 색 = 팀 색
-    var card := _slot_card(index, UI.CTA if is_me else (Teams.color(team).darkened(0.2) if team >= 0 else UI.INK), 5 if is_me or team >= 0 else 3,
-            color.lerp(Color.WHITE, 0.72))
-    var v := UI.vbox(2)
-    card.add_child(v)
+func _slots_width() -> float:
+    return maxf(size.x - 48.0 - 18.0 - CHAT_W - 60.0, 280.0)
 
-    # 초상화 + 왼쪽 위 상태 배지
-    var face := Control.new()
-    face.custom_minimum_size = Vector2(0, 104)
-    v.add_child(face)
-    var pr := _portrait_rect(index)
-    pr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    face.add_child(pr)
-    var b: Control
-    if m.host:
-        b = UI.badge("★ 방장", UI.CTA, UI.INK)
-    elif m.ready:
-        b = UI.badge("READY", UI.GOOD)
+
+## 참가자 목록 다시 그리기 (바뀌었을 때만)
+func _build_slots(r: Dictionary, host: bool, teams: int) -> void:
+    var members: Array = r.members
+    var key := "%s|%s|%d|%d|%s|%d|%s|%s|%d" % [str(members), host, teams, int(r.max), r.get("bot_fill", false), Net.my_id,
+            str(Net.blocked.keys()), r.get("state", ""), int(_slots_width())]
+    if key == _last_slots_key:
+        return
+    _last_slots_key = key
+    for c in _slots.get_children():
+        c.queue_free()
+    var bot_fill := bool(r.get("bot_fill", false))
+    var waiting := String(r.get("state", "")) == "waiting"
+    var next_face := members.size()          # 봇 얼굴: 사람이 안 쓰는 캐릭터부터
+    var bot_no := 0
+    if teams >= 2:
+        var per := int(ceil(float(int(r.max)) / teams))
+        var compact := teams >= 3 or _slots_width() < 640.0
+        var grid := GridContainer.new()
+        grid.columns = teams if _slots_width() / teams >= (175.0 if compact else 290.0) else maxi(teams / 2, 1)
+        grid.add_theme_constant_override("h_separation", 12 if compact else 16)
+        grid.add_theme_constant_override("v_separation", 14)
+        grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        _slots.add_child(grid)
+        var my_team := int(_my_entry(r).get("team", -1))
+        for t in teams:
+            var list: Array = []
+            for i in members.size():
+                if int(members[i].get("team", 0)) == t:
+                    list.append(i)
+            var col := _team_column(t, per, list.size(), my_team, waiting, compact)
+            var v: VBoxContainer = col.get_meta("list")
+            for i in list:
+                v.add_child(_member_row(members[i], i, host, teams, t, waiting, compact))
+            for k in maxi(per - list.size(), 0):
+                if bot_fill:
+                    bot_no += 1
+                    v.add_child(_bot_row(next_face, bot_no, t, compact))
+                    next_face += 1
+                else:
+                    v.add_child(_empty_row(t, compact))
+            grid.add_child(col)
     else:
-        b = UI.badge("대기", UI.MUTED)
-    b.position = Vector2(2, 2)
-    face.add_child(b)
-    if team >= 0:
-        var tb := UI.badge(Teams.SHORT[team], Teams.color(team), UI.INK if team == 3 else Color.WHITE)
-        tb.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 2)
-        tb.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-        tb.grow_vertical = Control.GROW_DIRECTION_BEGIN
-        face.add_child(tb)
+        var small := int(r.max) > 8
+        var grid := GridContainer.new()
+        grid.columns = clampi(int(_slots_width() / (185.0 if small else 290.0)), 1, 4 if small else 3)
+        grid.add_theme_constant_override("h_separation", 12)
+        grid.add_theme_constant_override("v_separation", 10)
+        grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        _slots.add_child(grid)
+        for i in int(r.max):
+            if i < members.size():
+                grid.add_child(_member_row(members[i], i, host, 0, -1, waiting, small))
+            elif bot_fill:
+                bot_no += 1
+                grid.add_child(_bot_row(i, bot_no, -1, small))
+            else:
+                grid.add_child(_empty_row(-1, small))
 
-    var name_l := UI.heading(String(m.nick), 20)
-    name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+## 팀 열: 팀 색 머리글(이름·인원) — 내 팀은 굵은 테두리·진한 바탕·'내 팀' 표시, 다른 팀은 '이 팀으로' 버튼
+func _team_column(t: int, per: int, count: int, my_team: int, waiting: bool, compact: bool) -> PanelContainer:
+    var tc := Teams.color(t)
+    var mine := t == my_team
+    var col := PanelContainer.new()
+    col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var sb := UI.box(tc.lerp(Color.WHITE, 0.72 if mine else 0.9), 16, 8 if compact else 12, tc.darkened(0.15) if mine else Color(tc, 0.55),
+            5 if mine else 2, 5 if mine else 0)
+    sb.content_margin_top = 10
+    sb.content_margin_bottom = 12
+    col.add_theme_stylebox_override("panel", sb)
+    var v := UI.vbox(8)
+    col.add_child(v)
+    var head_p := PanelContainer.new()
+    var hsb := UI.box(tc, 10, 10)
+    hsb.content_margin_top = 6
+    hsb.content_margin_bottom = 6
+    head_p.add_theme_stylebox_override("panel", hsb)
+    v.add_child(head_p)
+    var head := UI.hbox(8)
+    head_p.add_child(head)
+    var fg := UI.INK if t == 3 else Color.WHITE
+    var name_l := UI.heading(Teams.team_name(t), 16 if compact else 19, fg)
+    name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    head.add_child(name_l)
+    if mine:
+        head.add_child(UI.badge("내 팀", Color.WHITE, tc.darkened(0.3)))
+    elif waiting and my_team >= 0 and count < per:
+        # 다른 팀: 머리글 안의 작은 '옮기기' 단추
+        var join := Button.new()
+        join.text = "옮기기" if compact else "이 팀으로"
+        join.tooltip_text = "%s으로 옮기기" % Teams.team_name(t)
+        join.focus_mode = Control.FOCUS_NONE
+        join.add_theme_font_size_override("font_size", 13 if compact else 14)
+        for st in ["normal", "hover", "pressed"]:
+            var jsb := UI.box(Color.WHITE if st != "hover" else Color(1, 1, 1, 0.85), 10, 8)
+            jsb.content_margin_top = 1
+            jsb.content_margin_bottom = 2
+            join.add_theme_stylebox_override(st, jsb)
+        for st in ["font_color", "font_hover_color", "font_pressed_color"]:
+            join.add_theme_color_override(st, tc.darkened(0.35))
+        join.pressed.connect(func(): Net.set_team(Net.my_id, t))
+        head.add_child(join)
+    var cnt := UI.label("%d/%d" % [count, per], 14, fg)
+    cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    head.add_child(cnt)
+    var list := UI.vbox(8)
+    v.add_child(list)
+    col.set_meta("list", list)
+    return col
+
+
+## 줄 바탕 (사람·봇·빈 자리 공통)
+func _row_panel(border: Color, border_w: int, bg: Color, compact: bool) -> Array:
+    var row := PanelContainer.new()
+    row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var sb := UI.box(bg, 12, 8 if compact else 12, border, border_w, 0)
+    sb.content_margin_top = 5
+    sb.content_margin_bottom = 5
+    row.add_theme_stylebox_override("panel", sb)
+    var h := UI.hbox(6 if compact else 12)
+    row.add_child(h)
+    return [row, h]
+
+
+func _face(index: int, col: Color, compact: bool, alpha: float = 1.0) -> Control:
+    var face := PanelContainer.new()
+    face.add_theme_stylebox_override("panel", UI.box(col.lerp(Color.WHITE, 0.68), 28, 0))
+    var pr := _portrait_rect(index, alpha)
+    if compact:
+        pr.custom_minimum_size = Vector2(34, 36)
+    face.add_child(pr)
+    face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    return face
+
+
+func _name_block(h: HBoxContainer, name: String, sub: String, sub_col: Color, compact: bool) -> void:
+    var mid := UI.vbox(2)
+    mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    mid.alignment = BoxContainer.ALIGNMENT_CENTER
+    h.add_child(mid)
+    var name_l := UI.heading(name, 16 if compact else 18)
+    name_l.custom_minimum_size.x = 44 if compact else 72
     name_l.clip_text = true
     name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-    v.add_child(name_l)
-    if is_me:
-        var me_l := UI.label("나", 13, UI.MUTED)
-        me_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-        v.add_child(me_l)
+    mid.add_child(name_l)
+    if sub != "":
+        var sl := UI.label(sub, 12 if compact else 13, sub_col)
+        sl.clip_text = true
+        mid.add_child(sl)
 
-    # 팀 바꾸기: 나 자신은 누구나, 다른 사람은 방장만
-    if team >= 0 and (is_me or viewer_is_host) and Net.room.get("state", "") == "waiting":
-        var pid_t := int(m.id)
-        var next_team := (team + 1) % teams
-        var tbtn := _small_button("→ %s" % Teams.SHORT[next_team], Teams.color(next_team).darkened(0.1))
-        tbtn.pressed.connect(func(): Net.set_team(pid_t, next_team))
-        var trow := UI.hbox(0)
-        trow.alignment = BoxContainer.ALIGNMENT_CENTER
-        trow.add_child(tbtn)
-        v.add_child(trow)
-    if viewer_is_host and not is_me:
-        var acts := UI.hbox(6)
-        acts.alignment = BoxContainer.ALIGNMENT_CENTER
-        v.add_child(acts)
-        var pid := int(m.id)
-        var kick := _small_button("강퇴", UI.DANGER)
-        kick.pressed.connect(func(): Net.kick(pid))
-        acts.add_child(kick)
-        var give := _small_button("방장 위임", UI.SECONDARY)
-        give.pressed.connect(func(): Net.transfer_host(pid))
-        acts.add_child(give)
-    # 신고·차단: 다른 사람 누구에게나
+
+func _member_row(m: Dictionary, index: int, host: bool, teams: int, team: int, waiting: bool, compact: bool = false) -> Control:
+    var is_me := int(m.id) == Net.my_id
+    var rp := _row_panel(UI.CTA if is_me else Color(UI.INK, 0.18), 3 if is_me else 2, Color.WHITE, compact)
+    var row: PanelContainer = rp[0]
+    var h: HBoxContainer = rp[1]
+    var col: Color = Teams.color(team) if team >= 0 else Fighter.SLOT_COLORS[index % Fighter.SLOT_COLORS.size()]
+    h.add_child(_face(index, col, compact))
+    var uid := String(m.get("uid", ""))
+    var blocked := uid != "" and Net.blocked.has(uid)
+    var st_text := "방장" if m.host else ("READY" if m.ready else "대기")
+    var st_col: Color = UI.YELLOW if m.host else (UI.GOOD if m.ready else UI.MUTED)
+    var tags := PackedStringArray()
+    if compact:
+        tags.append(st_text)
+    if is_me:
+        tags.append("나")
+    if blocked:
+        tags.append("차단함")
+    _name_block(h, String(m.nick), " · ".join(tags), UI.DANGER if blocked else (st_col.darkened(0.25) if compact else UI.MUTED), compact)
+    if not compact:
+        h.add_child(UI.badge(st_text, st_col, UI.INK if m.host else Color.WHITE))
+    var acts: Array = []
+    var pid := int(m.id)
+    if host and not is_me and waiting and teams >= 2:
+        for t in teams:
+            if t != team:
+                var tv: int = t
+                acts.append(["%s으로 옮기기" % Teams.team_name(t), func(): Net.set_team(pid, tv)])
+    if host and not is_me:
+        acts.append(["방장 넘기기", func(): Net.transfer_host(pid)])
+        acts.append(["내보내기 (강퇴)", func(): Net.kick(pid)])
     if not is_me:
-        var safety := UI.hbox(6)
-        safety.alignment = BoxContainer.ALIGNMENT_CENTER
-        v.add_child(safety)
-        var pid_s := int(m.id)
         var nick_s := String(m.nick)
-        var uid := String(m.get("uid", ""))
-        var rep := _small_button("신고", UI.MUTED)
-        rep.pressed.connect(func(): _open_report(pid_s, nick_s))
-        safety.add_child(rep)
+        acts.append(["신고하기", func(): _open_report(pid, nick_s)])
         if uid != "":
-            var is_blocked := Net.blocked.has(uid)
-            var blk := _small_button("차단 해제" if is_blocked else "차단", UI.SECONDARY if is_blocked else UI.MUTED)
-            blk.tooltip_text = "이 사람의 채팅을 내 화면에서 숨겨요"
-            blk.pressed.connect(func():
-                Net.set_blocked(uid, nick_s, not is_blocked)
-                _append_chat("", "%s 님을 %s" % [nick_s, "차단 해제했어요" if is_blocked else "차단했어요. 이 사람의 채팅이 보이지 않아요"], true)
-                _refresh(Net.room))
-            safety.add_child(blk)
-        if Net.blocked.has(uid):
-            var bl := UI.label("차단함", 12, UI.DANGER)
-            bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-            v.add_child(bl)
-    return card
+            acts.append(["차단 해제" if blocked else "채팅 차단", func():
+                Net.set_blocked(uid, nick_s, not blocked)
+                _append_chat("", "%s 님을 %s" % [nick_s, "차단 해제했어요" if blocked else "차단했어요. 이 사람의 채팅이 보이지 않아요"], true)
+                _last_slots_key = ""
+                _refresh(Net.room)])
+    if not acts.is_empty():
+        var mb := _more_menu(acts)
+        if compact:
+            mb.custom_minimum_size = Vector2(28, 28)
+        h.add_child(mb)
+    elif not compact:
+        var gap := Control.new()
+        gap.custom_minimum_size.x = 40
+        h.add_child(gap)
+    return row
+
+
+## 봇 자리: 사람과 같은 줄 모양 (얼굴·이름·'BOT' 표시) — 게임에서 봇이 이 자리를 맡음
+func _bot_row(face: int, no: int, team: int, compact: bool) -> Control:
+    var col: Color = Teams.color(team) if team >= 0 else Fighter.SLOT_COLORS[face % Fighter.SLOT_COLORS.size()]
+    var rp := _row_panel(Color(UI.INK, 0.12), 2, Color(0.96, 0.97, 1.0), compact)
+    var row: PanelContainer = rp[0]
+    var h: HBoxContainer = rp[1]
+    h.add_child(_face(face % 12, col, compact, 0.9))
+    _name_block(h, "Bot %d" % no, ("BOT · 준비됨" if compact else "컴퓨터가 함께해요"), UI.MUTED, compact)
+    if not compact:
+        h.add_child(UI.badge("BOT", UI.SECONDARY))
+        var gap := Control.new()
+        gap.custom_minimum_size.x = 40
+        h.add_child(gap)
+    return row
+
+
+## 빈 자리 (봇 채우기 끔): 점선 느낌의 옅은 줄
+func _empty_row(team: int, compact: bool) -> Control:
+    var col: Color = Teams.color(team) if team >= 0 else UI.INK
+    var rp := _row_panel(Color(col, 0.3), 2, Color(1, 1, 1, 0.4), compact)
+    var row: PanelContainer = rp[0]
+    var h: HBoxContainer = rp[1]
+    var ph := PanelContainer.new()
+    ph.add_theme_stylebox_override("panel", UI.box(Color(col, 0.08), 28, 0, Color(col, 0.25), 2))
+    ph.custom_minimum_size = Vector2(34, 36) if compact else Vector2(42, 44)
+    ph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    h.add_child(ph)
+    _name_block(h, "빈 자리", "" if compact else "참가자를 기다려요", UI.MUTED, compact)
+    return row
+
+
+## '•••' 더보기 단추 → 펼침 메뉴
+func _more_menu(acts: Array) -> MenuButton:
+    var mb := MenuButton.new()
+    mb.text = "•••"
+    mb.flat = false
+    mb.focus_mode = Control.FOCUS_NONE
+    mb.tooltip_text = "더보기"
+    mb.custom_minimum_size = Vector2(40, 34)
+    mb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    mb.add_theme_font_size_override("font_size", 14)
+    for st in ["normal", "hover", "pressed", "focus"]:
+        var sb := UI.box(Color(UI.INK, 0.06) if st == "normal" else Color(UI.INK, 0.14), 10, 8)
+        mb.add_theme_stylebox_override(st, sb)
+    for st in ["font_color", "font_hover_color", "font_pressed_color"]:
+        mb.add_theme_color_override(st, UI.INK)
+    var pop := mb.get_popup()
+    pop.add_theme_font_size_override("font_size", 16)
+    for i in acts.size():
+        pop.add_item(String(acts[i][0]), i)
+    pop.id_pressed.connect(func(id: int): (acts[id][1] as Callable).call())
+    return mb
 
 
 # ---------------------------------------------------------------- 신고
@@ -468,249 +898,6 @@ func _open_report(pid: int, nick: String) -> void:
     _report_reason.select(0)
     _report_detail.clear()
     _report_dlg.visible = true
-
-
-func _empty_card(index: int, bot_fill: bool) -> Control:
-    var card := _slot_card(index, Color(UI.INK, 0.18), 3, Color(0.9, 0.92, 0.96))
-    (card.get_theme_stylebox("panel") as StyleBoxFlat).shadow_size = 0
-    var v := UI.vbox(2)
-    card.add_child(v)
-    var pr := _portrait_rect(index, 0.6 if bot_fill else 1.0)
-    if not bot_fill:
-        pr.modulate = Color(0.55, 0.58, 0.66, 0.35)      # 실루엣
-    v.add_child(pr)
-    var l := UI.heading("봇" if bot_fill else "빈 자리", 19, UI.MUTED)
-    l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    v.add_child(l)
-    return card
-
-
-func _small_button(text: String, color: Color) -> Button:
-    var b := UI.colored_button(text, color, color.lightened(0.15))
-    b.custom_minimum_size = Vector2(0, 32)
-    b.add_theme_font_size_override("font_size", 14)
-    b.remove_theme_constant_override("outline_size")
-    for st in ["normal", "hover", "pressed", "disabled"]:
-        var sb: StyleBoxFlat = b.get_theme_stylebox(st).duplicate()
-        sb.content_margin_left = 8
-        sb.content_margin_right = 8
-        sb.content_margin_top = 2
-        sb.content_margin_bottom = 4
-        sb.set_border_width_all(2)
-        sb.shadow_offset = Vector2(0, 2)
-        b.add_theme_stylebox_override(st, sb)
-    return b
-
-
-# ---------------------------------------------------------------- 설정
-func _build_settings(r: Dictionary, host: bool, module) -> void:
-    # 방장이 입력 중일 때 덮어쓰지 않도록, 방장 화면은 값만 갱신하고 위젯은 유지
-    var rg: Array = r.get("round_games", [String(r.get("game", ""))])
-    if host and _settings_mode == "host":
-        _sync_round_widgets(rg)
-        _set_max_step(int(r.get("teams", 0)))
-        _s_max.max_value = mini(Net.MAX_PLAYERS_LIMIT, Series.max_players_for(rg))
-        _s_max.set_value_no_signal(int(r.max))
-        _s_bots.set_pressed_no_signal(bool(r.bot_fill))
-        if not _s_name.has_focus():
-            _s_name.text = String(r.name)
-        return
-    _settings_mode = "host" if host else "guest"
-    for c in _settings_box.get_children():
-        c.queue_free()
-    if host:
-        # 1줄: 방 이름
-        var nrow := UI.hbox(8)
-        _settings_box.add_child(nrow)
-        nrow.add_child(_field_label("방 이름"))
-        _s_name = UI.line_edit("방 이름", String(r.name), Net.ROOM_NAME_MAX)
-        _s_name.custom_minimum_size.y = 40
-        _s_name.add_theme_font_size_override("font_size", 17)
-        _s_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        _s_name.text_submitted.connect(func(t): Net.update_settings({"name": t}))
-        _s_name.focus_exited.connect(func(): Net.update_settings({"name": _s_name.text}))
-        nrow.add_child(_s_name)
-
-        # 2줄: 최대 인원 · 봇 채우기 (팀·라운드는 위쪽 '경기 방식' 바에서)
-        var mrow := UI.hbox(8)
-        _settings_box.add_child(mrow)
-        mrow.add_child(_field_label("인원"))
-        _s_max = SpinBox.new()
-        _s_max.min_value = 2
-        _s_max.max_value = mini(Net.MAX_PLAYERS_LIMIT, Series.max_players_for(rg))
-        _set_max_step(int(r.get("teams", 0)))
-        _s_max.value = int(r.max)
-        _s_max.suffix = "명"
-        _s_max.custom_minimum_size = Vector2(104, 40)
-        _s_max.value_changed.connect(func(v): Net.update_settings({"max": int(v)}))
-        mrow.add_child(_s_max)
-        _s_bots = CheckBox.new()
-        _s_bots.text = "봇 채우기"
-        _s_bots.add_theme_font_size_override("font_size", 16)
-        _s_bots.button_pressed = bool(r.bot_fill)
-        _s_bots.toggled.connect(func(on): Net.update_settings({"bot_fill": on}))
-        mrow.add_child(_s_bots)
-
-        # 라운드별 게임 (같은 게임 여러 번 / 랜덤) — 두 칸씩
-        var grid := GridContainer.new()
-        grid.columns = 2
-        grid.add_theme_constant_override("h_separation", 8)
-        grid.add_theme_constant_override("v_separation", 6)
-        _settings_box.add_child(grid)
-        _s_round_box = grid
-        _s_round_opts.clear()
-        _sync_round_widgets(rg)
-    else:
-        var list := PackedStringArray()
-        for i in rg.size():
-            list.append("%d. %s" % [i + 1, Series.choice_name(String(rg[i]))])
-        var rl := UI.label("\n".join(list), 15, UI.INK)
-        _settings_box.add_child(rl)
-        var chips := UI.hbox(6)
-        _settings_box.add_child(chips)
-        chips.add_child(UI.badge("최대 %d명" % int(r.max), UI.SECONDARY))
-        chips.add_child(UI.badge("봇 채우기 %s" % ("ON" if r.bot_fill else "OFF"), UI.GOOD if r.bot_fill else UI.MUTED))
-        _settings_box.add_child(UI.label("설정은 방장만 바꿀 수 있어요", 13, UI.MUTED))
-
-
-## 상단 '경기 방식' 바: [팀] 개인전 2팀 3팀 4팀  |  [라운드] 1 2 3 4 5
-## 팀전이면 인원은 팀 수 단위로만 (2팀 2·4·6…, 3팀 3·6·9…)
-func _set_max_step(teams: int) -> void:
-    _s_max.min_value = teams if teams >= 2 else 2
-    _s_max.step = teams if teams >= 2 else 1
-    _s_max.tooltip_text = "%d팀전: 인원은 %d명 단위" % [teams, teams] if teams >= 2 else ""
-
-
-func _update_mode_bar(teams: int, rounds: int, editable: bool) -> void:
-    var key := "%d/%d/%s" % [teams, rounds, editable]
-    if key == _mode_key:
-        return
-    _mode_key = key
-    for c in _mode_bar.get_children():
-        c.queue_free()
-
-    _mode_bar.add_child(_mode_title("팀"))
-    var tg := UI.hbox(6)
-    _mode_bar.add_child(tg)
-    for t in Teams.MODES:
-        var label := "개인전" if t == 0 else "%d팀" % t
-        var b := _seg_button(label, t == teams, UI.PRIMARY, editable, 92)
-        # 팀 색 점: 몇 팀으로 나뉘는지 바로 보이게
-        if t >= 2:
-            var dots := UI.hbox(3)
-            dots.alignment = BoxContainer.ALIGNMENT_CENTER
-            dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-            dots.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 7)
-            for i in t:
-                var d := ColorRect.new()
-                d.color = Teams.color(i)
-                d.custom_minimum_size = Vector2(12, 5)
-                d.mouse_filter = Control.MOUSE_FILTER_IGNORE
-                dots.add_child(d)
-            b.add_child(dots)
-        var tv: int = t
-        b.pressed.connect(func(): Net.update_settings({"teams": tv}))
-        tg.add_child(b)
-
-    var sep := VSeparator.new()
-    sep.custom_minimum_size.x = 12
-    _mode_bar.add_child(sep)
-
-    _mode_bar.add_child(_mode_title("라운드"))
-    var rgp := UI.hbox(6)
-    _mode_bar.add_child(rgp)
-    for n in range(Series.MIN_ROUNDS, Series.MAX_ROUNDS + 1):
-        var b := _seg_button(str(n), n == rounds, UI.YELLOW, editable, 54)
-        var nv: int = n
-        b.pressed.connect(func(): Net.update_settings({"rounds": nv}))
-        rgp.add_child(b)
-    var cap := UI.label("1등 3점 · 2등 2점 · 3등 1점\n합계 1위가 우승", 13, UI.MUTED)
-    _mode_bar.add_child(cap)
-    if not editable:
-        var who := UI.label("방장이 정해요", 13, UI.MUTED)
-        _mode_bar.add_child(who)
-
-
-func _mode_title(text: String) -> Label:
-    var l := UI.heading(text, 24)
-    l.custom_minimum_size.x = 0
-    return l
-
-
-## 고르는 버튼: 고른 것은 진하게, 나머지는 옅게. 방장이 아니면 누를 수 없음
-func _seg_button(text: String, selected: bool, color: Color, editable: bool, width: float) -> Button:
-    var b := Button.new()
-    b.text = text
-    b.custom_minimum_size = Vector2(width, 50)
-    b.focus_mode = Control.FOCUS_NONE
-    b.add_theme_font_size_override("font_size", 22 if selected else 19)
-    var fg := (UI.INK if color == UI.YELLOW else Color.WHITE) if selected else UI.INK
-    for st in ["font_color", "font_hover_color", "font_pressed_color", "font_disabled_color", "font_focus_color"]:
-        b.add_theme_color_override(st, fg if (selected or st != "font_disabled_color") else Color(UI.INK, 0.45))
-    var base := color if selected else Color(1, 1, 1)
-    for st in ["normal", "hover", "pressed", "disabled", "focus"]:
-        var sb := UI.box(base.lightened(0.08) if st == "hover" and editable else base, 14, 6,
-                UI.INK if selected else Color(UI.INK, 0.25), 3 if selected else 2, 4 if selected else 0)
-        b.add_theme_stylebox_override(st, sb)
-    b.disabled = not editable and not selected
-    if selected:
-        b.mouse_filter = Control.MOUSE_FILTER_IGNORE      # 이미 고른 것
-    return b
-
-
-## 방장 화면: 라운드 수에 맞춰 라운드별 게임 선택 상자를 만들고 값 맞추기
-func _sync_round_widgets(rg: Array) -> void:
-    while _s_round_opts.size() > rg.size():
-        var o: OptionButton = _s_round_opts.pop_back()
-        o.get_parent().queue_free()
-    while _s_round_opts.size() < rg.size():
-        var i := _s_round_opts.size()
-        var row := UI.hbox(6)
-        row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        _s_round_box.add_child(row)
-        var l := UI.label("%dR" % (i + 1), 15, UI.MUTED)
-        l.custom_minimum_size.x = 26
-        l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-        row.add_child(l)
-        var o := OptionButton.new()
-        o.custom_minimum_size.y = 36
-        o.clip_text = true
-        o.add_theme_font_size_override("font_size", 15)
-        o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        for m in GameRegistry.all():
-            o.add_item(m.display_name)
-        o.add_item("랜덤")
-        o.item_selected.connect(func(idx): Net.update_settings({"round_game": [i, _choice_at(idx)]}))
-        row.add_child(o)
-        _s_round_opts.append(o)
-    for i in rg.size():
-        var idx := _choice_index(String(rg[i]))
-        if _s_round_opts[i].selected != idx:
-            _s_round_opts[i].select(idx)
-
-
-func _choice_at(idx: int) -> String:
-    var mods: Array = GameRegistry.all()
-    return mods[idx].id if idx < mods.size() else Series.RANDOM
-
-
-func _choice_index(id: String) -> int:
-    return GameRegistry.all().size() if id == Series.RANDOM else _module_index(id)
-
-
-func _field_label(text: String) -> Label:
-    var l := UI.heading(text, 16, UI.MUTED)
-    l.custom_minimum_size.x = 72
-    l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    return l
-
-
-func _module_index(id: String) -> int:
-    var mods: Array = GameRegistry.all()
-    for i in mods.size():
-        if mods[i].id == id:
-            return i
-    return 0
 
 
 # ---------------------------------------------------------------- 레디 / 채팅

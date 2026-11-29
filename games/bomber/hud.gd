@@ -18,7 +18,7 @@ func _ready() -> void:
     else:
         _help.text = "WASD 이동 · 마우스 시점 · 휠 확대/축소 · 좌클릭/E 탭 = 발밑에 놓기, 누르다 떼기 = 멀리 던지기 · Space 점프%s" \
                 % ("" if game.is_online_match() else " · R 재시작")
-    _help.position = Vector2(16, 10)
+    _help.position = Vector2(22, 20)
     _build_menu_bar()
     _build_result_box()
     _build_spectate_bar()
@@ -40,7 +40,7 @@ func _ready() -> void:
     _cool.add_theme_stylebox_override("normal", UI.box(UI.INK, 12, 2, UI.INK, 0, 4))
     for i in 5:
         var l := _make_label(18)
-        l.position = Vector2(16, 44 + i * 26)
+        l.position = Vector2(22, 62 + i * 30)
         _feed_labels.append(l)
 
 
@@ -53,7 +53,7 @@ func _process(delta: float) -> void:
         return
     _tick_leave(delta)
     if _bar:
-        _bar.position = Vector2(_screen().x - _bar.size.x - 14.0, 12.0)
+        _bar.position = Vector2(_screen().x - _bar.size.x - 22.0, 18.0)
     _update_result_box()
     var scr := _screen()
     var left: float = maxf(game.TIME_LIMIT - game.elapsed, 0.0) if game.state == PartyGame.State.PLAYING else game.TIME_LIMIT
@@ -71,7 +71,7 @@ func _process(delta: float) -> void:
     var ser: Dictionary = game.series()
     if int(ser.get("total", 1)) > 1:
         _top.text = "라운드 %d/%d     " % [int(ser.round), int(ser.total)] + _top.text
-    _place_centered(_top, 14 + 24)
+    _place_centered(_top, 52)
 
     var human: Fighter = game.human
     var center := ""
@@ -103,10 +103,9 @@ func _process(delta: float) -> void:
     var bottom := scr.y - (250.0 if _touch else 70.0)
     if human and not human.dead and game.state != PartyGame.State.ENDED:
         var s := human.slot
-        var sz := 4 if game.stat(s, 1) >= 2 else 3
-        _stats.text = "💣 폭탄 %d   🔥 범위 %d×%d   ⚡ 속도 %d   ⏱ 쿨타임 %.2f초" % [game.stat(s, 0), sz, sz, game.stat(s, 2), game.throw_cooldown(human)]
+        _stats.text = "💣 폭탄 %d   🔥 범위 %.1fm   ⚡ 속도 %d   ⏱ 쿨타임 %.2f초" % [game.stat(s, 0), game.Phys.blast_radius(game.stat(s, 1)), game.stat(s, 2), game.throw_cooldown(human)]
         _stats.visible = true
-        _place_centered(_stats, bottom - 90.0)
+        _place_centered(_stats, bottom - 104.0)
         # 던지기 막대 글자 (돌피하기처럼): 쿨타임 남은 시간 / 차징 / 준비
         var col := UI.TEAL
         if human.cooldown_timer > 0.0:
@@ -122,7 +121,7 @@ func _process(delta: float) -> void:
             _cool.text = "던지기 준비!"
         _cool.add_theme_color_override("font_color", col.lightened(0.35))
         _cool.visible = game.state == PartyGame.State.PLAYING
-        _place_centered(_cool, bottom - 32.0)
+        _place_centered(_cool, bottom - 38.0)
     else:
         _stats.visible = false
         _cool.visible = false
@@ -215,12 +214,11 @@ func _draw_minimap() -> void:
     var now: float = game.net_now()
     for fl in game.flames:
         if now < float(fl.t1):
-            for i in fl.cells:
-                var c: Vector2i = b.cell(int(i))
-                draw_rect(Rect2(origin + Vector2(c) * cell, Vector2(cell - 1, cell - 1)), Color(1.0, 0.92, 0.25))
+            var fp: Vector3 = fl.p
+            draw_circle(origin + Vector2((fp.x - b.x0) / b.TILE, (fp.z - b.z0) / b.TILE) * cell, float(fl.r) / b.TILE * cell, Color(1.0, 0.92, 0.25, 0.85))
     for id in game.bombs:
-        var c: Vector2i = b.cell(int(game.bombs[id].cell))
-        draw_circle(origin + (Vector2(c) + Vector2(0.5, 0.5)) * cell, cell * 0.4, Color(0.1, 0.1, 0.12))
+        var bp: Vector3 = game.bombs[id].s.p
+        draw_circle(origin + Vector2((bp.x - b.x0) / b.TILE, (bp.z - b.z0) / b.TILE) * cell, cell * 0.4, Color(0.1, 0.1, 0.12))
     for f: Fighter in game.fighters:
         if f.dead:
             continue

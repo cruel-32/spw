@@ -31,7 +31,7 @@ func _ready() -> void:
     for side in ["left", "right"]:
         margin.add_theme_constant_override("margin_" + side, 36)
     margin.add_theme_constant_override("margin_top", 20)
-    margin.add_theme_constant_override("margin_bottom", 28)
+    margin.add_theme_constant_override("margin_bottom", 36)
     add_child(margin)
     var root := UI.vbox(16)
     margin.add_child(root)
@@ -57,7 +57,7 @@ func _ready() -> void:
     var panel := PanelContainer.new()
     panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
     root.add_child(panel)
-    var v := UI.vbox(14)
+    var v := UI.vbox(18)
     panel.add_child(v)
 
     var bar := UI.hbox(10)
@@ -81,13 +81,14 @@ func _ready() -> void:
     v.add_child(scroll)
     var pad := MarginContainer.new()          # 카드 그림자가 잘리지 않게 여백
     pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    pad.add_theme_constant_override("margin_bottom", 8)
-    pad.add_theme_constant_override("margin_right", 6)
+    pad.add_theme_constant_override("margin_top", 6)
+    pad.add_theme_constant_override("margin_bottom", 10)
+    pad.add_theme_constant_override("margin_right", 10)
     scroll.add_child(pad)
     _grid = GridContainer.new()
     _grid.columns = 2
-    _grid.add_theme_constant_override("h_separation", 14)
-    _grid.add_theme_constant_override("v_separation", 14)
+    _grid.add_theme_constant_override("h_separation", 20)
+    _grid.add_theme_constant_override("v_separation", 20)
     _grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     pad.add_child(_grid)
 
@@ -142,14 +143,17 @@ func _make_card(r: Dictionary) -> Control:
     var full: bool = int(r.count) >= int(r.max)
 
     var card := PanelContainer.new()
-    card.add_theme_stylebox_override("panel", UI.box(Color.WHITE, 18, 12, UI.INK, UI.OUTLINE, 4))
+    var card_sb := UI.box(Color.WHITE, 18, 16, UI.INK, UI.OUTLINE, 4)
+    card_sb.content_margin_top = 14
+    card_sb.content_margin_bottom = 14
+    card.add_theme_stylebox_override("panel", card_sb)
     card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    var h := UI.hbox(14)
+    var h := UI.hbox(18)
     card.add_child(h)
 
     h.add_child(UI.image_card(module.thumbnail(), Vector2(168, 96), module.accent))
 
-    var info := UI.vbox(4)
+    var info := UI.vbox(8)
     info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     info.alignment = BoxContainer.ALIGNMENT_CENTER
     h.add_child(info)
@@ -160,7 +164,7 @@ func _make_card(r: Dictionary) -> Control:
     var rounds := int(r.get("rounds", 1))
     var gname := GameRegistry.display_name(String(r.get("game", "")))
     info.add_child(UI.label("%s%s  ·  방장 %s" % [gname, ("" if rounds <= 1 else " 외 · %d라운드" % rounds), r.host_nick], 15, UI.MUTED))
-    var chips := UI.hbox(6)
+    var chips := UI.hbox(10)
     info.add_child(chips)
     chips.add_child(UI.badge("게임 중" if playing else ("가득 참" if full else "대기 중"),
             UI.DANGER if playing else (UI.MUTED if full else UI.GOOD)))
@@ -169,7 +173,7 @@ func _make_card(r: Dictionary) -> Control:
     if r.bot_fill:
         chips.add_child(UI.badge("봇 채우기", UI.SECONDARY))
 
-    var right := UI.vbox(6)
+    var right := UI.vbox(10)
     right.alignment = BoxContainer.ALIGNMENT_CENTER
     h.add_child(right)
     var count := UI.heading("%d / %d" % [r.count, r.max], 26)
@@ -272,7 +276,7 @@ func _build_dialog() -> void:
     _d_name.text_submitted.connect(func(_t): _on_create())
     v.add_child(_d_name)
 
-    var row := UI.hbox(14)
+    var row := UI.hbox(26)
     v.add_child(row)
     var mv := UI.vbox(6)
     row.add_child(mv)

@@ -54,23 +54,27 @@ func _ready() -> void:
         quit_btn.pressed.connect(func(): get_tree().quit())
         top.add_child(quit_btn)
 
+    # 가운데 내용: 위 메뉴 줄 아래 ~ 아래 체크 띠 위 사이. 창이 낮아 안 들어가면 통째로 줄여서 맞춤 (_fit_center)
     var center := CenterContainer.new()
     center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    center.offset_bottom = -110          # 아래 체크 띠 위에 놓이게
+    center.offset_top = TOP_SPACE
+    center.offset_bottom = -BOTTOM_SPACE
     center.mouse_filter = Control.MOUSE_FILTER_IGNORE
     add_child(center)
-    var col := UI.vbox(18)
+    _center = center
+    var col := UI.vbox(16)
+    _col = col
     col.alignment = BoxContainer.ALIGNMENT_CENTER
     center.add_child(col)
 
     # 로고 양옆으로 아이들 (통통 튀는 초상화)
-    var hero := UI.hbox(26)
+    var hero := UI.hbox(30)
     hero.alignment = BoxContainer.ALIGNMENT_CENTER
     col.add_child(hero)
-    var left := UI.hbox(-34)
+    var left := UI.hbox(-18)
     hero.add_child(left)
-    hero.add_child(UI.logo(84))
-    var right := UI.hbox(-34)
+    hero.add_child(UI.logo(80))
+    var right := UI.hbox(-18)
     hero.add_child(right)
     var kids := [0, 1, 4, 2, 3, 6]
     for i in kids.size():
@@ -78,7 +82,7 @@ func _ready() -> void:
         t.texture = UI.portrait(kids[i])
         t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
         t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-        t.custom_minimum_size = Vector2(118, 150)
+        t.custom_minimum_size = Vector2(108, 138)
         t.flip_h = i >= 3
         (left if i < 3 else right).add_child(t)
         _kids.append(t)
@@ -183,7 +187,7 @@ func _build_web_promo() -> void:
     add_child(_promo)
     var v := UI.vbox(8)
     _promo.add_child(v)
-    var head := UI.hbox(8)
+    var head := UI.hbox(12)
     v.add_child(head)
     head.add_child(UI.badge("웹 체험판", UI.RED))
     _promo_text = UI.label("", 15, UI.MUTED)
@@ -260,10 +264,10 @@ const HELP_PAGES := [
         ["점수", "먼저 들어온 순서대로 인원수점부터 1점씩 (12명이면 1등 12점, 2등 11점 …). 팀전은 팀원 점수 합으로 순위"],
     ]],
     ["크레이지 봄버", [
-        ["폭탄", "좌클릭/E  ·  모바일: 던지기 버튼. 탭하면 발밑에 놓고, 누르고 있다가 떼면 멀리 던져요 (3×3 범위로 펑! 내 폭탄에도 맞으니 조심)"],
+        ["폭탄", "좌클릭/E  ·  모바일: 던지기 버튼. 탭하면 발밑에 놓고, 누르고 있다가 떼면 멀리 던져요. 떨어지면 조금 구르다 둥글게 펑! 블록·기둥 뒤에 숨으면 막아 줘요 (내 폭탄에도 맞으니 조심)"],
         ["던지기", "달리거나 점프하면서 던지면 더 멀리 날아가요. 쿨타임 중엔 눌러도 안 나가요 (아래 막대가 다 차면 다시)"],
         ["점프", "Space  ·  모바일: 점프 버튼. 블록 두 층까지 한 번에 올라가요. 높이 뛰면 불길을 피할 수 있어요"],
-        ["아이템", "초록 시계 = 쿨타임 줄임 · 보라 폭탄 = 폭탄 +1 · 하늘색 화살표 = 속도 · 주황 불꽃 = 범위 4×4"],
+        ["아이템", "초록 시계 = 쿨타임 줄임 · 보라 폭탄 = 폭탄 +1 · 하늘색 화살표 = 속도 · 주황 불꽃 = 폭발 범위 넓게"],
         ["유령", "탈락하면 바깥 테두리를 돌며 던지기 키로 안쪽에 폭탄을 던져요"],
     ]],
     ["공통", [
@@ -618,8 +622,30 @@ func _set_status(text: String, color: Color) -> void:
 
 
 ## 아이들이 차례로 통통 뛴다
+const TOP_SPACE := 78.0             ## 위 메뉴 버튼 줄 자리
+const BOTTOM_SPACE := 124.0         ## 아래 체크 띠 자리
+var _center: CenterContainer
+var _col: VBoxContainer
+
+
+## 창이 낮으면 가운데 내용을 통째로 줄여 메뉴 버튼·체크 띠와 겹치지 않게
+func _fit_center() -> void:
+    if _center == null or _col == null:
+        return
+    # 위 메뉴 줄과 아래 체크 띠 사이 (조금 더 띄움). 내용 높이가 더 크면 줄인다
+    var avail := size.y - TOP_SPACE - BOTTOM_SPACE
+    var need := _col.get_combined_minimum_size().y
+    var k := clampf((avail - 24.0) / maxf(need, 1.0), 0.6, 1.0)
+    var h := need * k
+    _center.pivot_offset = Vector2(size.x * 0.5, 0.0)
+    _center.scale = Vector2(k, k)
+    _center.offset_top = TOP_SPACE + maxf((avail - h) * 0.5, 0.0)
+    _center.offset_bottom = _center.offset_top + need - size.y          # 내용 높이만큼 (줄이기 전)
+
+
 func _process(delta: float) -> void:
     _t += delta
+    _fit_center()
     for i in _kids.size():
         var ph := _t * 3.2 - i * 0.55
         var hop := maxf(sin(ph), 0.0)
@@ -643,6 +669,6 @@ func _build_update_ui() -> void:
     ver.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 14)
     ver.grow_horizontal = Control.GROW_DIRECTION_BEGIN
     ver.grow_vertical = Control.GROW_DIRECTION_BEGIN
-    ver.position.y -= 108                 # 아래 체크 띠 위
+    ver.position.y -= 122                 # 아래 체크 띠 위
     ver.mouse_filter = Control.MOUSE_FILTER_IGNORE
     add_child(ver)

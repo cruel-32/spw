@@ -2,20 +2,23 @@ extends PartyGame
 ## [게임 모듈] 크레이지 봄버 (블록 탑 위에서 폭탄 던지기)
 ## - 정사각형 격자의 칸마다 2m 정육면체 블록이 4층 평평하게 쌓여 있고, 모두 꼭대기에서 시작한다. 아래는 용암
 ## - 부서지지 않는 블록(테두리와 짝수·짝수 칸)도 높이가 같아 위에 설 수 있다. 가장자리 밖으로 떨어져도 탈락
-## - 밀치기 키(좌클릭·E·터치 "던지기"): 탭 = 발밑에 놓기, 차징 = 차징한 만큼 멀리·높이 포물선으로 던지기 (떨어질 자리·범위 표시)
-##   폭탄은 떨어지고 LAND_FUSE 초 뒤 정사각형으로 터진다 (기본 3×3, 불꽃 아이템 1번 = 4×4 — 던진 쪽으로 한 칸 더). 높이는 폭탄 층 위아래 1층.
+## - 밀치기 키(좌클릭·E·터치 "던지기"): 탭 = 발밑에 놓기, 차징 = 차징한 만큼 멀리 던지기 (발 높이에 '서서 평평한 곳에 던질 때' 거리만 표시)
+##   폭탄은 물리로 날아가 무거운 공처럼 조금 구르다 선다 (bomb_physics.gd). 처음 땅·벽에 닿고 LAND_FUSE 초 뒤 공 모양으로 터진다
+##   (반경 2.4m, 불꽃 아이템 1번 = 3.4m). 폭발 중심에서 막힘 없이 닿는 블록·사람·아이템·폭탄만 맞음 — 사이에 블록·기둥이 있으면 막힘
 ##   범위 안 폭탄은 연쇄 폭발. 점프로 불길 위로 높이 떠 있으면 안 맞음
-## - 범위 안 블록이 깎인다 (평평하면 반경만큼). 높이 0 이 되면 구멍 → 용암
+## - 맞은 블록이 부서지고 그 위 블록은 내려앉는다. 높이 0 이 되면 구멍 → 용암
 ## - 폭탄 불길에 맞거나 용암에 떨어지면 바로 탈락 (내 폭탄·아군 폭탄 포함. 날아가는 내 폭탄에는 안 밀림). 마지막까지 남은 사람(팀) 승리
 ## - 탈락하면 유령이 되어 경기장 바깥 테두리를 돌며 안쪽으로 폭탄을 던진다 (쿨타임)
 ## - Space 는 점프 (블록 2층까지 한 번에). 날아가는 폭탄에 맞으면 살짝 밀려남
 ##
 ## 온라인 (돌피하기·무궁화와 같은 구조)
-## - 서버: 폭탄 생성(던진 자리·떨어질 칸·시각)·폭발·연쇄·블록 깎기·아이템·탈락·승패를 정해 알림. 봇·봇 유령도 서버가
-## - 클라이언트: 내 캐릭터만 직접 움직여 상태를 보냄. 판정은 "그 시각의 내 위치"가 불길 칸·높이 안인지, 용암 높이 아래인지
+## - 서버: 폭탄 생성(던진 자리·속도·시각)·물리·폭발·연쇄·블록 깎기·아이템·탈락·승패를 정해 알림. 봇·봇 유령도 서버가
+##   움직이는 폭탄 위치·속도는 15Hz 로 알림 (클라이언트도 같은 물리로 굴리다 서버 값으로 맞춤)
+## - 클라이언트: 내 캐릭터만 직접 움직여 상태를 보냄. 판정은 "그 시각의 내 위치"가 불길(공 모양, 막힘 고려) 안인지, 용암 높이 아래인지
 
 const Board := preload("res://games/bomber/board.gd")
 const BOT_BRAIN := preload("res://games/bomber/bot_brain.gd")
+const Phys := preload("res://games/bomber/bomb_physics.gd")
 const HUD_SCRIPT := preload("res://games/bomber/hud.gd")
 const Toon := preload("res://scripts/world/toon.gd")
 const Sync := preload("res://scripts/core/fighter_sync.gd")
@@ -28,16 +31,13 @@ const LAND_FUSE := 1.6            ## 떨어진 뒤 터지기까지 (초)
 const FLAME_TIME := 0.4           ## 불길이 남아 있는 시간
 const THROW_MIN := 2.0            ## 서서 평평한 곳에 던질 때 거리 (m): 살짝 누름 ~ 끝까지 누름 (봇 판단용, 실제는 물리 계산)
 const THROW_MAX := 11.0
-const BOMB_GRAVITY := 30.0        ## 폭탄 중력 (빠르고 낮게 날아가게 캐릭터 중력보다 셈)
-const THROW_VH_MIN := 4.3         ## 발사 속도: 수평 (m/s) 살짝 ~ 끝까지
-const THROW_VH_MAX := 19.0
-const THROW_VY_MIN := 3.0         ##   위쪽 (m/s) — 꼭대기가 던진 높이보다 0.15~0.5m 위 (낮게)
-const THROW_VY_MAX := 5.5
-const INHERIT_H := 0.6            ## 던질 때 내 몸 속도를 이만큼 더함 (달리며 던지면 더 멀리)
+const THROW_VH_MIN := 4.5         ## 발사 속도: 수평 (m/s) 살짝 ~ 끝까지 — 빠르고 낮게 (거의 직선)
+const THROW_VH_MAX := 20.5
+const THROW_VY_MIN := 1.5         ##   위쪽 (m/s) — 꼭대기가 던진 높이(가슴)보다 겨우 0.06~0.23m 위 → 앞에 있는 사람 몸에 맞음
+const THROW_VY_MAX := 3.0
+const THROW_HAND := 1.0           ## 던지는 높이 (캐릭터 발에서 m, × 몸 크기) — 가슴 높이
+const INHERIT_H := 0.6            ## 던질 때 내 몸 속도 중 '앞으로 가는 만큼'만 더함 (옆으로 휘지 않고 똑바로, 달리며 던지면 더 멀리)
 const INHERIT_V := 0.6            ##   위아래 (점프해 올라가는 중이면 더 높이·멀리)
-const TAP_TIME := 0.28            ## 탭(발밑에 놓기) 떨어지는 시간
-const HIT_BELOW := 2.3            ## 불길 판정 높이 (발 기준): 폭발 층 꼭대기보다 이만큼 아래 ~ (한 층 아래 칸까지)
-const HIT_ABOVE := 1.5            ##   이만큼 위까지. 점프해서 더 높이 떠 있으면 안 맞음
 const LAVA_OUT := 0.4             ## 발이 용암(바닥) 위 이 높이보다 낮으면 탈락 — 경기장 밖으로 떨어져도
 const BODY_SCALE := 1.3           ## 캐릭터 크기 (블록 2m 에 맞춰 키움)
 const BASE_SPEED := 7.2           ## 이동 속도 (속도 아이템 1개마다 +SPEED_STEP) — 처음(4.8)의 1.5배
@@ -46,12 +46,12 @@ const CHARGE_TIME := 0.7          ## 끝까지 멀리 던지려면 누르는 시
 const THROW_COOLDOWN := 0.8       ## 던지거나 놓은 뒤 이 시간 동안은 아무것도 못 함 (쿨타임 아이템마다 -COOL_STEP)
 const COOL_STEP := 0.15
 const MAX_COOL := 3
-const BOMB_HIT_R := 1.2           ## 날아가는 폭탄이 캐릭터에 맞는 거리 → 살짝 밀려남
+const BOMB_HIT_R := 1.1           ## 날아가는 폭탄이 캐릭터 몸(세로 막대)에 이만큼 가까이 지나가면 맞음 → 살짝 밀려남
 const BOMB_HIT_PUSH := 7.0
 const START_BOMBS := 1
-const START_POWER := 1            ## 불꽃 1 = 3×3
+const START_POWER := 1            ## 불꽃 1 = 폭발 반경 2.4m
 const MAX_BOMBS := 6
-const MAX_POWER := 2             ## 불꽃은 한 번만 (3×3 → 4×4), 더 먹어도 그대로
+const MAX_POWER := 2             ## 불꽃은 한 번만 (반경 2.4 → 3.4m), 더 먹어도 그대로
 const MAX_SPEED := 3
 const ITEM_CHANCE := 0.14         ## 블록이 깎인 칸에서 아이템이 나올 확률
 const GHOST_SPEED := 7.0
@@ -65,6 +65,7 @@ const CAM_DIST := 5.5              ## 기본 카메라 거리 (돌피하기 4m, 
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
 const GHOST_HZ := 10.0
+const BOMB_HZ := 15.0             ## 서버가 움직이는 폭탄 위치를 알리는 횟수
 const HISTORY_SEC := 1.0
 
 ## 터치 버튼 이름 (scripts/ui/touch_controls.gd 가 읽음)
@@ -79,8 +80,9 @@ var teams := 0
 var floor_y := 0.0                ## 용암 판 높이 (블록 0층 바닥)
 var play_start_t := -1.0
 var elapsed := 0.0
-var bombs := {}                   ## id -> {id, owner, cell, from: Vector3, t_land, t, power, ghost, node}
-var flames: Array = []            ## [{cells: {칸: 주인}, y: 폭발 층 꼭대기 월드 높이, t0, t1}]
+var bombs := {}                   ## id -> {id, owner, power, ghost, t0, t: 터질 시각 (닿기 전 INF), s: 물리 상태 {p, v, rest, touched}, node}
+var flames: Array = []            ## [{p: 중심, r: 반경, owner, t0, t1}]
+var board_ver := 0                ## 지형이 바뀔 때마다 +1 (위험 표시·봇 계산 캐시용)
 var items := {}                   ## 칸 -> 아이템 종류
 var stats := {}                   ## slot -> [폭탄 수, 불꽃, 속도]
 var out_info := {}                ## slot -> [탈락 시각(경기 시작부터), 범인 slot (-1 = 추락)]
@@ -98,6 +100,7 @@ var _wait_time := 0.0
 var _snap_timer := 0.0
 var _send_timer := 0.0
 var _ghost_timer := 0.0
+var _bomb_timer := 0.0
 var _ghost_send_timer := 0.0
 var _ghost_charge_was := false
 var _pending_throws := 0          ## 클라이언트: 서버에 던지기를 보냈지만 아직 폭탄 알림을 못 받은 수
@@ -107,8 +110,7 @@ var _col_bodies := {}             ## 칸 -> StaticBody3D (블록 기둥 충돌)
 var _block_mm: Array = []         ## [층][색 0/1] -> MultiMeshInstance3D
 var _item_nodes := {}
 var _aim: Node3D                  ## 내가 던질 때 떨어질 자리 표시
-var _aim_zone: Node3D             ## 그때 터질 범위 (노란 칸 타일)
-var _aim_key := Vector2i(-1, -1)
+var _aim_arrow: Node3D            ## 떨어질 칸 위에서 아래를 가리키는 큰 화살표
 var _mat_bomb: Material
 var _mat_fuse: Material
 var _mat_spark: StandardMaterial3D
@@ -254,20 +256,73 @@ func _build_board() -> void:
         var sgn := -1.0 if i % 2 == 0 else 1.0
         var by := floor_y - FLOOR_LIFT + (FLOOR_LIFT + 0.2) * 0.5 - 0.1
         band.global_position = Vector3(0, by, sgn * g.y) if horiz else Vector3(sgn * g.x, by, 0)
-    # 던질 자리 표시
+    # 던질 거리 표시: 발 높이에 앞으로 흐르는 하늘색 점선 + 떨어질 거리 끝에 동그라미와 화살촉 (남색 외곽선, 블록에 가려지지 않게 위에 그림)
     _aim = Node3D.new()
     add_child(_aim)
-    var ring := MeshInstance3D.new()
-    var tm := TorusMesh.new()
-    tm.inner_radius = 0.7
-    tm.outer_radius = 0.9
-    ring.mesh = tm
     var am := StandardMaterial3D.new()
     am.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    am.albedo_color = Color(1.0, 0.95, 0.3)
+    am.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
     am.no_depth_test = true
-    ring.material_override = am
-    _aim.add_child(ring)
+    am.render_priority = 6
+    am.albedo_color = Color(0.3, 0.92, 1.0, 0.95)    # 하늘색: 노란 블록·빨간 범위와 다른 색
+    var dark := StandardMaterial3D.new()
+    dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    dark.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    dark.no_depth_test = true
+    dark.render_priority = 5
+    dark.albedo_color = Color(0.1, 0.14, 0.24, 0.9)
+    var dashes: Array = []
+    for i in 22:
+        var dn := Node3D.new()
+        for layer in 2:
+            var m := MeshInstance3D.new()
+            var bm := BoxMesh.new()
+            bm.size = Vector3(0.3, 0.05, 0.42) if layer == 1 else Vector3(0.44, 0.04, 0.56)
+            m.mesh = bm
+            m.material_override = am if layer == 1 else dark
+            m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            dn.add_child(m)
+        _aim.add_child(dn)
+        dashes.append(dn)
+    _aim.set_meta("dashes", dashes)
+    _aim_arrow = Node3D.new()
+    _aim.add_child(_aim_arrow)
+    for layer in 2:
+        var ring := MeshInstance3D.new()
+        var tm := TorusMesh.new()
+        tm.inner_radius = 0.62 if layer == 1 else 0.54
+        tm.outer_radius = 0.86 if layer == 1 else 0.94
+        ring.mesh = tm
+        ring.scale = Vector3(1, 0.05, 1)
+        ring.material_override = am if layer == 1 else dark
+        ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        _aim_arrow.add_child(ring)
+    # 거리 끝 위에 아래를 가리키는 큰 화살표 (낮은 시점에서도 몸에 가려지지 않게 떠 있음)
+    var bob := Node3D.new()
+    bob.name = "Bob"
+    _aim_arrow.add_child(bob)
+    for layer in 2:
+        var gw := 0.0 if layer == 1 else 0.08
+        var shaft := MeshInstance3D.new()
+        var cm := CylinderMesh.new()
+        cm.top_radius = 0.17 + gw
+        cm.bottom_radius = 0.17 + gw
+        cm.height = 0.9 + gw * 2.0
+        shaft.mesh = cm
+        shaft.material_override = am if layer == 1 else dark
+        shaft.position.y = 1.15
+        shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        bob.add_child(shaft)
+        var head := MeshInstance3D.new()
+        var hm := CylinderMesh.new()
+        hm.top_radius = 0.5 + gw
+        hm.bottom_radius = 0.0
+        hm.height = 0.65 + gw * 2.0
+        head.mesh = hm
+        head.material_override = am if layer == 1 else dark
+        head.position.y = 0.4
+        head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        bob.add_child(head)
     _aim.visible = false
 
 
@@ -415,6 +470,7 @@ func _lower(i: int, n: int) -> void:
     if before <= 0:
         return
     board.hgt[i] = maxi(before - n, 0)
+    board_ver += 1
     _update_column(c)
     if is_server():
         return
@@ -546,67 +602,47 @@ func active_bombs_of(slot: int, ghost: bool = false) -> int:
 
 
 # ================================================================ 던지기
-## 던지기는 물리로 계산: 발사 속도(차징 비율) + 내 몸의 속도 일부(점프 중이면 위로 더, 달리면 앞으로 더) + 중력.
-##   궤적이 처음 닿는 블록 칸을 찾아 그 칸 가운데 꼭대기로 보정해 떨어뜨린다 (부서지지 않는 블록 위도 OK).
-##   보여 주는 비행은 같은 중력·같은 시간으로 시작점 → 그 칸까지 다시 맞춘 포물선 (arc = 중력 × 시간² / 8)
+## 던지기는 물리: 발사 속도(차징 비율) + 내 몸 속도 일부(점프 중이면 위로 더, 달리면 앞으로 더) + 중력.
+##   떨어진 뒤엔 무거운 공처럼 조금 구르고, 기둥에 부딪히면 튕기고, 구멍·낭떠러지로는 굴러 떨어진다 (칸에 맞춰 옮기지 않음)
 static func throw_velocity(dir: Vector3, r: float, body_vel: Vector3) -> Vector3:
     var k := clampf(r, 0.0, 1.0)
     var d := Vector3(dir.x, 0.0, dir.z)
     d = d.normalized() if d.length() > 0.01 else Vector3(0, 0, -1)
-    var v := d * lerpf(THROW_VH_MIN, THROW_VH_MAX, k) + Vector3(0, lerpf(THROW_VY_MIN, THROW_VY_MAX, k), 0)
-    return v + Vector3(body_vel.x, 0.0, body_vel.z) * INHERIT_H + Vector3(0, body_vel.y * INHERIT_V, 0)
+    var fwd := maxf(Vector3(body_vel.x, 0.0, body_vel.z).dot(d), 0.0) * INHERIT_H     # 앞 방향 성분만 → 바라보는 쪽으로 똑바로
+    return d * (lerpf(THROW_VH_MIN, THROW_VH_MAX, k) + fwd) + Vector3(0, lerpf(THROW_VY_MIN, THROW_VY_MAX, k) + body_vel.y * INHERIT_V, 0)
 
 
-## from 에서 v 로 던졌을 때 떨어질 칸과 걸리는 시간 [칸, 시간]
-func simulate_throw(from: Vector3, v: Vector3) -> Array:
-    var p := from
-    var t := 0.0
-    var dt := 1.0 / 120.0
-    var prev := board.cell_at(from)
-    var last_in := prev if board.in_bounds(prev) else Vector2i(board.w / 2, board.h / 2)
-    var top_level := floor_y + Board.LAYERS * Board.BLOCK
-    while t < 4.0:
-        var np := p + v * dt
-        v.y -= BOMB_GRAVITY * dt
-        t += dt
-        var c := board.cell_at(np)
-        if board.in_bounds(c):
-            var surf := top_y(c) if board.height(c) > 0 else floor_y
-            if np.y <= surf:
-                # 옆으로 더 높은 칸 벽에 부딪혔으면 그 앞 칸에 떨어짐, 위에서 내려왔으면 그 칸
-                if c != prev and p.y < surf - 0.05 and board.in_bounds(prev):
-                    return [prev, t]
-                return [c, t]
-            last_in = c
-        elif np.y < top_level:
-            return [last_in, t]            # 경기장 밖으로 넘어가 떨어지면 마지막으로 지난 안쪽 칸 (보정)
-        prev = c
-        p = np
-    return [last_in, t]
+## 서서 평평한 곳에 던졌을 때 떨어지는 거리 (조준 표시: 늘 이 고정 거리만 보여 줌 — 높이·구르기는 직접 가늠)
+static func flat_range(r: float) -> float:
+    var k := clampf(r, 0.0, 1.0)
+    var vh := lerpf(THROW_VH_MIN, THROW_VH_MAX, k)
+    var vy := lerpf(THROW_VY_MIN, THROW_VY_MAX, k)
+    var h := THROW_HAND * BODY_SCALE - Phys.R
+    var t := (vy + sqrt(vy * vy + 2.0 * Phys.GRAVITY * h)) / Phys.GRAVITY
+    return vh * t
 
 
-## 시간 → 보여 줄 포물선 높이 (같은 중력으로 그 시간에 맞춤)
-static func arc_for_time(tm: float) -> float:
-    return BOMB_GRAVITY * tm * tm / 8.0
+func hand_pos(f: Fighter) -> Vector3:
+    return f.global_position + Vector3(0, THROW_HAND * BODY_SCALE, 0)
 
 
-## 지금 손을 떼면 [떨어질 칸, 비행 시간] (조준 표시·봇용). r < 0 = 탭 → 발밑
-func throw_plan(f: Fighter, r: float, dir: Vector3 = Vector3.ZERO) -> Array:
-    var from := f.global_position + Vector3(0, 1.4 * BODY_SCALE, 0)
+## 지금 손을 떼면 던질 [시작점, 속도]. r < 0 = 탭 → 발밑에 내려놓기
+func throw_start(f: Fighter, r: float, dir: Vector3 = Vector3.ZERO) -> Array:
     if r < 0.0:
-        var fc := board.cell_at(f.global_position)
-        return [Vector2i(clampi(fc.x, 0, board.w - 1), clampi(fc.y, 0, board.h - 1)), TAP_TIME]     # 가장자리 밖(떨어지는 중)이어도 경기장 안 칸
+        return [f.global_position + Vector3(0, Phys.R + 0.05, 0), Vector3.ZERO]
     if dir == Vector3.ZERO:
-        dir = f.facing()
+        dir = f.aim_dir()           # 사람: 카메라가 보는 수평 방향 / 봇: 몸이 보는 방향
     var vel := f.velocity if not f.remote else Vector3.ZERO
-    return simulate_throw(from, throw_velocity(dir, r, vel))
+    return [hand_pos(f), throw_velocity(dir, r, vel)]
 
 
-func aim_cell(f: Fighter, r: float) -> Vector2i:
-    return throw_plan(f, r)[0]
+## 봇: 그렇게 던지면 멈출 자리 [자리, 시간, 처음 닿은 시각, 빠졌나]
+func throw_predict(f: Fighter, r: float, dir: Vector3 = Vector3.ZERO) -> Array:
+    var st := throw_start(f, r, dir)
+    return Phys.predict(board, floor_y, st[0], st[1])
 
 
-## Fighter 가 밀치기 키를 뗐다 (던지기 모드): 탭 r = -1 → 발밑에 놓기, 차징 r = 0~1 → 멀리·높이 던지기
+## Fighter 가 밀치기 키를 뗐다 (던지기 모드): 탭 r = -1 → 발밑에 놓기, 차징 r = 0~1 → 멀리 던지기
 func on_throw(f: Fighter, r: float) -> bool:
     if f.dead or not is_playing() or f.remote:
         return false
@@ -614,52 +650,46 @@ func on_throw(f: Fighter, r: float) -> bool:
         if f == human:
             popup_text(f.global_position + Vector3(0, 2.4, 0), "폭탄이 터져야 다시 던져요", Color(0.9, 0.9, 0.9))
         return false
-    var plan := throw_plan(f, r)
-    var c: Vector2i = plan[0]
-    var from := f.global_position + Vector3(0, 1.4 * BODY_SCALE, 0)
-    var arc := arc_for_time(maxf(float(plan[1]), 0.12))
-    var skew := Board.skew_of(f.facing())
+    var st := throw_start(f, r)
     if is_client():
         _pending_throws += 1           # 서버가 폭탄을 알려 줄 때까지 내 폭탄 수에 미리 셈 (연타로 두 번 보내지 않게)
         get_tree().create_timer(0.6).timeout.connect(func(): _pending_throws = maxi(_pending_throws - 1, 0))
-        send_to_server(["throw", board.idx(c), from, arc, skew])
+        send_to_server(["throw", st[0], st[1]])
         return true
-    _create_bomb(f.slot, board.idx(c), stat(f.slot, 1), false, from, arc, skew)
+    _create_bomb(f.slot, stat(f.slot, 1), false, st[0], st[1])
     return true
 
 
-## 서버·오프라인: 폭탄 만들기 (from 에서 포물선으로 날아가 칸 i 에 떨어짐)
-func _create_bomb(owner: int, i: int, power: int, ghost: bool, from: Vector3, arc: float = 1.0, skew: int = 3) -> void:
+## 서버·오프라인: 폭탄 만들기
+func _create_bomb(owner: int, power: int, ghost: bool, from: Vector3, vel: Vector3) -> void:
     var id := _next_bomb_id
     _next_bomb_id += 1
     var now := net_now()
-    var t_land := now + flight_time(from, i, arc)
-    var t := t_land + LAND_FUSE
-    _add_bomb(id, owner, i, from, t_land, t, power, ghost, arc, skew)
+    _add_bomb(id, owner, power, ghost, from, vel, now)
     if is_server():
-        broadcast(["bomb", id, owner, i, from, t_land, t, power, ghost, arc, skew])
+        broadcast(["bomb", id, owner, power, ghost, from, vel, now])
 
 
-## 날아가는 시간: 포물선 높이(arc = 중력 × 시간² / 8)에서 거꾸로
-func flight_time(_from: Vector3, _i: int, arc: float) -> float:
-    return sqrt(8.0 * maxf(arc, 0.01) / BOMB_GRAVITY)
-
-
-func _add_bomb(id: int, owner: int, i: int, from: Vector3, t_land: float, t: float, power: int, ghost: bool, arc: float = 1.0, skew: int = 3) -> void:
-    var b := {"id": id, "owner": owner, "cell": i, "from": from, "t_land": t_land, "t": t, "power": power,
-            "ghost": ghost, "node": null, "landed": false, "hit": {}, "arc": arc, "skew": skew}
+func _add_bomb(id: int, owner: int, power: int, ghost: bool, from: Vector3, vel: Vector3, t0: float) -> void:
+    var b := {"id": id, "owner": owner, "power": power, "ghost": ghost, "t0": t0, "t": INF,
+            "s": Phys.new_state(from, vel), "node": null, "hit": {}, "prev_p": from, "acc": 0.0,
+            "landed": false, "dz": {}, "dz_key": "", "zone_key": ""}
     bombs[id] = b
+    # 서버 시각 t0 에 던진 것 → 지금까지 미리 굴림 (클라이언트는 몇십 ms 늦게 받음)
+    var lag := clampf(net_now() - t0, 0.0, 0.5)
+    while lag >= Phys.DT:
+        _step_bomb(b, net_now() - lag)
+        lag -= Phys.DT
     if is_server():
         return
     var vis := Node3D.new()
     add_child(vis)
     var ball := MeshInstance3D.new()
     var sm := SphereMesh.new()
-    sm.radius = 0.6
-    sm.height = 1.2
+    sm.radius = Phys.R
+    sm.height = Phys.R * 2.0
     ball.mesh = sm
     ball.material_override = _mat_bomb
-    ball.position.y = 0.6
     vis.add_child(ball)
     var fuse := MeshInstance3D.new()
     var cm := CylinderMesh.new()
@@ -668,7 +698,7 @@ func _add_bomb(id: int, owner: int, i: int, from: Vector3, t_land: float, t: flo
     cm.height = 0.35
     fuse.mesh = cm
     fuse.material_override = _mat_fuse
-    fuse.position = Vector3(0, 1.32, 0)
+    fuse.position = Vector3(0, 0.72, 0)
     fuse.rotation.z = 0.3
     vis.add_child(fuse)
     var spark := MeshInstance3D.new()
@@ -677,7 +707,7 @@ func _add_bomb(id: int, owner: int, i: int, from: Vector3, t_land: float, t: flo
     sp.height = 0.26
     spark.mesh = sp
     spark.material_override = _mat_spark
-    spark.position = Vector3(-0.07, 1.52, 0)
+    spark.position = Vector3(-0.07, 0.92, 0)
     spark.name = "Spark"
     vis.add_child(spark)
     var ring := MeshInstance3D.new()
@@ -687,120 +717,130 @@ func _add_bomb(id: int, owner: int, i: int, from: Vector3, t_land: float, t: flo
     ring.mesh = tm
     var oc: Color = fighters[owner].body_color if owner >= 0 and owner < fighters.size() else Color.WHITE
     ring.material_override = Toon.make(oc, {"rim_strength": 0.0})
-    ring.position.y = 0.6
     vis.add_child(ring)
     b.node = vis
-    b.zone = _make_zone(power, skew, ZONE_RED)
+    b.zone = _make_zone(Phys.blast_radius(power))
     vis.global_position = from
     Sfx.play_at("ghost_throw" if ghost else "bomb_place", from, self, -4.0)
 
 
-## 터질 범위 표시: 칸마다 빨간 타일(굵은 흰 테두리 + 움직이는 빗금). 각 칸 꼭대기 높이에 붙고 구멍 칸은 숨김.
-##   날아가는 동안은 옅게, 떨어진 뒤엔 진하게, 터질 때가 가까울수록 빨리 깜빡인다
+## 폭탄 한 걸음 (모든 기기). 처음 땅·벽에 닿으면 심지가 타기 시작
+func _step_bomb(b: Dictionary, now: float) -> void:
+    b.prev_p = b.s.p
+    if Phys.step(board, floor_y, b.s) and float(b.t) == INF:
+        b.t = now + LAND_FUSE
+
+
+func bomb_p(b: Dictionary) -> Vector3:
+    return b.s.p
+
+
+## 모든 폭탄을 물리 시간만큼 굴림 (모든 기기)
+func _step_bombs(delta: float, now: float) -> void:
+    for id in bombs:
+        var b: Dictionary = bombs[id]
+        b.acc = float(b.acc) + delta
+        while float(b.acc) >= Phys.DT:
+            b.acc = float(b.acc) - Phys.DT
+            _step_bomb(b, now)
+            if not b.s.touched and not is_client():
+                _flight_hits(b)
+
+
+# ---------------------------------------------------------------- 위험 표시
+## 터질 범위 표시: 폭탄을 감싼 빨간 공(테두리만 진하게) + 곧 부서질 블록은 여섯 면 모두 빨갛게.
+##   날아가는 동안은 옅게, 떨어진 뒤엔 진하게, 터질 때가 가까울수록 빨리 깜빡인다. 굴러가면 같이 따라감
 const ZONE_RED := Color(0.92, 0.02, 0.08)
-const ZONE_AIM := Color(1.0, 0.85, 0.1)
+const BOT_MARGIN := 0.9           ## 봇은 폭발 반경보다 이만큼 더 넓게 피함
 const ZONE_SHADER := """
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
 uniform vec4 col : source_color = vec4(1.0, 0.1, 0.1, 1.0);
-uniform float fill_a = 0.5;
-uniform float edge_a = 1.0;
+uniform float fill_a = 0.15;
+uniform float edge_a = 0.9;
 uniform float glow = 1.0;
 void fragment() {
-    vec2 d = min(UV, vec2(1.0) - UV);
-    float e = min(d.x, d.y);
-    float stripe = step(0.5, fract((UV.x + UV.y) * 2.0 - TIME * 1.2));
-    if (e < 0.1) {
-        ALBEDO = vec3(1.0);
-        ALPHA = edge_a;
-    } else if (e < 0.16) {
-        ALBEDO = col.rgb * 0.3;
-        ALPHA = edge_a;
-    } else {
-        ALBEDO = mix(col.rgb, col.rgb * 0.55, stripe) * glow;
-        ALPHA = fill_a;
-    }
+    float rim = 1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+    float e = smoothstep(0.55, 0.95, rim);
+    float stripe = step(0.5, fract((UV.x * 24.0 + UV.y * 12.0) - TIME * 1.2));
+    ALBEDO = mix(col.rgb * mix(1.0, 0.6, stripe), vec3(1.0, 0.85, 0.85), e * 0.5) * glow;
+    ALPHA = mix(fill_a, edge_a, e);
 }
 """
+const ZONE_BLOCKS := 48
 var _zone_shader: Shader
+var _zone_cube: BoxMesh
+var _zone_sphere: SphereMesh
 
 
-func _make_zone(power: int, skew: int, col: Color) -> Node3D:
+func _make_zone(r: float) -> Node3D:
     if _zone_shader == null:
         _zone_shader = Shader.new()
         _zone_shader.code = ZONE_SHADER
+        _zone_cube = BoxMesh.new()
+        _zone_cube.size = Vector3(Board.TILE + 0.06, Board.BLOCK + 0.06, Board.TILE + 0.06)
+        _zone_sphere = SphereMesh.new()
+        _zone_sphere.radius = 1.0
+        _zone_sphere.height = 2.0
+        _zone_sphere.radial_segments = 40
+        _zone_sphere.rings = 20
     var z := Node3D.new()
     z.visible = false
     add_child(z)
     var mat := ShaderMaterial.new()
     mat.shader = _zone_shader
-    mat.set_shader_parameter("col", col)
+    mat.set_shader_parameter("col", ZONE_RED)
     mat.render_priority = 2
     z.set_meta("mat", mat)
-    var pm := PlaneMesh.new()
-    pm.size = Vector2(Board.TILE - 0.06, Board.TILE - 0.06)
-    # 곧 깎일 블록: 여섯 면 모두 색이 바뀐 상자를 블록 위에 살짝 크게 덮어씀 (칸마다 최대 2층)
-    var cube := BoxMesh.new()
-    cube.size = Vector3(Board.TILE + 0.06, Board.BLOCK + 0.06, Board.TILE + 0.06)
-    var cmat := _block_mat(col.darkened(0.05), col.darkened(0.7))
+    var sph := MeshInstance3D.new()
+    sph.mesh = _zone_sphere
+    sph.material_override = mat
+    sph.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    sph.scale = Vector3.ONE * r
+    sph.name = "Sphere"
+    z.add_child(sph)
+    var cmat := _block_mat(ZONE_RED.darkened(0.05), ZONE_RED.darkened(0.7))
     z.set_meta("cmat", cmat)
-    var bx := Board.blast_box(power, skew)
-    for dy in range(bx.position.y, bx.end.y):
-        for dx in range(bx.position.x, bx.end.x):
-            var t := MeshInstance3D.new()
-            t.mesh = pm
-            t.material_override = mat
-            t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-            t.position = Vector3(dx * Board.TILE, 0.0, dy * Board.TILE)
-            t.set_meta("off", Vector2i(dx, dy))
-            var boxes: Array = []
-            for k in 2:
-                var cb := MeshInstance3D.new()
-                cb.mesh = cube
-                cb.material_override = cmat
-                cb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-                cb.visible = false
-                z.add_child(cb)
-                boxes.append(cb)
-            t.set_meta("boxes", boxes)
-            z.add_child(t)
+    var boxes: Array = []
+    for k in ZONE_BLOCKS:
+        var cb := MeshInstance3D.new()
+        cb.mesh = _zone_cube
+        cb.material_override = cmat
+        cb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        cb.visible = false
+        cb.top_level = true
+        z.add_child(cb)
+        boxes.append(cb)
+    z.set_meta("boxes", boxes)
     return z
 
 
-## 범위 타일을 폭탄 칸 c 기준으로 각 칸 꼭대기에 붙임 (경기장 밖·구멍 칸은 숨김)
-func _place_zone(z: Node3D, c: Vector2i, fill_a: float, edge_a: float, glow: float = 1.0, blocks: bool = false) -> void:
-    var p := board.center(c)
-    z.global_position = Vector3(p.x, 0.0, p.z)
+## 표시를 폭탄 자리로. blocks = 부서질 블록도 칠함 (폭탄이 0.2m 넘게 움직였거나 지형이 바뀌었을 때만 다시 계산)
+func _place_zone(b: Dictionary, p: Vector3, fill_a: float, edge_a: float, glow: float, blocks: bool) -> void:
+    var z: Node3D = b.get("zone")
+    if z == null or not is_instance_valid(z):
+        return
     z.visible = true
-    var level := maxi(board.height(c), 0)
-    for t in z.get_children():
-        if not t.has_meta("off"):
-            continue
-        var n: Vector2i = c + (t.get_meta("off") as Vector2i)
-        var ok := board.in_bounds(n) and board.height(n) > 0
-        (t as Node3D).visible = ok
-        if ok:
-            (t as Node3D).position.y = top_y(n) + 0.07
-        # 깎일 블록 (부서지는 블록만, 폭발 층 위아래 1층 안)
-        var boxes: Array = t.get_meta("boxes")
-        var lo := 0
-        var hi := 0
-        if blocks and ok and not board.pillar(n):
-            hi = board.height(n)
-            lo = maxi(board.height_after(n, level, 1), 0)
-        for k in boxes.size():
-            var cb: MeshInstance3D = boxes[k]
-            var layer := hi - 1 - k
-            cb.visible = layer >= lo and layer >= 0 and hi > lo
-            if cb.visible:
-                cb.position = Vector3(t.position.x, floor_y + (layer + 0.5) * Board.BLOCK, t.position.z)
-    var cmat: ShaderMaterial = z.get_meta("cmat")
-    var base: Color = (z.get_meta("mat") as ShaderMaterial).get_shader_parameter("col")
-    cmat.set_shader_parameter("albedo", base * glow)
+    z.global_position = p
     var mat: ShaderMaterial = z.get_meta("mat")
     mat.set_shader_parameter("fill_a", fill_a)
     mat.set_shader_parameter("edge_a", edge_a)
     mat.set_shader_parameter("glow", glow)
+    var cmat: ShaderMaterial = z.get_meta("cmat")
+    cmat.set_shader_parameter("albedo", ZONE_RED * glow)
+    var boxes: Array = z.get_meta("boxes")
+    var key := "%d|%d|%d|%d" % [roundi(p.x * 5.0), roundi(p.y * 5.0), roundi(p.z * 5.0), board_ver] if blocks else ""
+    if key == String(b.zone_key):
+        return
+    b.zone_key = key
+    var list: Array = Phys.blast_blocks(board, floor_y, p, Phys.blast_radius(int(b.power))) if blocks else []
+    for k in boxes.size():
+        var cb: MeshInstance3D = boxes[k]
+        cb.visible = k < list.size()
+        if cb.visible:
+            var c := board.cell(int(list[k][0]))
+            var ctr := board.center(c)
+            cb.global_position = Vector3(ctr.x, floor_y + (int(list[k][1]) + 0.5) * Board.BLOCK, ctr.z)
 
 
 func _free_zone(b: Dictionary) -> void:
@@ -809,40 +849,42 @@ func _free_zone(b: Dictionary) -> void:
         (z as Node3D).queue_free()
 
 
-## 폭탄의 지금 위치 (날아가는 중이면 포물선, 떨어졌으면 칸 꼭대기)
-func bomb_pos(b: Dictionary, t: float) -> Vector3:
-    var c := board.cell(int(b.cell))
-    var p := board.center(c)
-    var end := Vector3(p.x, top_y(c), p.z)
-    if board.height(c) <= 0:
-        end.y = floor_y - 0.6
-    if t >= float(b.t_land):
-        return end
-    var from: Vector3 = b.from
-    var dur := flight_time(from, int(b.cell), float(b.arc))
-    var k := clampf(1.0 - (float(b.t_land) - t) / maxf(dur, 0.05), 0.0, 1.0)
-    var y := lerpf(from.y, end.y, k) + float(b.arc) * 4.0 * k * (1.0 - k)
-    return Vector3(lerpf(from.x, end.x, k), y, lerpf(from.z, end.z, k))
+## 봇: 이 폭탄이 터지면 위험한 칸 {칸: true} — 멈출 자리를 미리 계산해 캐시 (0.15초·지형 바뀔 때마다 새로)
+func bomb_danger(b: Dictionary) -> Dictionary:
+    var now := net_now()
+    var key := "%d" % board_ver
+    if key == String(b.dz_key) and now < float(b.get("dz_t", 0.0)):
+        return b.dz
+    var s: Dictionary = b.s
+    var rest: Vector3 = s.p
+    var eta := float(b.t) - now
+    if not s.rest:
+        var pr := Phys.predict(board, floor_y, s.p, s.v, 3.0)
+        rest = pr[0]
+        if float(b.t) == INF:
+            eta = (float(pr[2]) if float(pr[2]) >= 0.0 else float(pr[1])) + LAND_FUSE
+    b.dz = Phys.danger_cells(board, floor_y, rest, Phys.blast_radius(int(b.power)) + BOT_MARGIN, Fighter.RADIUS * BODY_SCALE, Fighter.HEIGHT * BODY_SCALE)
+    b.dz_key = key
+    b.dz_t = now + 0.15
+    b.eta_at = now + maxf(eta, 0.0)
+    return b.dz
 
 
-## 떨어진 칸 번호 목록 (봇: 위험 계산용) — 날아가는 중이어도 떨어질 칸
-func bomb_cell(b: Dictionary) -> int:
-    return int(b.cell)
+## 봇: 그 자리에서 터지면 위험한 칸
+func danger_at(p: Vector3, power: int) -> Dictionary:
+    return Phys.danger_cells(board, floor_y, p, Phys.blast_radius(power) + BOT_MARGIN, Fighter.RADIUS * BODY_SCALE, Fighter.HEIGHT * BODY_SCALE)
 
 
-## 시간이 된 폭탄 터뜨리기, 떨어진 칸이 구멍이면 용암에 빠져 사라짐, 불길 속에 떨어진 폭탄은 바로 (서버·오프라인)
+## 시간이 된 폭탄 터뜨리기, 구멍·경기장 밖으로 떨어진 폭탄은 용암에 빠져 사라짐, 불길에 닿은 폭탄은 바로 (서버·오프라인)
 func _update_bombs(now: float) -> void:
     var due: Array = []
     var sunk: Array = []
     for id in bombs:
         var b: Dictionary = bombs[id]
-        if now < float(b.t_land):
-            _flight_hits(b, now)
-            continue
-        var c := board.cell(int(b.cell))
-        if board.height(c) <= 0:
+        var p: Vector3 = b.s.p
+        if Phys.sunk(floor_y, b.s) or (not b.s.touched and now > float(b.t0) + 5.0):
             sunk.append(int(id))
-        elif float(b.t) <= now or _in_flame(int(b.cell), now, top_y(c)) > -2:
+        elif float(b.t) <= now or _in_flame_point(p, now):
             due.append(int(id))
     for id in sunk:
         _sink_bomb(id)
@@ -852,21 +894,26 @@ func _update_bombs(now: float) -> void:
         _explode(due, now)
 
 
-## 날아가는 폭탄이 캐릭터에 맞으면 날아가던 쪽으로 살짝 밀림 (폭탄은 그대로 날아감, 한 사람에 한 번)
-func _flight_hits(b: Dictionary, now: float) -> void:
-    var p := bomb_pos(b, now)
-    var from: Vector3 = b.from
-    var to := board.center(board.cell(int(b.cell)))
-    var dir := Vector3(to.x - from.x, 0, to.z - from.z)
-    dir = dir.normalized() if dir.length() > 0.1 else Vector3.FORWARD
-    var hit: Dictionary = b.get("hit", {})
+## 날아가는 폭탄이 캐릭터에 맞으면 날아가던 쪽으로 살짝 밀림 → 폭탄은 몸에 막혀 뒤로 살짝 튕겨 떨어짐 (한 사람에 한 번)
+func _flight_hits(b: Dictionary) -> void:
+    var p: Vector3 = b.s.p
+    var prev: Vector3 = b.prev_p
+    var v: Vector3 = b.s.v
+    var dir := Vector3(v.x, 0, v.z)
+    if dir.length() < 3.0:
+        return
+    dir = dir.normalized()
+    var hit: Dictionary = b.hit
     for f in fighters:
-        if f.dead or hit.has(f.slot):
-            continue
-        if f.slot == int(b.owner):
+        if f.dead or hit.has(f.slot) or f.slot == int(b.owner):
             continue          # 내가 던진 폭탄은 날아가는 동안 나를 안 맞힘 (터지면 맞음)
-        var body := f.global_position + Vector3(0, Fighter.HEIGHT * BODY_SCALE * 0.5, 0)
-        if body.distance_to(p) > BOMB_HIT_R:
+        var feet := f.global_position
+        var near := INF
+        for q in 3:
+            var bp := prev.lerp(p, q / 2.0)
+            var yy := clampf(bp.y, feet.y + 0.2, feet.y + Fighter.HEIGHT * BODY_SCALE)
+            near = minf(near, bp.distance_to(Vector3(feet.x, yy, feet.z)))
+        if near > BOMB_HIT_R:
             continue
         hit[f.slot] = true
         var impulse := dir * BOMB_HIT_PUSH + Vector3(0, 3.5, 0)
@@ -879,7 +926,41 @@ func _flight_hits(b: Dictionary, now: float) -> void:
             broadcast(["pop", "퍽!", f.global_position + Vector3(0, 2.6, 0), Color(1.0, 0.85, 0.4)])
         else:
             popup_text(f.global_position + Vector3(0, 2.6, 0), "퍽!", Color(1.0, 0.85, 0.4))
-    b.hit = hit
+        b.s.v = Vector3(-v.x * 0.15, minf(v.y, 1.0), -v.z * 0.15)      # 몸에 막혀 툭 떨어짐
+        _bomb_sync(b)
+
+
+## 서버: 폭탄 상태가 크게 바뀜 → 바로 알림 (평소엔 snapshot 으로)
+func _bomb_sync(b: Dictionary) -> void:
+    if is_server():
+        broadcast(["bst", net_now(), _bomb_state_data([b])])
+
+
+func _bomb_state_data(list: Array) -> Array:
+    var out: Array = []
+    for b in list:
+        var s: Dictionary = b.s
+        out.append([int(b.id), s.p, s.v, bool(s.rest), bool(s.touched), float(b.t) if float(b.t) != INF else -1.0])
+    return out
+
+
+## 클라이언트: 서버가 보낸 폭탄 상태로 맞추고, 그 뒤 지난 시간만큼 다시 굴림
+func _apply_bomb_states(base_t: float, data: Array) -> void:
+    var now := net_now()
+    for e in data:
+        var b: Dictionary = bombs.get(int(e[0]), {})
+        if b.is_empty():
+            continue
+        var s: Dictionary = b.s
+        s.p = e[1]
+        s.v = e[2]
+        s.rest = bool(e[3])
+        s.touched = bool(e[4])
+        b.t = float(e[5]) if float(e[5]) >= 0.0 else INF
+        var lag := clampf(now - base_t, 0.0, 0.4)
+        while lag >= Phys.DT:
+            Phys.step(board, floor_y, s)
+            lag -= Phys.DT
 
 
 func _sink_bomb(id: int) -> void:
@@ -895,12 +976,12 @@ func _sink_bomb(id: int) -> void:
         tw.tween_callback(n.queue_free)
 
 
-## 연쇄 폭발 처리 → 알림
+## 연쇄 폭발 처리 → 알림. 모든 판정은 터지기 직전 지형으로 (먼저 부서진 블록도 뒤를 막아 줌)
 func _explode(ids: Array, now: float) -> void:
     var queue: Array = ids.duplicate()
     var done := {}
-    var groups: Array = []            # [{cells: {칸: 주인}, y}]
-    var lower := {}                   # 칸 -> 깎을 층 수 (가장 큰 값)
+    var groups: Array = []            # [[중심, 반경, 주인]]
+    var broken := {}                  # 칸 * 16 + 층 -> true
     var burned := {}
     while not queue.is_empty():
         var id: int = queue.pop_front()
@@ -908,58 +989,45 @@ func _explode(ids: Array, now: float) -> void:
             continue
         done[id] = true
         var b: Dictionary = bombs[id]
-        var c := board.cell(int(b.cell))
-        var level := maxi(board.height(c), 0)
-        var y := floor_y + level * Board.BLOCK
-        var owner := int(b.owner)
-        var r := 1                    # 높이는 위아래 1층 (넓이만 불꽃 아이템으로 커짐)
-        var fire := {}
-        for n: Vector2i in board.blast(c, int(b.power), int(b.get("skew", 3))):
-            var i := board.idx(n)
-            fire[i] = owner
-            var cut := maxi(board.height(n), 0) - maxi(board.height_after(n, level, r), 0)
-            lower[i] = maxi(int(lower.get(i, 0)), cut)
-            if items.has(i) and absf(top_y(n) - y) <= r * Board.BLOCK + 0.1:
-                burned[i] = true
-            for oid in bombs:
-                var ob: Dictionary = bombs[oid]
-                if done.has(int(oid)) or int(ob.cell) != i or now < float(ob.t_land):
-                    continue
-                if absi(board.height(n) - level) <= r:
-                    queue.append(int(oid))
-        groups.append({"cells": fire, "y": y, "r": r})
+        var P: Vector3 = b.s.p
+        var r := Phys.blast_radius(int(b.power))
+        groups.append([P, r, int(b.owner)])
+        for e in Phys.blast_blocks(board, floor_y, P, r):
+            broken[int(e[0]) * 16 + int(e[1])] = true
+        for i in items:
+            var ip := board.center(board.cell(int(i))) + Vector3(0, top_y(board.cell(int(i))) + 0.6, 0)
+            if Phys.hits_point(board, floor_y, P, r, ip):
+                burned[int(i)] = true
+        for oid in bombs:
+            if done.has(int(oid)):
+                continue
+            var op: Vector3 = bombs[oid].s.p
+            if P.distance_to(op) <= r + Phys.R and Phys.clear(board, floor_y, P, op):
+                queue.append(int(oid))
+    var lower := {}
+    for k in broken:
+        var i := int(k) / 16
+        lower[i] = int(lower.get(i, 0)) + 1
     # 새 아이템 (깎인 칸에서, 깎인 뒤에도 서 있을 수 있으면)
     var new_items := PackedInt32Array()
     for i in lower:
-        var n := int(lower[i])
-        if n <= 0:
-            continue
-        if board.height(board.cell(int(i))) - n > 0 and not items.has(int(i)) and _rng.randf() < ITEM_CHANCE:
+        if board.height(board.cell(int(i))) - int(lower[i]) > 0 and not items.has(int(i)) and _rng.randf() < ITEM_CHANCE:
             var r := _rng.randf()
             new_items.append(int(i))
             # 쿨타임 줄임이 가장 잘 나오고, 불꽃(범위)은 드물게
             new_items.append(Board.ITEM_FIRE if r < 0.14 else (Board.ITEM_BOMB if r < 0.38 else (Board.ITEM_SPEED if r < 0.58 else Board.ITEM_COOL)))
     var low := PackedInt32Array()
     for i in lower:
-        if int(lower[i]) > 0:
-            low.append(int(i))
-            low.append(int(lower[i]))
+        low.append(int(i))
+        low.append(int(lower[i]))
     var ids_arr := PackedInt32Array(done.keys())
     var burned_arr := PackedInt32Array(burned.keys())
     _apply_boom(ids_arr, groups, low, burned_arr, new_items, now)
     if is_server():
-        var gdata: Array = []
-        for gr in groups:
-            var cells := PackedInt32Array()
-            var owners := PackedInt32Array()
-            for i in gr.cells:
-                cells.append(int(i))
-                owners.append(int(gr.cells[i]))
-            gdata.append([cells, owners, float(gr.y), int(gr.r)])
-        broadcast(["boom", now, ids_arr, gdata, low, burned_arr, new_items])
+        broadcast(["boom", now, ids_arr, groups, low, burned_arr, new_items])
 
 
-## 폭발 결과 반영 (모든 기기). low = [칸, 층 수, ...], new_items = [칸, 종류, ...]
+## 폭발 결과 반영 (모든 기기). groups = [[중심, 반경, 주인]], low = [칸, 층 수, ...], new_items = [칸, 종류, ...]
 func _apply_boom(ids: PackedInt32Array, groups: Array, low: PackedInt32Array, burned: PackedInt32Array,
         new_items: PackedInt32Array, t: float) -> void:
     for id in ids:
@@ -973,10 +1041,13 @@ func _apply_boom(ids: PackedInt32Array, groups: Array, low: PackedInt32Array, bu
     for i in burned:
         _remove_item(int(i), true)
     for gr in groups:
-        flames.append({"cells": gr.cells, "y": float(gr.y), "r": int(gr.r), "t0": t, "t1": t + FLAME_TIME})
+        flames.append({"p": gr[0], "r": float(gr[1]), "owner": int(gr[2]), "t0": t, "t1": t + FLAME_TIME})
+    var low_pos: Array = []
     for k in range(0, low.size() - 1, 2):
+        var c := board.cell(low[k])
+        low_pos.append(board.center(c) + Vector3(0, top_y(c) - 1.0, 0))
         _lower(low[k], low[k + 1])
-        if board.height(board.cell(low[k])) <= 0 and items.has(low[k]):
+        if board.height(c) <= 0 and items.has(low[k]):
             _remove_item(low[k], true)
     for k in range(0, new_items.size() - 1, 2):
         _add_item(new_items[k], new_items[k + 1])
@@ -984,59 +1055,83 @@ func _apply_boom(ids: PackedInt32Array, groups: Array, low: PackedInt32Array, bu
     if is_server():
         return
     var center := Vector3.ZERO
-    var n := 0
     for gr in groups:
-        _show_flames(gr.cells, float(gr.y))
-        for i in gr.cells:
-            var p := board.center(board.cell(int(i)))
-            center += Vector3(p.x, float(gr.y), p.z)
-            n += 1
-    center /= maxf(n, 1.0)
+        _show_blast(gr[0], float(gr[1]))
+        center += gr[0] as Vector3
+    center /= maxf(groups.size(), 1.0)
+    for lp in low_pos:
+        _show_flame_at(lp)
     Sfx.play_at("boom", center, self, minf(ids.size() - 1, 4) * 1.0)
     if human and human.camera:
         var d := human.global_position.distance_to(center) if not human.dead else 10.0
         human.shake = maxf(human.shake, clampf(1.0 - d / 20.0, 0.0, 1.0) * (0.5 + 0.15 * ids.size()))
 
 
-func _show_flames(fire: Dictionary, y: float) -> void:
-    for i in fire:
-        var c := board.cell(int(i))
-        var p := board.center(c) + Vector3(0, y, 0)
-        var m := MeshInstance3D.new()
-        m.mesh = _flame_mesh
-        m.material_override = _mat_flame
-        m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        add_child(m)
-        m.global_position = p + Vector3(0, 0.8, 0)
-        m.scale = Vector3(0.3, 0.2, 0.3)
-        var core := MeshInstance3D.new()
-        core.mesh = _flame_core_mesh
-        core.material_override = _mat_flame_core
-        core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        add_child(core)
-        core.global_position = p + Vector3(0, 0.8, 0)
-        core.scale = Vector3.ONE * 0.2
-        var tw := create_tween()
-        tw.set_parallel(true)
-        tw.tween_property(m, "scale", Vector3(1.0, 1.25, 1.0), 0.1).set_ease(Tween.EASE_OUT)
-        tw.tween_property(core, "scale", Vector3.ONE, 0.1).set_ease(Tween.EASE_OUT)
-        tw.chain().tween_interval(FLAME_TIME - 0.25)
-        tw.chain().tween_property(m, "scale", Vector3(0.2, 2.2, 0.2), 0.2).set_ease(Tween.EASE_IN)
-        tw.parallel().tween_property(core, "scale", Vector3.ZERO, 0.2)
-        tw.chain().tween_callback(m.queue_free)
-        tw.chain().tween_callback(core.queue_free)
+## 공 모양 불길: 안쪽 밝은 공 + 바깥 주황 공이 반경까지 퍼졌다 사라짐
+func _show_blast(p: Vector3, r: float) -> void:
+    var outer := MeshInstance3D.new()
+    outer.mesh = _flame_core_mesh
+    outer.material_override = _mat_flame
+    outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(outer)
+    outer.global_position = p
+    outer.scale = Vector3.ONE * 0.3
+    var core := MeshInstance3D.new()
+    core.mesh = _flame_core_mesh
+    core.material_override = _mat_flame_core
+    core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(core)
+    core.global_position = p
+    core.scale = Vector3.ONE * 0.2
+    var full := r / 0.75                 # 구 메쉬 반지름 0.75
+    var tw := create_tween()
+    tw.set_parallel(true)
+    tw.tween_property(outer, "scale", Vector3.ONE * full, 0.1).set_ease(Tween.EASE_OUT)
+    tw.tween_property(core, "scale", Vector3.ONE * full * 0.55, 0.1).set_ease(Tween.EASE_OUT)
+    tw.chain().tween_interval(FLAME_TIME - 0.2)
+    tw.chain().tween_property(outer, "scale", Vector3.ONE * full * 0.15, 0.2).set_ease(Tween.EASE_IN)
+    tw.parallel().tween_property(core, "scale", Vector3.ZERO, 0.2)
+    tw.chain().tween_callback(outer.queue_free)
+    tw.chain().tween_callback(core.queue_free)
 
 
-## 그 시각·그 높이(발)에 그 칸에 불길이 있으면 주인 slot, 없으면 -2. me = 그 사람 slot (내 폭탄 불길은 건너뜀)
-func _in_flame(i: int, t: float, y: float, me: int = -99) -> int:
+## 부서진 블록 자리에 짧은 불기둥
+func _show_flame_at(p: Vector3) -> void:
+    var m := MeshInstance3D.new()
+    m.mesh = _flame_mesh
+    m.material_override = _mat_flame
+    m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(m)
+    m.global_position = p
+    m.scale = Vector3(0.3, 0.2, 0.3)
+    var tw := create_tween()
+    tw.tween_property(m, "scale", Vector3(0.9, 1.1, 0.9), 0.1).set_ease(Tween.EASE_OUT)
+    tw.tween_interval(FLAME_TIME - 0.25)
+    tw.tween_property(m, "scale", Vector3(0.2, 2.0, 0.2), 0.2).set_ease(Tween.EASE_IN)
+    tw.tween_callback(m.queue_free)
+
+
+## 그 시각에 발 위치 feet 에 서 있던 캐릭터가 불길에 맞으면 불길 주인 slot, 아니면 -2 (내 폭탄 불길에도 맞음)
+func _in_flame(feet: Vector3, t: float) -> int:
     for fl in flames:
-        if t >= float(fl.t0) and t < float(fl.t1) and fl.cells.has(i):
-            if int(fl.cells[i]) == me:
-                continue
-            var fy := float(fl.y)
-            if y >= fy - HIT_BELOW and y <= fy + HIT_ABOVE:
-                return int(fl.cells[i])
+        if t >= float(fl.t0) and t < float(fl.t1):
+            if Phys.hits_body(board, floor_y, fl.p, float(fl.r), feet, Fighter.RADIUS * BODY_SCALE, Fighter.HEIGHT * BODY_SCALE):
+                return int(fl.owner)
     return -2
+
+
+func _in_flame_point(p: Vector3, t: float) -> bool:
+    for fl in flames:
+        if t >= float(fl.t0) and t < float(fl.t1) and Phys.hits_point(board, floor_y, fl.p, float(fl.r) + Phys.R, p):
+            return true
+    return false
+
+
+## 봇: 불길이 덮은 칸
+func flame_cells(fl: Dictionary) -> Dictionary:
+    if not fl.has("cells"):
+        fl.cells = Phys.danger_cells(board, floor_y, fl.p, float(fl.r) + BOT_MARGIN, Fighter.RADIUS * BODY_SCALE, Fighter.HEIGHT * BODY_SCALE)
+    return fl.cells
 
 
 func _prune_flames(now: float) -> void:
@@ -1233,7 +1328,7 @@ func _apply_item(f: Fighter, kind: int) -> void:
         Board.ITEM_COOL:
             s[3] = mini(int(s[3]) + 1, MAX_COOL)
     if not is_server():
-        var txt: String = ["범위 4×4!", "폭탄 +1", "속도 +1", "쿨타임 -0.15초"][kind]
+        var txt: String = ["범위 +1m!", "폭탄 +1", "속도 +1", "쿨타임 -0.15초"][kind]
         popup_text(f.global_position + Vector3(0, 2.4, 0), txt, (ITEM_COLORS[kind] as Color).lightened(0.3))
         if f == human:
             Sfx.play("pickup")
@@ -1252,7 +1347,7 @@ func _judge_sample(f: Fighter, t: float, pos: Vector3) -> void:
         return
     var c := board.cell_at(pos)
     var i := board.idx(c)
-    var who := _in_flame(i, t, pos.y)            # 내 폭탄 불길에도 맞는다 (안 맞는 건 던질 때 날아가는 폭탄뿐)
+    var who := _in_flame(pos, t)                 # 내 폭탄 불길에도 맞는다 (안 맞는 건 던질 때 날아가는 폭탄뿐). 사이에 블록이 있으면 막힘
     if who > -2:
         _knock_out(f, who, pos)
         return
@@ -1501,7 +1596,11 @@ func _ghost_throw(slot: int, s: float) -> void:
     if is_server():
         broadcast(["gcool", slot, float(g.cool)])
     var from := board.ghost_pos(s) + Vector3(0, floor_y + Board.LAYERS * Board.BLOCK + 1.6, 0)
-    _create_bomb(slot, board.idx(c), GHOST_POWER, true, from, 1.6, Board.skew_of(board.center(c) - from))
+    # 그 칸 꼭대기에 떨어지게 속도를 거꾸로 계산 (떨어진 뒤엔 똑같이 조금 구름)
+    var to := board.center(c) + Vector3(0, top_y(c) + Phys.R, 0)
+    var tm := 0.7 + Vector2(to.x - from.x, to.z - from.z).length() / 25.0
+    var vel := (to - from) / tm + Vector3(0, Phys.GRAVITY * tm * 0.5, 0)
+    _create_bomb(slot, GHOST_POWER, true, from, vel)
 
 
 func _drive_bot_ghosts(delta: float) -> void:
@@ -1566,6 +1665,7 @@ func _physics_process(delta: float) -> void:
                 play_start_t = now
         State.PLAYING:
             elapsed = now - play_start_t
+            _step_bombs(delta, now)
             _update_bombs(now)
             for f in fighters:
                 _judge_sample(f, now, f.global_position)
@@ -1585,25 +1685,22 @@ func _process(delta: float) -> void:
         var vis: Node3D = b.node
         if not is_instance_valid(vis):
             continue
-        var p := bomb_pos(b, t)
-        vis.global_position = vis.global_position.lerp(p, 1.0 - exp(-30.0 * delta)) if t >= float(b.t_land) else p
-        var zone = b.get("zone")
-        var zc := board.cell(int(b.cell))
-        if t < float(b.t_land):
-            if zone != null and is_instance_valid(zone):
-                _place_zone(zone, zc, 0.35, 0.7)          # 날아가는 중: 떨어질 범위를 옅게
-            vis.rotation.x += delta * 8.0
-            continue
-        vis.rotation.x = lerpf(vis.rotation.x, 0.0, 1.0 - exp(-10.0 * delta))
+        var p: Vector3 = b.s.p
+        # 서버 위치로 고쳐질 때 툭 튀지 않게 살짝 따라감 (날아가는 중엔 바로)
+        vis.global_position = vis.global_position.lerp(p, 1.0 - exp(-25.0 * delta)) if b.s.touched else p
+        if not b.s.touched:
+            var zn = b.get("zone")
+            if zn != null and is_instance_valid(zn):
+                (zn as Node3D).visible = false           # 날아가는 중엔 범위를 안 보여 줌 (어디서 멈출지는 직접 가늠)
+            continue                                     # 날아가는 동안 돌지 않고 반듯하게 (헷갈리지 않게)
         if not b.landed:
             b.landed = true
             Sfx.play_at("kick", p, self, -6.0)
             _surprise_near(b)
         var left := float(b.t) - t
-        if zone != null and is_instance_valid(zone):
-            var k := 1.0 - clampf(left / LAND_FUSE, 0.0, 1.0)          # 0 → 1 (터질 때)
-            var blink := 0.5 + 0.5 * sin(t * lerpf(6.0, 26.0, k))
-            _place_zone(zone, zc, 0.95, 1.0, lerpf(0.8, 1.25, blink * k + (1.0 - k) * 0.5), true)
+        var k := 1.0 - clampf(left / LAND_FUSE, 0.0, 1.0)          # 0 → 1 (터질 때)
+        var blink := 0.5 + 0.5 * sin(t * lerpf(6.0, 26.0, k))
+        _place_zone(b, vis.global_position, 0.14, 0.95, lerpf(0.8, 1.25, blink * k + (1.0 - k) * 0.5), true)
         var rate := lerpf(16.0, 4.0, clampf(left / LAND_FUSE, 0.0, 1.0))
         vis.scale = Vector3.ONE * (1.0 + 0.1 * sin(Time.get_ticks_msec() * 0.001 * rate) + clampf(0.6 - left, 0.0, 0.6) * 0.35)
         var spark: Node3D = vis.get_node_or_null("Spark")
@@ -1617,40 +1714,34 @@ func _process(delta: float) -> void:
                 sp.rotation.y += delta * 1.6
             var ty := top_y(board.cell(int(i))) + 0.7 + sin(Time.get_ticks_msec() * 0.003 + int(i)) * 0.12
             n.global_position.y = lerpf(n.global_position.y, ty, 1.0 - exp(-12.0 * delta))
-    # 던질 자리 표시 (내가 누르고 있는 동안)
+    # 던질 거리 표시 (내가 누르고 있는 동안): 발 높이에서 앞으로, 서서 평평한 곳에 던졌을 때 떨어지는 거리만큼 (늘 같은 거리)
     if _aim:
         var show := human != null and not human.dead and human.charging and is_playing() and human.charge_time >= human.tap_threshold
         _aim.visible = show
         if show:
-            var r := human.get_charge_ratio()
-            var c := aim_cell(human, r)
-            var p := board.center(c)
-            var y := top_y(c) + 0.08 if board.height(c) > 0 else floor_y + 0.08
-            _aim.global_position = Vector3(p.x, y, p.z)
-            _aim.scale = Vector3.ONE * (1.0 + 0.08 * sin(Time.get_ticks_msec() * 0.012))
-        # 터질 범위 (칸 타일, 노란색): 불꽃·던지는 방향에 맞춰 다시 만듦
-        var key := Vector2i(stat(human.slot, 1), Board.skew_of(human.facing())) if human else Vector2i.ZERO
-        if show and (_aim_zone == null or key != _aim_key):
-            if _aim_zone:
-                _aim_zone.queue_free()
-            _aim_zone = _make_zone(key.x, key.y, ZONE_AIM)
-            _aim_key = key
-        if _aim_zone:
-            if show:
-                _place_zone(_aim_zone, aim_cell(human, human.get_charge_ratio()), 0.3, 0.85)
-            else:
-                _aim_zone.visible = false
+            var d := flat_range(human.get_charge_ratio())
+            var fw := human.aim_dir()
+            _aim.global_position = human.global_position + Vector3(0, 0.12, 0)
+            _aim.rotation = Vector3(0, atan2(-fw.x, -fw.z), 0)
+            var dashes: Array = _aim.get_meta("dashes")
+            var gap := 0.75
+            var scroll := fmod(Time.get_ticks_msec() * 0.0015, gap)
+            for i in dashes.size():
+                var z := 1.0 + scroll + i * gap
+                var dn: Node3D = dashes[i]
+                dn.visible = z < d - 0.8
+                dn.position = Vector3(0, 0, -z)
+            _aim_arrow.position = Vector3(0, 0, -d)
+            (_aim_arrow.get_node("Bob") as Node3D).position.y = 0.2 + 0.3 * absf(sin(Time.get_ticks_msec() * 0.006))
 
 
-## 폭탄이 바로 옆(터질 범위 안)에 떨어지면 그 캐릭터가 "헉!" (던진 사람 빼고)
+## 폭탄이 처음 떨어졌을 때 터질 범위 안에 있으면 그 캐릭터가 "헉!" (던진 사람 빼고)
 func _surprise_near(b: Dictionary) -> void:
-    var c := board.cell(int(b.cell))
-    var r := int(b.power)
+    var r := Phys.blast_radius(int(b.power))
     for f in fighters:
         if f.dead or f.slot == int(b.owner):
             continue
-        var fc := board.cell_at(f.global_position)
-        if board.blast(c, r, int(b.get("skew", 3))).has(fc):
+        if Phys.hits_body(board, floor_y, b.s.p, r, f.global_position, Fighter.RADIUS * BODY_SCALE, Fighter.HEIGHT * BODY_SCALE):
             f.voice("surprise", randf_range(0.0, 0.12))
 
 
@@ -1677,6 +1768,7 @@ func _server_tick(delta: float) -> void:
         State.PLAYING:
             elapsed = now - play_start_t
             state_time += delta
+            _step_bombs(delta, now)
             _update_bombs(now)
             for f in fighters:
                 if f.remote:
@@ -1703,6 +1795,16 @@ func _server_tick(delta: float) -> void:
             var t: float = f.net_history[-1][0] if f.remote and not f.net_history.is_empty() else now
             Sync.append(data, f, t - now)
         broadcast(["snap", now, data], false)
+    _bomb_timer -= delta
+    if _bomb_timer <= 0.0 and not bombs.is_empty():
+        _bomb_timer += 1.0 / BOMB_HZ
+        var moving: Array = []
+        for id in bombs:
+            if not bombs[id].s.rest or not bombs[id].get("rest_sent", false):
+                moving.append(bombs[id])
+                bombs[id].rest_sent = bool(bombs[id].s.rest)
+        if not moving.is_empty():
+            broadcast(["bst", now, _bomb_state_data(moving)], false)
     _ghost_timer -= delta
     if _ghost_timer <= 0.0 and not ghosts.is_empty():
         _ghost_timer += 1.0 / GHOST_HZ
@@ -1739,16 +1841,15 @@ func on_client_message(pid: int, msg: Array) -> void:
             if f and not f.dead and msg.size() >= 3 and _loaded.has(pid) and play_start_t > 0.0 and float(msg[1]) >= play_start_t:
                 _server_receive_state(f, float(msg[1]), msg[2])
         "throw":
-            if ok and not f.dead and msg.size() >= 4 and active_bombs_of(f.slot) < stat(f.slot, 0):
-                var i := int(msg[1])
-                var from: Vector3 = msg[2]
-                var arc := clampf(float(msg[3]), 0.05, 12.0)
-                var skew := (int(msg[4]) & 3) if msg.size() >= 5 else 3
-                var c := board.cell(i)
-                # 부서지지 않는 블록 위로 던져도 OK (예전엔 여기서 버려져 대각선으로 던지면 아무것도 안 나가던 버그)
-                if board.in_bounds(c) and from.distance_to(f.global_position + Vector3(0, 1.4 * BODY_SCALE, 0)) < 6.0 \
-                        and Vector2(board.center(c).x - from.x, board.center(c).z - from.z).length() <= 45.0:
-                    _create_bomb(f.slot, i, stat(f.slot, 1), false, from, arc, skew)
+            if ok and not f.dead and msg.size() >= 3 and msg[1] is Vector3 and msg[2] is Vector3 \
+                    and active_bombs_of(f.slot) < stat(f.slot, 0):
+                var from: Vector3 = msg[1]
+                var vel: Vector3 = msg[2]
+                if from.distance_to(hand_pos(f)) < 4.0:
+                    # 속도는 던질 수 있는 범위로 자름 (달리며·점프하며 던지는 만큼 여유)
+                    var hv := Vector2(vel.x, vel.z).limit_length(THROW_VH_MAX + 8.0)
+                    vel = Vector3(hv.x, clampf(vel.y, -16.0, THROW_VY_MAX + 10.0), hv.y)
+                    _create_bomb(f.slot, stat(f.slot, 1), false, from, vel)
         "gh":
             if f and f.dead and ghosts.has(f.slot) and msg.size() >= 2:
                 ghosts[f.slot].s = fposmod(float(msg[1]), board.ghost_len())
@@ -1819,6 +1920,7 @@ func _client_tick(delta: float) -> void:
         State.PLAYING:
             elapsed = maxf(now - play_start_t, 0.0)
             state_time += delta
+            _step_bombs(delta, now)
         State.ENDED:
             state_time += delta
     for f in fighters:
@@ -1861,23 +1963,16 @@ func on_server_message(msg: Array) -> void:
                 f.net_lag = lerpf(f.net_lag, now - float(e[0]), 0.1)
                 Sync.push_entry(f, e)
         "bomb":
-            if human and int(msg[2]) == human.slot and not bool(msg[8]):
+            if human and int(msg[2]) == human.slot and not bool(msg[4]):
                 _pending_throws = maxi(_pending_throws - 1, 0)
             if not bombs.has(int(msg[1])):
-                _add_bomb(int(msg[1]), int(msg[2]), int(msg[3]), msg[4], float(msg[5]), float(msg[6]), int(msg[7]), bool(msg[8]), float(msg[9]),
-                        int(msg[10]) if msg.size() > 10 else 3)
+                _add_bomb(int(msg[1]), int(msg[2]), int(msg[3]), bool(msg[4]), msg[5], msg[6], float(msg[7]))
         "sink":
             _sink_bomb(int(msg[1]))
+        "bst":
+            _apply_bomb_states(float(msg[1]), msg[2])
         "boom":
-            var groups: Array = []
-            for gd in msg[3]:
-                var fire := {}
-                var cells: PackedInt32Array = gd[0]
-                var owners: PackedInt32Array = gd[1]
-                for k in cells.size():
-                    fire[cells[k]] = owners[k]
-                groups.append({"cells": fire, "y": float(gd[2]), "r": int(gd[3])})
-            _apply_boom(msg[2], groups, msg[4], msg[5], msg[6], float(msg[1]))
+            _apply_boom(msg[2], msg[3], msg[4], msg[5], msg[6], float(msg[1]))
         "item":
             var f := _fighter_at(int(msg[2]))
             if items.has(int(msg[1])):

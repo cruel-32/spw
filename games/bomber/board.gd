@@ -10,7 +10,7 @@ const LAYERS := 4
 const EMPTY := 0
 const PILLAR := 1
 const DIRS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-## 아이템: 0 불꽃(폭발 범위 +1), 1 폭탄(동시에 던지는 개수 +1), 2 속도
+## 아이템: 0 불꽃(폭발 반경 커짐), 1 폭탄(동시에 던지는 개수 +1), 2 속도
 const ITEM_FIRE := 0
 const ITEM_BOMB := 1
 const ITEM_SPEED := 2
@@ -123,58 +123,6 @@ func center(c: Vector2i) -> Vector3:
 ## 칸 꼭대기 높이 (바닥 기준 m)
 func top(c: Vector2i) -> float:
     return maxf(height(c), 0) * BLOCK
-
-
-## 폭발 범위 (폭탄 칸 기준 칸 오프셋 사각형): 불꽃 1 = 3×3 (가운데), 2 = 4×4 (던진 쪽으로 한 칸 더)
-##   skew: 비트 0 = x 양(+) 쪽, 비트 1 = z 양(+) 쪽 으로 치우침 (던진 방향)
-static func blast_box(power: int, skew: int) -> Rect2i:
-    if power <= 1:
-        return Rect2i(-1, -1, 3, 3)
-    return Rect2i(-1 if skew & 1 else -2, -1 if skew & 2 else -2, 4, 4)
-
-
-## 던진 방향 → 치우침 비트
-static func skew_of(dir: Vector3) -> int:
-    return (1 if dir.x >= 0.0 else 0) | (2 if dir.z >= 0.0 else 0)
-
-
-## 폭발 범위 칸 목록. 높이는 폭탄 층 기준 위아래 1층
-func blast(c: Vector2i, power: int, skew: int = 3) -> Array[Vector2i]:
-    var out: Array[Vector2i] = []
-    var bx := blast_box(power, skew)
-    for dy in range(bx.position.y, bx.end.y):
-        for dx in range(bx.position.x, bx.end.x):
-            var n := c + Vector2i(dx, dy)
-            if in_bounds(n):
-                out.append(n)
-    return out
-
-
-## 폭발 뒤 칸 높이: 폭발 층 L(폭탄이 놓인 칸 높이), 반경 r. 부서지는 블록이 범위(L-r ~ L+r 층) 안까지 쌓여 있으면
-##   범위 안 블록이 모두 사라져 높이 L-r 이 됨 (평평한 곳이면 r 층 깎임). 더 높이 쌓인 탑·더 낮은 칸·부서지지 않는 칸은 그대로
-func height_after(n: Vector2i, level: int, r: int) -> int:
-    var hn := height(n)
-    if pillar(n) or hn <= 0:
-        return hn
-    if hn > level - r and hn <= level + r:
-        return maxi(level - r, 0)
-    return hn
-
-
-## 던진 폭탄이 떨어질 칸: from 에서 dir 쪽으로 dist m. 경기장 밖이면 앞쪽으로 당김
-func throw_target(from: Vector3, dir: Vector3, dist: float) -> Vector2i:
-    var d := Vector3(dir.x, 0, dir.z)
-    if d.length() < 0.01:
-        d = Vector3(0, 0, -1)
-    d = d.normalized()
-    var step := 0.5
-    var t := dist
-    while t > 0.0:
-        var c := cell_at(from + d * t)
-        if in_bounds(c):
-            return c
-        t -= step
-    return cell_at(from)
 
 
 ## 유령 길 (경기장 바깥 사각형) 반폭

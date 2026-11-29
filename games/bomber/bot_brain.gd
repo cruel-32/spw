@@ -1,5 +1,5 @@
 extends Node
-## 봇 (크레이지 봄버): 블록 탑 격자 위에서 생각한다
+## 봇 (크레이지 봄버): 블록 탑 격자 위에서 생각한다 (폭탄은 물리로 굴러 멈출 자리를 미리 계산해 피함)
 ##   1. 지금 칸이 곧 터질 자리면 → 안전한 칸으로 도망 (구멍은 피하고, 2층까지는 점프로 오름)
 ##   2. 던질 폭탄이 있고 상대가 4.5~11m 안이면 → 상대 쪽으로 몸을 돌리고, 거리만큼 눌렀다가 던짐 (내가 맞을 자리는 안 던짐)
 ##   3. 가까운 아이템 줍기
@@ -79,33 +79,29 @@ func _do_aim(delta: float) -> void:
         _think = randf_range(0.1, 0.3)
 
 
-## 칸별로 불길이 닿기까지 남은 시간 (0 = 지금 타는 중). 내 폭탄에도 맞으므로 모두 셈
+## 칸별로 불길이 닿기까지 남은 시간 (0 = 지금 타는 중). 내 폭탄에도 맞으므로 모두 셈.
+##   폭탄은 굴러서 멈출 자리를 미리 계산하고, 그 자리에서 막힘 없이 닿는 칸만 위험 (게임이 캐시)
 func _danger() -> Dictionary:
-    var b := _board()
     var now: float = game.net_now()
     var d := {}
     for fl in game.flames:
         if now < float(fl.t1):
-            for i in fl.cells:
+            for i in game.flame_cells(fl):
                 d[int(i)] = 0.0
     var list: Array = []
     for id in game.bombs:
         var bm: Dictionary = game.bombs[id]
-        list.append([int(bm.cell), int(bm.power), maxf(float(bm.t) - now, 0.0), int(bm.get("skew", 3)), int(bm.owner) == f.slot])
-    var all := {}
+        var cells: Dictionary = game.bomb_danger(bm)
+        list.append([cells, maxf(float(bm.get("eta_at", now)) - now, 0.0), _board().idx(_board().cell_at(bm.s.p))])
+    # 연쇄: 먼저 터지는 불길이 다른 폭탄 자리에 닿으면 같이 터짐
     for _pass in 2:
         for e in list:
-            for c: Vector2i in b.blast(b.cell(int(e[0])), int(e[1]), int(e[3])):
-                var i := b.idx(c)
-                all[i] = minf(float(all.get(i, INF)), float(e[2]))
-        for e in list:
-            var i := int(e[0])
-            if all.has(i) and float(all[i]) < float(e[2]):
-                e[2] = all[i]            # 연쇄: 먼저 터지는 불길에 닿으면 같이 터짐
+            for o in list:
+                if o != e and (o[0] as Dictionary).has(int(e[2])) and float(o[1]) < float(e[1]):
+                    e[1] = o[1]
     for e in list:
-        for c: Vector2i in b.blast(b.cell(int(e[0])), int(e[1]), int(e[3])):
-            var i := b.idx(c)
-            d[i] = minf(float(d.get(i, INF)), float(e[2]))
+        for i in e[0]:
+            d[int(i)] = minf(float(d.get(int(i), INF)), float(e[1]))
     return d
 
 
@@ -183,25 +179,29 @@ func _decide() -> void:
                 bd = d
                 best = o
         if best:
-            var mine: Array[Vector2i] = b.blast(b.cell_at(best.global_position), game.stat(f.slot, 1), Board.skew_of(best.global_position - f.global_position))
-            if not mine.has(c):          # 내가 맞을 자리면 안 던짐
-                var to := best.global_position - f.global_position
-                to.y = 0.0
-                # 조금 빗나가게 (실력이 낮을수록)
-                var dist := to.length() + randf_range(-1.2, 1.2) * (1.0 - skill)
-                _aim_dir = to.normalized().rotated(Vector3.UP, randf_range(-0.12, 0.12) * (1.0 - skill))
-                # 물리 계산으로 떨어질 자리가 목표에 가장 가까운 차징 비율을 찾음 (높이 차이도 반영)
-                var goal := f.global_position + to.normalized() * dist
-                var r := 0.0
-                var best_e := INF
-                for k in 21:
-                    var rr := k / 20.0
-                    var lc: Vector2i = game.throw_plan(f, rr, _aim_dir)[0]
-                    var lp: Vector3 = b.center(lc)
-                    var e := Vector2(lp.x - goal.x, lp.z - goal.z).length()
-                    if e < best_e:
-                        best_e = e
-                        r = rr
+            var to := best.global_position - f.global_position
+            to.y = 0.0
+            # 조금 빗나가게 (실력이 낮을수록)
+            var dist := to.length() + randf_range(-1.2, 1.2) * (1.0 - skill)
+            var dir := to.normalized().rotated(Vector3.UP, randf_range(-0.12, 0.12) * (1.0 - skill))
+            # 물리로 굴려 봐서 멈출 자리가 목표에 가장 가까운 차징 비율 (높이·구르기 반영)
+            var goal := f.global_position + to.normalized() * dist
+            var r := 0.0
+            var best_e := INF
+            var rest := Vector3.ZERO
+            for k in 11:
+                var rr := k / 10.0
+                var pr: Array = game.throw_predict(f, rr, dir)
+                if bool(pr[3]):
+                    continue                     # 용암에 빠지는 던지기는 빼고
+                var lp: Vector3 = pr[0]
+                var e := Vector2(lp.x - goal.x, lp.z - goal.z).length()
+                if e < best_e:
+                    best_e = e
+                    r = rr
+                    rest = lp
+            if best_e < 3.0 and not game.danger_at(rest, game.stat(f.slot, 1)).has(b.idx(c)):   # 내가 맞을 자리면 안 던짐
+                _aim_dir = dir
                 _aim_time = f.tap_threshold + 0.02 + r * (f.charge_full_time() - f.tap_threshold)
                 _aim_timeout = 2.5
                 _path.clear()
@@ -209,17 +209,17 @@ func _decide() -> void:
     # 발밑에 놓기 (탭): 상대가 내 폭발 범위 안이고, 놓은 뒤 도망칠 곳이 있으면
     if f.cooldown_timer <= 0.0 and game.active_bombs_of(f.slot) < game.stat(f.slot, 0) and randf() < 0.3 + skill * 0.5:
         var pw: int = game.stat(f.slot, 1)
+        var here: Dictionary = game.danger_at(f.global_position + Vector3(0, 0.6, 0), pw)
         var near := false
         for o in _enemies():
-            var oc := b.cell_at(o.global_position)
-            if b.blast(c, pw, Board.skew_of(f.facing())).has(oc):
+            if here.has(b.idx(b.cell_at(o.global_position))):
                 near = true
                 break
         if near:
             # 놓은 뒤 도망칠 곳이 있을 때만 (내 폭탄에도 맞으니까)
             var d2 := _danger()
-            for n: Vector2i in b.blast(c, pw, Board.skew_of(f.facing())):
-                d2[b.idx(n)] = minf(float(d2.get(b.idx(n), INF)), game.LAND_FUSE)
+            for i in here:
+                d2[int(i)] = minf(float(d2.get(int(i), INF)), game.LAND_FUSE)
             var esc := _bfs(c, func(n: Vector2i) -> bool: return not d2.has(b.idx(n)), d2, 8)
             if not esc.is_empty() and esc.size() * _step_time() < game.LAND_FUSE - 0.5:
                 _aim_dir = f.facing()
