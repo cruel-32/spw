@@ -136,6 +136,7 @@ static func apply_flags(f: Fighter, fl: int, charge_time: float) -> void:
             f.voice("push")
         if rise & F_STUN:
             f.voice("hit")
+            f.hit_fx()
         if fl & F_CHARGING:
             if charge_time >= f.tap_threshold and not f.net_charge_voiced:
                 f.net_charge_voiced = true

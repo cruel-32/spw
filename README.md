@@ -347,6 +347,9 @@ DNS에 `spwsv.cloudish.cloud` 레코드가 없다면(와일드카드 미사용) 
 - 둥근 상자: `scripts/world/shapes.gd` `Shapes.rounded_box(크기, 반경)` — 모서리를 둥글린 상자 메시(같은 크기는 캐시). 충돌 모양은 그대로 상자
 - 캐릭터(`scripts/character/fighter.gd`): 허리(`torso`, 높이 0.45) 위에 윗몸·머리·팔이 붙어 숙이기·비틀기, 팔꿈치(`left_fore`/`right_fore`)에서 아래팔이 한 번 더 굽는다. 눈·단추 같은 작은 부품은 외곽선 없음
 - 움직임 연출(`fighter.gd` `_animate_motion`, 겉모습만): 착지 세기에 따라 눌렸다 펴짐, 점프 순간 늘어남, 방향 틀 때 안쪽 기울기, 착지·점프·발걸음 먼지(CPUParticles3D). 조작은 원래 있던 지면 가속 14·공중 4, 코요테 0.1초, 점프 버퍼 0.12초 그대로
+- 물: `scripts/world/water.gd` `Water.make_plane(크기, 깊은 색)` — `shaders/water.gdshader`(조명 없이 색 그대로, 정점 잔물결, 먼 곳 밝게, 잡음 등고선 물결 무늬, 해 반짝임)
+- 툰 표면 얼룩: `Toon.make(색, {"detail": 0.09})` 물체 기준 잡음으로 살짝 어둡게 (꽈당 레이스 장애물)
+- 맞음 효과: `Fighter.hit_fx()` 노란 별 튀김(원격은 경직 시작 때), 경직 중 머리 위 별 세 개
 - 화면 보정(`scripts/world/world.gd`): 주변광 0.34, 채도 1.14, 대비 1.09
 
 # 돌피하기 (`games/rock_dodge`)

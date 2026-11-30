@@ -103,7 +103,8 @@ class Section extends Node3D:
 		if not _mats.has(key):
 			# 하늘 위 밝은 조명에서 색이 바래 보여서, 채도는 올리고 밝기는 낮춰 진하게
 			var hc := Color.from_hsv(c.h, clampf(c.s * 1.3 + 0.05, 0.0, 1.0), c.v * 0.8, c.a)
-			_mats[key] = Toon.make(hc, {"rim_strength": 0.15, "outline": Toon.OUTLINE_PX if line else 0.0})
+			_mats[key] = Toon.make(hc, {"rim_strength": 0.15, "outline": Toon.OUTLINE_PX if line else 0.0,
+					"detail": 0.09 if line else 0.0})
 		return _mats[key]
 
 	## 고정 상자 (윗면 높이 top, 가운데 x·z, 크기)

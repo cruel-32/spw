@@ -12,6 +12,7 @@ extends PartyGame
 ## - 클라이언트: 내 캐릭터만 직접 움직임 (장애물에 맞는 것·떨어져 다시 시작하는 것도 내 화면에서). 서버는 받은 위치로 도착 판정
 
 const Shapes := preload("res://scripts/world/shapes.gd")
+const Water := preload("res://scripts/world/water.gd")
 const BOT_BRAIN := preload("res://games/obstacle_race/bot_brain.gd")
 const HUD_SCRIPT := preload("res://games/obstacle_race/hud.gd")
 const Course := preload("res://games/obstacle_race/course.gd")
@@ -223,15 +224,7 @@ func _build_scenery() -> void:
 		if env:
 			env.fog_density = 0.0011
 			env.fog_aerial_perspective = 0.25
-	var water := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(900, 900)
-	water.mesh = pm
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color(0.1, 0.4, 0.78)
-	wm.roughness = 0.65
-	water.material_override = wm
-	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var water := Water.make_plane(900, Color(0.08, 0.36, 0.72))
 	add_child(water)
 	water.position = Vector3(0, course_y - WATER_DEPTH, (start_z + finish_z) * 0.5)
 	var rng := RandomNumberGenerator.new()

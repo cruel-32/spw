@@ -178,6 +178,9 @@ var _step_sign := 1.0
 var _dust: CPUParticles3D           # 착지·점프 먼지 (한 번에 터짐)
 var _dust_step: CPUParticles3D      # 달릴 때 발밑 작은 먼지
 static var _dust_mat: Material
+var _hit_fx: CPUParticles3D         # 맞았을 때 노란 별 튀김
+var _dizzy: Node3D                  # 경직 중 머리 위를 도는 별
+static var _star_mat: Material
 
 # 노드
 var visual: Node3D
@@ -1288,6 +1291,7 @@ func receive_push(impulse: Vector3, stun: float, attacker: Fighter = null, sound
     if dead or is_invulnerable():
         return false
     _sfx(sound, -6.0, 1.0 + randf_range(-0.04, 0.04))     # 맞는 타격음은 작게 깔고
+    hit_fx(impulse)
     _voice("hit", 3)                                      # 비명 ("윽!", "으악!", "아얏!")
     if stun_guard > 0.0:
         stun = 0.0              # 방금 경직에서 풀림: 넉백만 받고 경직은 안 걸림 (확정 콤보 방지)
@@ -1627,6 +1631,8 @@ func _animate(delta: float) -> void:
     if dead:
         # 낙석에 깔려 납작해짐
         visual.scale = visual.scale.lerp(Vector3(1.45, 0.16, 1.45), clampf(delta * 20.0, 0.0, 1.0))
+        if _dizzy:
+            _dizzy.visible = false
         visual.rotation = visual.rotation.lerp(Vector3.ZERO, k)
         return
 
@@ -1779,6 +1785,7 @@ func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
         if sg != _step_sign:
             _step_sign = sg
             _puff(true, 1.0)
+    _update_dizzy(delta)
 
 
 ## 먼지 한 번 (step = 발걸음 작은 먼지)
@@ -1855,3 +1862,104 @@ func _make_dust(step: bool) -> CPUParticles3D:
     p.color_ramp = g
     add_child(p)
     return p
+
+
+
+## 맞은 순간: 맞은 쪽(밀린 방향 반대)에서 노란·흰 별이 튄다 (원격 캐릭터는 동기화가 경직 시작 때 부름)
+func hit_fx(impulse: Vector3 = Vector3.ZERO) -> void:
+    if DisplayServer.get_name() == "headless" or not is_inside_tree() or not visible:
+        return
+    if _hit_fx == null:
+        var p := CPUParticles3D.new()
+        p.top_level = true
+        p.emitting = false
+        p.one_shot = true
+        p.explosiveness = 1.0
+        p.amount = 12
+        p.lifetime = 0.45
+        var q := QuadMesh.new()
+        q.size = Vector2(0.26, 0.26)
+        q.material = _star_material()
+        p.mesh = q
+        p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+        p.emission_sphere_radius = 0.15
+        p.spread = 180.0
+        p.initial_velocity_min = 3.0
+        p.initial_velocity_max = 5.5
+        p.gravity = Vector3(0, -6.0, 0)
+        p.damping_min = 4.0
+        p.damping_max = 6.0
+        p.angle_min = -180.0
+        p.angle_max = 180.0
+        var c := Curve.new()
+        c.add_point(Vector2(0.0, 1.0))
+        c.add_point(Vector2(0.6, 0.8))
+        c.add_point(Vector2(1.0, 0.0))
+        p.scale_amount_curve = c
+        var g := Gradient.new()
+        g.set_color(0, Color(1.0, 1.0, 0.85, 1.0))
+        g.set_color(1, Color(1.0, 0.75, 0.2, 0.0))
+        p.color_ramp = g
+        add_child(p)
+        _hit_fx = p
+    var back := Vector3(-impulse.x, 0.0, -impulse.z).normalized() * 0.3
+    _hit_fx.global_position = global_position + Vector3(0, 0.9 * body_scale, 0) + back
+    _hit_fx.restart()
+
+
+## 경직 중 머리 위를 빙글빙글 도는 별 세 개
+func _update_dizzy(delta: float) -> void:
+    var on := is_stunned() and not dead and not golf_mode
+    if not on:
+        if _dizzy:
+            _dizzy.visible = false
+        return
+    if DisplayServer.get_name() == "headless":
+        return
+    if _dizzy == null:
+        _dizzy = Node3D.new()
+        head.add_child(_dizzy)
+        _dizzy.position = Vector3(0, 0.48, 0)
+        for i in 3:
+            var mi := MeshInstance3D.new()
+            var q := QuadMesh.new()
+            q.size = Vector2(0.2, 0.2)
+            q.material = _star_material()
+            mi.mesh = q
+            mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            var a := TAU * i / 3.0
+            mi.position = Vector3(cos(a) * 0.32, 0.0, sin(a) * 0.32)
+            _dizzy.add_child(mi)
+    _dizzy.visible = true
+    _dizzy.rotation.y += delta * 6.0
+    for i in _dizzy.get_child_count():
+        var mi: Node3D = _dizzy.get_child(i)
+        mi.position.y = sin(_t * 8.0 + i * 2.1) * 0.04
+
+
+## 별 모양 점 (흰색 → 파티클·정점 색으로 물들임, 경직 별은 노랑)
+static func _star_material() -> Material:
+    if _star_mat == null:
+        var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+        var pts := PackedVector2Array()
+        for i in 10:
+            var a := -PI * 0.5 + TAU * i / 10.0
+            var r := 22.0 if i % 2 == 0 else 9.5
+            pts.append(Vector2(24, 25) + Vector2(cos(a), sin(a)) * r)
+        for y in 48:
+            for x in 48:
+                # 테두리를 부드럽게: 4점 표본
+                var hit := 0
+                for o: Vector2 in [Vector2(0.25, 0.25), Vector2(0.75, 0.25), Vector2(0.25, 0.75), Vector2(0.75, 0.75)]:
+                    if Geometry2D.is_point_in_polygon(Vector2(x, y) + o, pts):
+                        hit += 1
+                img.set_pixel(x, y, Color(1, 1, 1, hit / 4.0))
+        var m := StandardMaterial3D.new()
+        m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        m.vertex_color_use_as_albedo = true
+        m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+        m.albedo_color = Color(1.0, 0.88, 0.25)
+        m.albedo_texture = ImageTexture.create_from_image(img)
+        _star_mat = m
+    return _star_mat

@@ -12,6 +12,7 @@ extends PartyGame
 ##   클라이언트 → ["shot", 홀, 방향, 힘, 각도]  /  서버 → ["bs", 시각, 공 위치들] 초당 20번 + 사건(shot·in·ob·hole…)
 ##   움직이는 장애물은 서버 시계로 자세가 정해져 주고받지 않음
 
+const Water := preload("res://scripts/world/water.gd")
 const Holes := preload("res://games/mini_golf/holes.gd")
 const HUD_SCRIPT := preload("res://games/mini_golf/hud.gd")
 const Toon := preload("res://scripts/world/toon.gd")
@@ -172,15 +173,7 @@ func _build_scenery() -> void:
 		if env:
 			env.fog_density = 0.0011
 			env.fog_aerial_perspective = 0.25
-	var water := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(900, 900)
-	water.mesh = pm
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color(0.2, 0.55, 0.85)
-	wm.roughness = 0.15
-	wm.metallic = 0.1
-	water.material_override = wm
+	var water := Water.make_plane(900, Color(0.12, 0.45, 0.8))
 	add_child(water)
 	water.position = Vector3(0, course_y - 12.0, 0)
 
