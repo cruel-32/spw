@@ -180,6 +180,18 @@ func _on_chat(nick: String, text: String, system: bool) -> void:
         _show_bubble(f, text)
 
 
+## 게임이 직접 정한 채팅 한 줄 (깜깜 저택: 서버가 보이는 사람에게만 보냄, 밤엔 이름 대신 "누군가")
+##   f: 말풍선을 띄울 캐릭터 (이름으로 찾지 않음)
+func receive(nick: String, text: String, f: Node) -> void:
+    _lines.append([nick, text, false, _now()])
+    if _lines.size() > LOG_KEEP:
+        _lines.pop_front()
+    _last_msg_t = _now()
+    _refresh_log()
+    if f:
+        _show_bubble(f, text)
+
+
 func _fighter_by_name(nick: String) -> Node:
     if game == null:
         return null
@@ -263,7 +275,8 @@ func _process(_delta: float) -> void:
             _bubbles.erase(f)
             continue
         var head: Vector3 = (f as Node3D).global_position + Vector3(0, 2.45 * float(f.get("body_scale") if f.get("body_scale") != null else 1.0), 0)
-        if cam == null or cam.is_position_behind(head) or not (f as Node3D).is_visible_in_tree():
+        if cam == null or cam.is_position_behind(head) or not (f as Node3D).is_visible_in_tree() \
+                or (game and game.has_method(&"bubble_visible") and not game.bubble_visible(f)):
             box.visible = false
             continue
         var p := cam.unproject_position(head)

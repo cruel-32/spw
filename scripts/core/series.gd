@@ -201,7 +201,7 @@ static func resolve_game(choice: String, players: int, bot_fill: bool, teams: in
 
 ## 라운드 설정에 들어갈 수 있는 게임 id 인지 ("random" 포함)
 static func is_valid_choice(id: String) -> bool:
-    return id == RANDOM or GameRegistry.find(id) != null
+    return id == RANDOM or GameRegistry.all().any(func(m): return m.id == id)     # 목록에 없는 게임(깜깜 저택)은 안 됨
 
 
 ## 라운드 설정으로 정해지는 최대 인원 (랜덤이면 모든 게임 기준)

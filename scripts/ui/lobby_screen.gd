@@ -23,6 +23,20 @@ const CARD_W := 150.0
 const CARD_GAP := 12.0
 const CAROUSEL_W := 410.0
 var _d_game_desc: Label
+## 방 종류 탭: "party" 파티 게임 / "manor" 깜깜 저택 (마지막으로 본 탭을 기억)
+static var kind := "party"
+var _panel: PanelContainer
+var _tab_party: Button
+var _tab_manor: Button
+var _code_btn: Button
+var _pick: Control                   ## 방 만들기 1단계: 어떤 방인지 고르기
+var _mdialog: Control                ## 깜깜 저택 방 만들기
+var _m_name: LineEdit
+var _m_max: SpinBox
+var _m_private: CheckBox
+var _cdialog: Control                ## 초대 코드 입력
+var _c_code: LineEdit
+var _all_rooms: Array = []
 
 
 func _ready() -> void:
@@ -53,10 +67,23 @@ func _ready() -> void:
     logout.pressed.connect(_on_logout)
     top.add_child(logout)
 
+    # 방 종류 탭
+    var tabs := UI.hbox(8)
+    root.add_child(tabs)
+    _tab_party = UI.pill_button("파티 게임", UI.INK)
+    _tab_party.custom_minimum_size = Vector2(170, 46)
+    _tab_party.pressed.connect(func(): _set_kind("party"))
+    tabs.add_child(_tab_party)
+    _tab_manor = UI.pill_button("깜깜 저택", Color(0.24, 0.16, 0.36))
+    _tab_manor.custom_minimum_size = Vector2(170, 46)
+    _tab_manor.pressed.connect(func(): _set_kind("manor"))
+    tabs.add_child(_tab_manor)
+
     # 본문 패널
     var panel := PanelContainer.new()
     panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
     root.add_child(panel)
+    _panel = panel
     var v := UI.vbox(18)
     panel.add_child(v)
 
@@ -65,6 +92,12 @@ func _ready() -> void:
     _count_label = UI.heading("방 목록", 30)
     bar.add_child(_count_label)
     bar.add_child(UI.spacer())
+    _code_btn = UI.plain_button("초대 코드로 들어가기")
+    _code_btn.pressed.connect(func():
+        _c_code.text = ""
+        _cdialog.visible = true
+        _c_code.grab_focus())
+    bar.add_child(_code_btn)
     var refresh := UI.plain_button("새로고침")
     refresh.custom_minimum_size.x = 120
     refresh.pressed.connect(func(): Net.request_rooms())
@@ -72,7 +105,7 @@ func _ready() -> void:
     var create := UI.cta_button("+  방 만들기")
     create.custom_minimum_size = Vector2(200, 54)
     create.add_theme_font_size_override("font_size", 23)
-    create.pressed.connect(_open_dialog)
+    create.pressed.connect(func(): _pick.visible = true)
     bar.add_child(create)
 
     var scroll := ScrollContainer.new()
@@ -112,6 +145,10 @@ func _ready() -> void:
     _empty.add_child(el)
 
     _build_dialog()
+    _build_pick()
+    _build_manor_dialog()
+    _build_code_dialog()
+    _set_kind(kind)
     Net.room_list_updated.connect(_on_rooms)
     _on_rooms(Net.rooms)
     Net.request_rooms()
@@ -129,12 +166,74 @@ func _update_columns() -> void:
 
 
 func _on_rooms(list: Array) -> void:
+    _all_rooms = list
     for c in _grid.get_children():
         c.queue_free()
-    _empty.visible = list.is_empty()
-    _count_label.text = "방 목록  %d" % list.size()
-    for r in list:
-        _grid.add_child(_make_card(r))
+    var shown := list.filter(func(r): return String(r.get("kind", "party")) == kind)
+    _empty.visible = shown.is_empty()
+    _count_label.text = ("깜깜 저택  %d" if kind == "manor" else "방 목록  %d") % shown.size()
+    for r in shown:
+        _grid.add_child(_make_manor_card(r) if kind == "manor" else _make_card(r))
+
+
+## 탭 바꾸기: 저택 탭은 패널이 어두운 밤 색
+func _set_kind(k: String) -> void:
+    kind = k
+    var manor := k == "manor"
+    if manor:
+        var sb := (_panel.get_theme_stylebox("panel") as StyleBoxFlat).duplicate() if _panel.get_theme_stylebox("panel") is StyleBoxFlat else UI.box(UI.CREAM, 24, 24)
+        sb.bg_color = Color(0.13, 0.11, 0.22)
+        _panel.add_theme_stylebox_override("panel", sb)
+    else:
+        _panel.remove_theme_stylebox_override("panel")
+    _count_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55) if manor else UI.TEXT)
+    _code_btn.visible = manor
+    _tab_party.modulate = Color(1, 1, 1, 1.0 if not manor else 0.55)
+    _tab_manor.modulate = Color(1, 1, 1, 1.0 if manor else 0.55)
+    for c in _empty.get_children():
+        if c is Label:
+            (c as Label).text = "열린 저택이 없어요. 6명이 모이면 시작할 수 있어요!" if manor else "열린 방이 없어요. 첫 방을 만들어 보세요!"
+    _on_rooms(_all_rooms)
+
+
+func _make_manor_card(r: Dictionary) -> Control:
+    var playing: bool = r.state == "playing"
+    var full: bool = int(r.count) >= int(r.max)
+    var card := PanelContainer.new()
+    var sb := UI.box(Color(0.2, 0.16, 0.3), 18, 16, Color(1.0, 0.8, 0.45), 3, 4)
+    card.add_theme_stylebox_override("panel", sb)
+    card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var h := UI.hbox(18)
+    card.add_child(h)
+    var pic := PanelContainer.new()
+    pic.custom_minimum_size = Vector2(150, 96)
+    pic.add_theme_stylebox_override("panel", UI.box(Color(0.07, 0.06, 0.14), 12, 6, Color(0.5, 0.4, 0.3), 2))
+    var house := UI.title("깜깜\n저택", 26, Color(1.0, 0.82, 0.4))
+    pic.add_child(house)
+    h.add_child(pic)
+    var info := UI.vbox(8)
+    info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    info.alignment = BoxContainer.ALIGNMENT_CENTER
+    h.add_child(info)
+    var name_l := UI.heading(String(r.name), 24, UI.CREAM)
+    name_l.clip_text = true
+    name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+    info.add_child(name_l)
+    info.add_child(UI.label("6~12명  ·  방장 %s" % r.host_nick, 15, Color(0.8, 0.78, 0.9)))
+    var chips := UI.hbox(10)
+    info.add_child(chips)
+    var st := "진행 중 %d일째" % int(r.get("day", 1)) if playing else ("가득 참" if full else "모이는 중 %d/%d" % [r.count, r.max])
+    chips.add_child(UI.badge(st, UI.DANGER if playing else (UI.MUTED if full else Color(0.55, 0.35, 0.75))))
+    var right := UI.vbox(10)
+    right.alignment = BoxContainer.ALIGNMENT_CENTER
+    h.add_child(right)
+    var join := UI.yellow_button("들어가기")
+    join.custom_minimum_size = Vector2(120, 48)
+    join.disabled = playing or full
+    var rid := int(r.id)
+    join.pressed.connect(func(): Net.join_room(rid))
+    right.add_child(join)
+    return card
 
 
 func _make_card(r: Dictionary) -> Control:
@@ -402,6 +501,141 @@ func _open_dialog() -> void:
 func _on_create() -> void:
     _dialog.visible = false
     Net.create_room(_d_name.text, int(_d_max.value), _d_bots.button_pressed, _dialog_module().id)
+
+
+# ---------------------------------------------------------------- 방 만들기 1단계: 종류 고르기
+func _build_pick() -> void:
+    _pick = ColorRect.new()
+    (_pick as ColorRect).color = Color(UI.INK, 0.55)
+    _pick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    _pick.visible = false
+    add_child(_pick)
+    var v := UI.centered_panel(_pick, 760)
+    v.add_child(UI.heading("어떤 방을 만들까요?", 30))
+    var row := UI.hbox(20)
+    v.add_child(row)
+    row.add_child(_kind_card("파티 게임", "돌피하기·꽈당 레이스·골프…\n여러 라운드로 즐기는 미니게임\n2~12명 · 봇 채우기 · 팀전", UI.CREAM, UI.INK, func():
+        _pick.visible = false
+        _open_dialog()))
+    row.add_child(_kind_card("깜깜 저택", "밤이 되면 모두 유령 잠옷!\n숨은 꼬마 좀비를 찾아내는 마피아 게임\n6~12명 · 한 판 20~30분", Color(0.15, 0.12, 0.26), Color(1.0, 0.85, 0.5), func():
+        _pick.visible = false
+        _open_manor_dialog()))
+    var cancel := UI.plain_button("취소")
+    cancel.pressed.connect(func(): _pick.visible = false)
+    v.add_child(cancel)
+
+
+func _kind_card(title: String, body: String, bg: Color, fg: Color, on_pick: Callable) -> Button:
+    var b := Button.new()
+    b.custom_minimum_size = Vector2(340, 220)
+    b.focus_mode = Control.FOCUS_NONE
+    b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    for st in ["normal", "hover", "pressed", "hover_pressed"]:
+        b.add_theme_stylebox_override(st, UI.box(bg.lightened(0.08) if st == "hover" else bg, 20, 18, fg, 4, 6))
+    b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+    var bv := UI.vbox(12)
+    bv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    bv.alignment = BoxContainer.ALIGNMENT_CENTER
+    bv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 16)
+    b.add_child(bv)
+    var t := UI.title(title, 36, fg)
+    t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    bv.add_child(t)
+    var l := UI.label(body, 17, fg)
+    l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    bv.add_child(l)
+    b.pressed.connect(on_pick)
+    return b
+
+
+# ---------------------------------------------------------------- 깜깜 저택 방 만들기
+func _build_manor_dialog() -> void:
+    _mdialog = ColorRect.new()
+    (_mdialog as ColorRect).color = Color(0.05, 0.04, 0.1, 0.7)
+    _mdialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    _mdialog.visible = false
+    add_child(_mdialog)
+    var v := UI.centered_panel(_mdialog, 520)
+    v.add_child(UI.heading("깜깜 저택 만들기", 30))
+    var d := UI.label("6명 이상 모이고 모두 의자에 앉으면, 방장이 종을 울려 시작해요. 봇은 없어요.", 16, UI.MUTED)
+    d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    v.add_child(d)
+    v.add_child(UI.heading("방 이름", 18, UI.MUTED))
+    _m_name = UI.line_edit("방 이름", "", Net.ROOM_NAME_MAX)
+    _m_name.text_submitted.connect(func(_t): _on_create_manor())
+    v.add_child(_m_name)
+    var row := UI.hbox(26)
+    v.add_child(row)
+    var mv := UI.vbox(6)
+    row.add_child(mv)
+    mv.add_child(UI.heading("최대 인원", 18, UI.MUTED))
+    _m_max = SpinBox.new()
+    _m_max.min_value = Net.MANOR_MIN
+    _m_max.max_value = Net.MANOR_MAX
+    _m_max.value = 10
+    _m_max.suffix = "명"
+    _m_max.custom_minimum_size = Vector2(150, 52)
+    mv.add_child(_m_max)
+    _m_private = CheckBox.new()
+    _m_private.text = "비공개 (초대 코드로만)"
+    _m_private.add_theme_font_size_override("font_size", 18)
+    _m_private.size_flags_vertical = Control.SIZE_SHRINK_END
+    row.add_child(_m_private)
+    var h := UI.hbox(10)
+    v.add_child(h)
+    var cancel := UI.plain_button("취소")
+    cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    cancel.pressed.connect(func(): _mdialog.visible = false)
+    h.add_child(cancel)
+    var ok := UI.cta_button("만들기")
+    ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    ok.pressed.connect(_on_create_manor)
+    h.add_child(ok)
+
+
+func _open_manor_dialog() -> void:
+    _m_name.text = "%s의 저택" % Net.nickname
+    _mdialog.visible = true
+    if not Fighter.touch_device():
+        _m_name.grab_focus()
+        _m_name.select_all()
+
+
+func _on_create_manor() -> void:
+    _mdialog.visible = false
+    kind = "manor"
+    Net.create_manor(_m_name.text, int(_m_max.value), _m_private.button_pressed)
+
+
+func _build_code_dialog() -> void:
+    _cdialog = ColorRect.new()
+    (_cdialog as ColorRect).color = Color(0.05, 0.04, 0.1, 0.7)
+    _cdialog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    _cdialog.visible = false
+    add_child(_cdialog)
+    var v := UI.centered_panel(_cdialog, 420)
+    v.add_child(UI.heading("초대 코드", 28))
+    _c_code = UI.line_edit("숫자 4자리", "", 6)
+    _c_code.text_submitted.connect(func(_t): _on_code())
+    v.add_child(_c_code)
+    var h := UI.hbox(10)
+    v.add_child(h)
+    var cancel := UI.plain_button("취소")
+    cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    cancel.pressed.connect(func(): _cdialog.visible = false)
+    h.add_child(cancel)
+    var ok := UI.cta_button("들어가기")
+    ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    ok.pressed.connect(_on_code)
+    h.add_child(ok)
+
+
+func _on_code() -> void:
+    if _c_code.text.strip_edges() == "":
+        return
+    _cdialog.visible = false
+    Net.join_code(_c_code.text)
 
 
 func _on_logout() -> void:

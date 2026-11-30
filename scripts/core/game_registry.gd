@@ -10,7 +10,13 @@ const MODULES := [
     preload("res://games/mini_golf/module.gd"),
 ]
 
+## 목록에 안 나오는 게임 (전용 방에서만): 깜깜 저택
+const HIDDEN := [
+    preload("res://games/dark_manor/module.gd"),
+]
+
 static var _cache: Array = []
+static var _hidden_cache: Array = []
 
 
 static func all() -> Array:
@@ -22,6 +28,12 @@ static func all() -> Array:
 
 static func find(id: String):
     for m in all():
+        if m.id == id:
+            return m
+    if _hidden_cache.is_empty():
+        for script in HIDDEN:
+            _hidden_cache.append(script.new())
+    for m in _hidden_cache:
         if m.id == id:
             return m
     return null
