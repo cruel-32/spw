@@ -247,7 +247,7 @@ func _ramp(a: Vector3, b: Vector3, width: float) -> void:
 	if up.y < 0.0:
 		up = -up
 		side = -side
-	var basis := Basis(side, up, -fwd).orthonormalized()
+	var basis := Basis(side, up, fwd).orthonormalized()        # 오른손 좌표계 (판은 대칭이라 모양은 같음, 길찾기 그물 굽기에 필요)
 	# 판 (윗면이 a~b 를 잇게)
 	var center := (a + b) * 0.5 - up * 0.15
 	_box_t(Transform3D(basis, center), Vector3(width, 0.3, length), C_RAMP)

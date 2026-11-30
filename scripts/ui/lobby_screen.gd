@@ -30,6 +30,7 @@ var _tab_party: Button
 var _tab_manor: Button
 var _code_btn: Button
 var _pick: Control                   ## 방 만들기 1단계: 어떤 방인지 고르기
+var _practice_btn: Button             ## 깜깜 저택 탭: 봇과 혼자 연습
 var _mdialog: Control                ## 깜깜 저택 방 만들기
 var _m_name: LineEdit
 var _m_max: SpinBox
@@ -98,6 +99,11 @@ func _ready() -> void:
         _cdialog.visible = true
         _c_code.grab_focus())
     bar.add_child(_code_btn)
+    _practice_btn = UI.plain_button("혼자 연습 (봇)")
+    _practice_btn.pressed.connect(func():
+        if app and app.has_method(&"start_offline_practice"):
+            app.start_offline_practice("dark_manor"))
+    bar.add_child(_practice_btn)
     var refresh := UI.plain_button("새로고침")
     refresh.custom_minimum_size.x = 120
     refresh.pressed.connect(func(): Net.request_rooms())
@@ -188,6 +194,7 @@ func _set_kind(k: String) -> void:
         _panel.remove_theme_stylebox_override("panel")
     _count_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55) if manor else UI.TEXT)
     _code_btn.visible = manor
+    _practice_btn.visible = manor
     _tab_party.modulate = Color(1, 1, 1, 1.0 if not manor else 0.55)
     _tab_manor.modulate = Color(1, 1, 1, 1.0 if manor else 0.55)
     for c in _empty.get_children():

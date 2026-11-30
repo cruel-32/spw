@@ -87,6 +87,7 @@ var touch_mode := false
 var touch_move := Vector2.ZERO      # 스틱: x 오른쪽, y 아래(=뒤) — Input.get_vector 와 같은 방향
 var touch_jump := false             # 눌린 순간 true, 한 번 쓰고 false
 var touch_push := false             # 누르고 있는 동안 true (차징)
+var touch_aim := false              # 조준 버튼 토글 (aim_enabled 인 게임)
 
 # 조작 의도
 var intent_move := Vector3.ZERO     # 월드 방향, 길이 0~1
@@ -114,6 +115,10 @@ var knock := Vector3.ZERO
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
+var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
+var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
+var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
+var _aim_k := 0.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
 const WAIST := 0.45                    # 허리 관절 높이
@@ -970,6 +975,25 @@ func _turn_body_to(yaw: float, weight: float) -> void:
         pitch_pivot.rotation.y -= diff
 
 
+## 조준 카메라: 어깨 너머로 비켜 서고 살짝 당겨 봄 (조준점 = 화면 가운데)
+func _update_aim_camera(delta: float) -> void:
+    if camera == null or (not aim_enabled and _aim_k <= 0.0):
+        return
+    _aim_k = move_toward(_aim_k, 1.0 if aiming and aim_enabled and not spectating else 0.0, delta * 7.0)
+    var e := _aim_k * _aim_k * (3.0 - 2.0 * _aim_k)
+    camera.fov = lerpf(70.0, 54.0, e)
+    camera.h_offset = 0.6 * e
+    camera.v_offset = 0.12 * e
+
+
+## 화면 가운데(조준점)를 지나는 시선: [시작점, 방향]
+func aim_ray() -> Array:
+    if camera == null:
+        return [global_position + Vector3(0, 1.5, 0), facing()]
+    var c := get_viewport().get_visible_rect().size * 0.5
+    return [camera.project_ray_origin(c), camera.project_ray_normal(c)]
+
+
 func _read_human_input() -> void:
     if Settings.popup_open:
         # 옵션 창이 떠 있는 동안은 조작하지 않음 (창 버튼 클릭·키 설정 입력이 캐릭터를 움직이지 않게)
@@ -977,6 +1001,7 @@ func _read_human_input() -> void:
         intent_jump = false
         intent_charge = false
         touch_jump = false
+        aiming = false
         return
     if touch_mode:
         var tv := touch_move
@@ -986,6 +1011,7 @@ func _read_human_input() -> void:
         intent_jump = touch_jump
         touch_jump = false
         intent_charge = touch_push
+        aiming = aim_enabled and touch_aim and not dead and not downed
         return
     var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless"
     var v := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
@@ -994,6 +1020,7 @@ func _read_human_input() -> void:
     intent_move = d.normalized() * minf(v.length(), 1.0) if d.length() > 0.001 else Vector3.ZERO
     intent_jump = Input.is_action_just_pressed(&"jump")
     intent_charge = captured and Input.is_action_pressed(&"push")
+    aiming = aim_enabled and captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not dead and not downed
 
 
 # ================================================================ 물리
@@ -1056,7 +1083,11 @@ func _physics_process(delta: float) -> void:
 
     # 회전: 캐릭터는 이동 방향을 바라본다 (봇은 노리는 상대 쪽). 밀치기는 항상 바라보는 방향으로 나간다
     # 돌진·밀치기 직후 정지 중이나 경직 중엔 돌지 않음 → 상대가 바라보는 방향을 보고 수를 읽을 수 있음
-    if controllable and lock_timer <= 0.0:
+    if controllable and aiming and is_human:
+        # 조준: 몸이 카메라 정면을 봄 → 방향키 좌우는 옆걸음, 뒤는 뒷걸음
+        var cf := -_camera_basis().z
+        _turn_body_to(atan2(-cf.x, -cf.z), clampf(delta * 28.0, 0.0, 1.0))
+    elif controllable and lock_timer <= 0.0:
         var look := intent_face if intent_face.length() > 0.01 else intent_move
         look.y = 0.0
         if look.length() > 0.01:
@@ -1074,7 +1105,7 @@ func _physics_process(delta: float) -> void:
     if controllable and game and game.has_method(&"adjust_move"):
         intent_move = game.adjust_move(self, intent_move)      # 예: 격자 모퉁이 미끄러짐 보정
     if controllable:
-        desired = intent_move.limit_length(1.0) * move_speed * (charge_move_mult if charging else 1.0)
+        desired = intent_move.limit_length(1.0) * move_speed * (charge_move_mult if charging else 1.0) * (0.75 if aiming else 1.0)
     var accel := ground_accel if on_floor else air_accel
     if is_stunned():
         accel = 3.0
@@ -1103,6 +1134,7 @@ func _physics_process(delta: float) -> void:
 
     if is_human:
         RenderingServer.global_shader_parameter_set(&"player_position", global_position)
+        _update_aim_camera(delta)
 
     _animate(delta)
     _update_arrow()
@@ -1696,7 +1728,33 @@ func _animate(delta: float) -> void:
     var head_x := 0.0
     var breathe := sin(_t * 2.2) * 0.012 * (1.0 - clampf(_anim_amp * 3.0, 0.0, 1.0))
 
-    if drum_mode:
+    if downed:
+        # 기절: 엎드려 팔다리로 엉금엉금
+        var cr := sin(_anim_time * 0.8) * minf(_anim_amp * 2.0, 1.0)
+        la = 2.6 + cr * 0.5
+        ra = 2.6 - cr * 0.5
+        arm_spread = 0.35
+        el = 0.2
+        er = 0.2
+        lean = -1.35
+        bend = 0.0
+        twist = cr * 0.2
+        crouch = 0.25
+        head_x = -0.9
+        s = cr * 0.4
+        k = maxf(k, clampf(delta * 8.0, 0.0, 1.0))
+    elif aiming and push_anim <= 0.0 and not is_stunned():
+        # 조준: 던질 손(오른손)을 머리 뒤로 들고, 왼손은 앞으로 뻗어 겨냥
+        la = 1.45
+        el = 0.1
+        ra = 2.7
+        er = 1.5
+        arm_spread = 0.25
+        twist = -0.25
+        bend = -0.05
+        lean = 0.0
+        k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
+    elif drum_mode:
         el = 0.35
         er = 0.35
         twist = 0.0

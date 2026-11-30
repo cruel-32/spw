@@ -1,12 +1,13 @@
 extends PartyGame
-## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 저택 · 역할 · 낮/저녁 흐름 · 한 버튼(문·가구·공격) · 간식 · 배고픔 탈락 · 관전
+## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 저택 · 역할 · 낮/저녁 흐름 · 행동 버튼(문·가구·일으키기) · 조준 던지기 · 하트·기절 · 간식 · 혼자 연습 봇 · 배고픔 탈락 · 관전
 ##
 ## 흐름 (서버가 정함, 모든 시각은 서버 시계)
 ##   역할 공개 → [1일] 저녁 270초 → 저녁 끝 판정 → [2일] 낮(회의 90초 → 투표 20초) → 저녁 … 최대 5일
 ##   낮 = 회의실에서 회의·투표 (원래 모습·이름). 저녁 = 어두운 저택에서 파밍·간식·전투 (이름 숨김)
 ##   저녁이 시작되면 살아 있는 사람 수만큼 간식이 가구 안에 숨음 (방 하나에 하나). 가구를 뒤져 찾으면 바로 먹음 (하루 1개)
 ##   저녁이 끝날 때 간식을 못 먹은 사람은 탈락 → 관전만 (채팅 못 함). 아침(낮)에 탈락자 이름만 알림
-## 한 버튼: 밀치기 키(왼쪽 클릭·E·터치 밀치기)를 누르면 — 앞에 가구가 있으면 뒤지기, 문이 있으면 열고 닫기, 아니면 밀치기
+## 행동 버튼: 밀치기 키(왼쪽 클릭·E·터치)를 누르면 — 기절한 사람 일으키기, 가구 뒤지기, 문 열고 닫기 (밀치기 없음)
+## 공격: 오른쪽 클릭을 누른 채 조준(터치: 조준 버튼) → 왼쪽 클릭으로 솜뭉치 던지기
 ## 온라인: 서버가 규칙·문·역할·채팅 대상을 정하고, 내 캐릭터는 내 PC 가 움직여 위치를 보냄 (무궁화와 같은 방식)
 ##   역할은 본인에게만 보냄. 채팅은 서버가 '말한 사람이 보이는 사람'에게만 보냄 (밤엔 이름 없이)
 ## 개발용: 서버 환경 변수 SPW_MANOR_DOLLS=N → 가만히 서성이는 '테스트 인형' N개를 넣음 (게임 규칙상 봇 없음)
@@ -16,6 +17,7 @@ const HUD_SCRIPT := preload("res://games/dark_manor/manor_hud.gd")
 const MANSION := preload("res://games/dark_manor/mansion.gd")
 const Sync := preload("res://scripts/core/fighter_sync.gd")
 const Settings := preload("res://scripts/core/settings.gd")
+const BOT := preload("res://games/dark_manor/manor_bot.gd")
 
 const MAX_DAYS := 5
 const PHASE_SEC := {"role": 6.0, "evening": 270.0, "day": 90.0, "vote": 20.0}
@@ -31,6 +33,18 @@ const LOCKED_PHASES := ["role", "day", "vote"]       ## 회의실 자리에 앉�
 const CHAT_RANGE_DAY := 15.0
 const CHAT_RANGE_NIGHT := 7.0
 const MANSION_Y := 40.0
+
+# 던지기 (조준 모드에서 왼쪽 클릭): 베개 솜뭉치. 맞으면 하트 1
+const HEARTS := 3
+const THROW_CD := 0.8
+const PROJ_SPEED := 19.0
+const PROJ_GRAV := 7.0
+const PROJ_LIFE := 1.6
+const REVIVE_SEC := 4.0              ## 기절한 사람 일으키기 (버튼을 누른 채)
+const REVIVE_REACH := 1.6
+const DOWNED_SPEED := 1.2
+const AIM_ASSIST_DEG := 7.0          ## 터치: 조준점 가까이(이 각도 안) 보이는 상대 쪽으로 살짝 보정
+const BOT_COUNT := 7                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
 
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
@@ -71,6 +85,21 @@ var _env_day := {}
 var _my_light: OmniLight3D
 var _push_e_removed: Array = []
 var hud: Control
+var hearts := HEARTS                 ## 이 PC 사람의 하트
+var reviving := -1                   ## 이 PC: 일으키는 중인 사람 slot
+var revive_t := 0.0
+var hint_held := false               ## 터치: 아래 안내 버튼을 누르고 있음 (일으키기)
+var touch_aim_button := true         ## TouchControls: 조준 버튼 보이기
+var touch_push_label := "행동"
+var _hearts := {}                    ## (권한 쪽) slot -> 하트
+var _last_throw := {}                ## (권한 쪽) slot -> 마지막으로 던진 시각
+var _projs: Array = []               ## 날아가는 솜뭉치 {id, owner, pos, vel, t, sim, node}
+var _proj_seq := 0
+var _proj_mesh: Mesh
+var _proj_mat: Material
+var _bots := {}                      ## (혼자 연습) slot -> 봇 머리
+var nav_ready := false
+var _nav_iter0 := -1
 
 
 func _ready() -> void:
@@ -83,6 +112,8 @@ func _ready() -> void:
 	add_child(mansion)
 	mansion.build(entries.size(), is_server())
 	_spawn_fighters(entries)
+	if not _bots.is_empty():
+		_build_nav()
 	if is_server():
 		return
 	_setup_input()
@@ -122,7 +153,7 @@ func _exit_tree() -> void:
 	_push_e_removed.clear()
 
 
-## 조작은 다른 게임과 같음: 밀치기 키(왼쪽 클릭·E) 하나로 문·가구·공격 (try_interact)
+## 조작: 밀치기 키(왼쪽 클릭·E) = 행동 (try_interact), 오른쪽 클릭 = 조준
 func _setup_input() -> void:
 	pass
 
@@ -137,10 +168,11 @@ func _entries() -> Array:
 		for b in dolls:
 			entries.append({"peer": 0, "name": "인형 %d" % (b + 1)})
 	else:
+		# 혼자 연습: 봇과 함께 (봇도 간식을 찾고, 좀비 봇은 사람을 노림)
 		entries.append({"peer": 0, "name": "나"})
-		var n := int(OS.get_environment("SPW_MANOR_DOLLS")) if OS.get_environment("SPW_MANOR_DOLLS") != "" else 5
+		var n := int(OS.get_environment("SPW_MANOR_BOTS")) if OS.get_environment("SPW_MANOR_BOTS") != "" else BOT_COUNT
 		for b in n:
-			entries.append({"peer": 0, "name": "인형 %d" % (b + 1)})
+			entries.append({"peer": 0, "name": "봇 %d" % (b + 1), "bot": true})
 	return entries
 
 
@@ -172,12 +204,43 @@ func _spawn_fighters(entries: Array) -> void:
 		var a := float(i) * 2.4
 		f.position = mansion.position + sp + Vector3(cos(a), 0, sin(a)) * (0.8 + ring * 1.2) + Vector3(0, 0.2, 0)
 		f.rotation.y = a
-		if not f.is_human and not f.remote:
+		f.aim_enabled = true
+		if bool(e.get("bot", false)):
+			f.set_meta(&"bot", true)
+		elif not f.is_human and not f.remote:
 			f.set_meta(&"doll", true)
 		add_child(f)
 		fighters.append(f)
 		if f.is_human:
 			human = f
+		_hearts[i] = HEARTS
+		if bool(e.get("bot", false)):
+			var b = BOT.new()
+			b.game = self
+			b.f = f
+			b.rng.seed = _rng.randi()
+			_bots[i] = b
+
+
+## 혼자 연습: 봇 길찾기 그물을 저택 충돌 모양(벽·바닥·경사로·가구)으로 구움. 문은 빼고 구움 (지나갈 수 있는 길)
+func _build_nav() -> void:
+	var nm := NavigationMesh.new()
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = 1
+	nm.cell_size = 0.2
+	nm.cell_height = 0.05
+	nm.agent_radius = 0.4
+	nm.agent_height = 1.6
+	nm.agent_max_climb = 0.4
+	nm.agent_max_slope = 40.0
+	var src := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nm, src, mansion._body)
+	NavigationServer3D.bake_from_source_geometry_data(nm, src)
+	var reg := NavigationRegion3D.new()
+	reg.navigation_mesh = nm
+	add_child(reg)
+	reg.global_transform = mansion.global_transform
+	_nav_iter0 = NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map)
 
 
 func is_doll(f: Fighter) -> bool:
@@ -190,6 +253,8 @@ func _authority() -> bool:
 
 
 func _dur(p: String) -> float:
+	if p == "evening" and OS.get_environment("SPW_MANOR_EVE") != "":
+		return float(OS.get_environment("SPW_MANOR_EVE"))          # 개발용: 저녁 길이
 	return float((PHASE_FAST if _fast else PHASE_SEC).get(p, 10.0))
 
 
@@ -233,6 +298,7 @@ func _set_phase(p: String, d: int, now: float) -> void:
 		Net.set_room_day(room_id(), d)
 	match p:
 		"day":
+			_reset_hearts()
 			_seat_everyone()
 		"evening":
 			_start_evening()
@@ -293,13 +359,16 @@ func _start_evening() -> void:
 func _resolve_evening() -> void:
 	var outs := []
 	for f in alive_fighters():
-		if not _fed.has(f.slot):
+		# 간식을 못 먹었거나, 좀비가 기절한 채로 저녁이 끝나면 탈락
+		if not _fed.has(f.slot) or (f.downed and roles.get(f.slot, "") == "zombie"):
 			outs.append(f.slot)
 	_emit(["outs", outs])
 	_check_victory()
 
 
 func _eliminate(f: Fighter) -> void:
+	f.downed = false
+	f.aiming = false
 	f.dead = true
 	f.visible = false
 	f.collision_layer = 0
@@ -390,6 +459,8 @@ func _apply_authority(msg: Array) -> void:
 		"outs":
 			for slot in msg[1]:
 				_eliminate(fighters[int(slot)])
+		"down":
+			_apply_down(_fighter_at(int(msg[1])), bool(msg[2]))
 		"end":
 			phase = "end"
 			state = State.ENDED
@@ -429,6 +500,12 @@ func _physics_process(delta: float) -> void:
 			_phase_tick(now)
 	_lock_movement()
 	_doll_tick(delta)
+	_step_projs(delta)
+	if not nav_ready and _nav_iter0 >= 0 and NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map) > _nav_iter0:
+		nav_ready = true
+	if _authority() and not _bots.is_empty() and _started:
+		for b in _bots.values():
+			b.tick(delta)
 
 
 func _phase_tick(now: float) -> void:
@@ -445,9 +522,13 @@ func _lock_movement() -> void:
 			if not f.remote:
 				f.lock_timer = maxf(f.lock_timer, 0.15)
 				f.intent_jump = false
-	# 가구 뒤지는 동안 제자리
-	if searching >= 0 and human:
+	# 가구 뒤지는 동안·일으키는 동안 제자리
+	if (searching >= 0 or reviving >= 0) and human:
 		human.lock_timer = maxf(human.lock_timer, 0.1)
+	# 기절: 점프 못 함
+	for f in fighters:
+		if f.downed and not f.remote:
+			f.intent_jump = false
 
 
 ## 테스트 인형: 천천히 서성임 (게임에는 안 나옴)
@@ -493,39 +574,79 @@ func _process(delta: float) -> void:
 				send_to_server(["search", c])
 			else:
 				_do_search(human, c)
+	# 일으키기 (버튼을 누른 채 4초)
+	if reviving >= 0:
+		var tf := _fighter_at(reviving)
+		var held := human != null and (human.intent_charge or hint_held)
+		if human == null or human.dead or human.downed or tf == null or tf.dead or not tf.downed or phase != "evening" \
+				or not held or human.global_position.distance_to(tf.global_position) > REVIVE_REACH + 0.6:
+			reviving = -1
+		else:
+			revive_t += delta
+			if revive_t >= REVIVE_SEC:
+				var slot := reviving
+				reviving = -1
+				if is_client():
+					send_to_server(["revive", slot])
+				else:
+					_do_revive(human, slot)
+	if human:
+		human.aim_enabled = phase == "evening" and not human.dead
+		if not human.aim_enabled:
+			human.touch_aim = false
+		touch_push_label = "던지기" if human.aiming else ("일으키기" if reviving >= 0 else "행동")
 	_update_spectate()
 
 
-## 한 버튼 (Fighter 가 밀치기 키를 누른 순간 부름): 앞의 가구 → 뒤지기, 문 → 열고 닫기. 했으면 true (밀치기 안 함)
+## 한 버튼 (Fighter 가 밀치기 키 = 왼쪽 클릭·E 를 누른 순간 부름). 밀치기는 없음 — 늘 true
+##   조준 중(오른쪽 클릭을 누른 채 · 터치는 조준 버튼) → 솜뭉치 던지기
+##   아니면 앞의 기절한 사람 → 일으키기(누른 채), 가구 → 뒤지기, 문 → 열고 닫기
 func try_interact(f: Fighter) -> bool:
-	if f != human or f.dead or phase in ["role", "end", ""]:
-		return false
-	if phase in LOCKED_PHASES:
-		return true                     # 회의 중엔 아무것도 안 함 (밀치기도 없음)
+	if f != human:
+		return true
+	if f.dead or phase in ["role", "end", ""] or phase in LOCKED_PHASES:
+		return true
+	if f.aiming:
+		_throw_local()
+		return true
 	var target := _interact_target()
 	if target.is_empty():
-		return false
-	if target.kind == "container":
-		if phase != "evening":
-			return false
-		searching = int(target.i)
-		search_t = 0.0
-		Sfx.play("pickup", -12.0, 0.8)
-		mansion.open_container(searching)
 		return true
-	if is_client():
-		send_to_server(["door", int(target.i)])
-	else:
-		_try_door(human, int(target.i))
+	match String(target.kind):
+		"revive":
+			reviving = int(target.i)
+			revive_t = 0.0
+			Sfx.play("pickup", -14.0, 0.6)
+		"container":
+			searching = int(target.i)
+			search_t = 0.0
+			Sfx.play("pickup", -12.0, 0.8)
+			mansion.open_container(searching)
+		"door":
+			if is_client():
+				send_to_server(["door", int(target.i)])
+			else:
+				_try_door(human, int(target.i))
 	return true
 
 
-## 지금 버튼을 누르면 할 일: {kind: "container"/"door", i, name} (없으면 {})
+## 지금 버튼을 누르면 할 일: {kind: "revive"/"container"/"door", i, name} (없으면 {})
 func _interact_target() -> Dictionary:
 	if human == null:
 		return {}
 	var p := human.global_position
-	var ci: int = mansion.nearest_container(p, REACH) if phase == "evening" else -1
+	if phase == "evening" and not human.downed:
+		var best: Fighter = null
+		var bd := REVIVE_REACH
+		for o in fighters:
+			if o != human and o.downed and not o.dead:
+				var d := o.global_position.distance_to(p)
+				if d < bd:
+					bd = d
+					best = o
+		if best:
+			return {"kind": "revive", "i": best.slot, "name": "일으키기 (누른 채)"}
+	var ci: int = mansion.nearest_container(p, REACH) if phase == "evening" and not human.downed else -1
 	var di: int = mansion.nearest_door(p, DOOR_REACH)
 	var cd := INF
 	var dd := INF
@@ -544,17 +665,285 @@ func _interact_target() -> Dictionary:
 func interact_hint() -> String:
 	if human == null or human.dead or phase in ["role", "day", "vote", "end", ""]:
 		return ""
+	if human.aiming:
+		return ""
 	if searching >= 0:
 		return "뒤지는 중…"
+	if reviving >= 0:
+		return "일으키는 중…"
 	var t := _interact_target()
 	if t.is_empty():
 		return ""
 	return ("%s 뒤지기" % t.name) if t.kind == "container" else String(t.name)
 
 
+## HUD 진행 막대: 0~1 (없으면 -1)
+func progress_ratio() -> float:
+	if searching >= 0:
+		return clampf(search_t / SEARCH_SEC, 0.0, 1.0)
+	if reviving >= 0:
+		return clampf(revive_t / REVIVE_SEC, 0.0, 1.0)
+	return -1.0
+
+
+# ================================================================ 던지기 · 하트 · 기절
+## 이 PC: 조준점(화면 가운데) 쪽으로 솜뭉치를 던짐
+func _throw_local() -> void:
+	if human.downed or phase != "evening" or human.cooldown_timer > 0.0:
+		return
+	var ray := human.aim_ray()
+	var from: Vector3 = ray[0]
+	var dir: Vector3 = ray[1]
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 40.0, 1 | 2)
+	q.exclude = [human.get_rid()]
+	var hit := space.intersect_ray(q)
+	var target: Vector3 = hit.position if hit else from + dir * 40.0
+	if human.touch_mode:
+		target = _aim_assist(from, dir, target)
+	var origin := _hand_pos(human)
+	var vel := _launch_vel(origin, target)
+	_proj_seq += 1
+	var id := human.slot * 100000 + _proj_seq
+	human.cooldown_total = THROW_CD
+	human.cooldown_timer = THROW_CD
+	human.push_anim = 0.3
+	human.voice("push")
+	Sfx.play("dash", -10.0, 1.5)
+	if is_client():
+		_spawn_proj(id, human.slot, origin, vel, false)
+		send_to_server(["throw", id, origin, vel])
+	else:
+		_authority_throw(human, id, origin, vel, 0)
+
+
+## 터치 조준 보정: 시선과 AIM_ASSIST_DEG 안쪽에 있는 보이는 상대가 있으면 그 가슴 쪽으로
+func _aim_assist(from: Vector3, dir: Vector3, target: Vector3) -> Vector3:
+	var best_a := deg_to_rad(AIM_ASSIST_DEG)
+	var best := target
+	for o in fighters:
+		if o == human or o.dead:
+			continue
+		var c := o.global_position + Vector3(0, 1.0, 0)
+		var to := c - from
+		if to.length() > 25.0:
+			continue
+		var a := dir.angle_to(to)
+		if a < best_a and can_see(human, o, 25.0):
+			best_a = a
+			best = c
+	return best
+
+
+func _hand_pos(f: Fighter) -> Vector3:
+	return f.global_position + Vector3(0, 1.55, 0) + f.global_transform.basis.x * 0.3
+
+
+## origin 에서 target 으로 날아가는 첫 속도 (중력만큼 살짝 위로)
+func _launch_vel(origin: Vector3, target: Vector3) -> Vector3:
+	var d := target - origin
+	var t := clampf(d.length() / PROJ_SPEED, 0.02, PROJ_LIFE)
+	var v := d / t
+	v.y += 0.5 * PROJ_GRAV * t
+	return v.limit_length(PROJ_SPEED * 1.3)
+
+
+## 권한 쪽: 던지기 확정 (서버·혼자 연습). except_pid = 이미 그린 사람(던진 사람)
+func _authority_throw(f: Fighter, id: int, origin: Vector3, vel: Vector3, except_pid: int) -> void:
+	_last_throw[f.slot] = net_now()
+	_spawn_proj(id, f.slot, origin, vel, true)
+	if is_server():
+		broadcast(["proj", id, f.slot, origin, vel], true, except_pid)
+
+
+## 봇: target 을 노려 던짐 (spread = 빗나가는 정도, 라디안)
+func bot_throw(f: Fighter, target: Vector3, spread: float) -> void:
+	if f.dead or f.downed or phase != "evening" or f.cooldown_timer > 0.0:
+		return
+	var origin := _hand_pos(f)
+	var d := (target - origin).rotated(Vector3.UP, _rng.randf_range(-spread, spread))
+	d.y += _rng.randf_range(-spread, spread) * d.length()
+	_proj_seq += 1
+	f.cooldown_total = THROW_CD
+	f.cooldown_timer = THROW_CD
+	f.push_anim = 0.3
+	f.voice("push")
+	_authority_throw(f, f.slot * 100000 + _proj_seq, origin, _launch_vel(origin, origin + d), 0)
+
+
+func _spawn_proj(id: int, owner_slot: int, origin: Vector3, vel: Vector3, sim: bool) -> void:
+	var p := {"id": id, "owner": owner_slot, "pos": origin, "vel": vel, "t": 0.0, "sim": sim, "node": null}
+	if not is_server():
+		if _proj_mesh == null:
+			var sm := SphereMesh.new()
+			sm.radius = 0.16
+			sm.height = 0.3
+			sm.radial_segments = 10
+			sm.rings = 6
+			_proj_mesh = sm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color(0.97, 0.95, 0.9)
+			m.emission_enabled = true
+			m.emission = Color(0.5, 0.5, 0.55)           # 깜깜한 저녁에도 날아가는 게 보이게
+			_proj_mat = m
+		var mi := MeshInstance3D.new()
+		mi.mesh = _proj_mesh
+		mi.material_override = _proj_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = origin
+		add_child(mi)
+		p.node = mi
+	_projs.append(p)
+
+
+## 매 물리 프레임: 솜뭉치를 날림. 벽에 닿으면 사라짐, 권한 쪽은 사람에 닿았는지 판정
+func _step_projs(delta: float) -> void:
+	if _projs.is_empty():
+		return
+	var space := get_world_3d().direct_space_state
+	var keep: Array = []
+	for p in _projs:
+		var prev: Vector3 = p.pos
+		var v: Vector3 = p.vel
+		v.y -= PROJ_GRAV * delta
+		var nxt := prev + v * delta
+		p.vel = v
+		p.t = float(p.t) + delta
+		var done := float(p.t) > PROJ_LIFE
+		# 사람 (권한 쪽만 판정)
+		if p.sim and not done:
+			var victim := _proj_victim(int(p.owner), prev, nxt)
+			if victim:
+				_on_proj_hit(p, victim, nxt)
+				done = true
+		if not done:
+			var q := PhysicsRayQueryParameters3D.create(prev, nxt, 1)
+			var hit := space.intersect_ray(q)
+			if hit:
+				nxt = hit.position
+				done = true
+				_proj_poof(nxt, false)
+		p.pos = nxt
+		if p.node:
+			(p.node as Node3D).position = nxt
+			(p.node as Node3D).rotation += Vector3(delta * 9.0, delta * 6.0, 0)
+		if done:
+			if p.node:
+				(p.node as Node3D).queue_free()
+		else:
+			keep.append(p)
+	_projs = keep
+
+
+func _proj_victim(owner_slot: int, a: Vector3, b: Vector3) -> Fighter:
+	var best: Fighter = null
+	var best_t := INF
+	for f in fighters:
+		if f.dead or f.slot == owner_slot:
+			continue
+		var base := f.global_position
+		for h in ([0.35, 0.95, 1.5] if not f.downed else [0.3]):
+			var c := base + Vector3(0, h, 0)
+			var ab := b - a
+			var t := clampf((c - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+			if (a + ab * t).distance_to(c) < 0.5 and t < best_t:
+				best_t = t
+				best = f
+	return best
+
+
+## 권한 쪽: 맞음 → 하트 -1 (기절한 사람은 그대로), 0 이 되면 기절
+func _on_proj_hit(p: Dictionary, victim: Fighter, pos: Vector3) -> void:
+	_emit(["phit", int(p.id), victim.slot, pos])
+	var att := _fighter_at(int(p.owner))
+	if _bots.has(victim.slot):
+		_bots[victim.slot].on_hit(att)
+	if victim.downed or phase != "evening":
+		return
+	var h := int(_hearts.get(victim.slot, HEARTS)) - 1
+	_hearts[victim.slot] = maxi(h, 0)
+	_emit_to(victim, ["hp", maxi(h, 0), ""])
+	var push := Vector3((p.vel as Vector3).x, 0.0, (p.vel as Vector3).z).normalized() * 4.0 + Vector3(0, 1.5, 0)
+	_apply_push(victim, push, 0.25, att)
+	if h <= 0:
+		_emit(["down", victim.slot, true])
+
+
+## 솜뭉치가 터지는 모습 (보기만)
+func _proj_poof(pos: Vector3, big: bool) -> void:
+	if is_server():
+		return
+	var parts := CPUParticles3D.new()
+	parts.one_shot = true
+	parts.emitting = true
+	parts.amount = 14 if big else 7
+	parts.lifetime = 0.5
+	parts.explosiveness = 1.0
+	parts.direction = Vector3.UP
+	parts.spread = 180.0
+	parts.initial_velocity_min = 1.5
+	parts.initial_velocity_max = 3.5
+	parts.gravity = Vector3(0, -4, 0)
+	parts.scale_amount_min = 0.5
+	parts.scale_amount_max = 1.0
+	var sm := SphereMesh.new()
+	sm.radius = 0.06
+	sm.height = 0.12
+	sm.radial_segments = 6
+	sm.rings = 3
+	parts.mesh = sm
+	parts.material_override = _proj_mat
+	parts.position = pos
+	add_child(parts)
+	get_tree().create_timer(1.0).timeout.connect(parts.queue_free)
+
+
+## 기절·깨어남 적용 (모든 쪽)
+func _apply_down(f: Fighter, on: bool) -> void:
+	if f == null or f.dead:
+		return
+	f.downed = on
+	if not f.remote:
+		f.move_speed = DOWNED_SPEED if on else MOVE_SPEED
+		f.aiming = false
+		f.touch_aim = false
+	if f == human:
+		if on:
+			hearts = 0
+			searching = -1
+			reviving = -1
+		if hud:
+			hud.toast("기절했어요! 엉금엉금 기어서 도움을 받아요" if on else "다시 일어났어요!")
+	elif on and human and not is_server() and f.global_position.distance_to(human.global_position) < 12.0:
+		Sfx.play("bump", -6.0, 0.7)
+
+
+## 권한 쪽: 일으키기 완료 → 하트 1로 일어남
+func _do_revive(f: Fighter, slot: int) -> void:
+	var t := _fighter_at(slot)
+	if t == null or t == f or f.dead or f.downed or t.dead or not t.downed or phase != "evening":
+		return
+	if f.global_position.distance_to(t.global_position) > REVIVE_REACH + 1.5:
+		return
+	_hearts[slot] = 1
+	_emit_to(t, ["hp", 1, "revived"])
+	_emit(["down", slot, false])
+
+
+## 권한 쪽: 낮이 되면 살아 있는 모두 하트가 다 차고 일어남
+func _reset_hearts() -> void:
+	for f in fighters:
+		if f.dead:
+			continue
+		_hearts[f.slot] = HEARTS
+		_emit_to(f, ["hp", HEARTS, ""])
+		if f.downed:
+			_emit(["down", f.slot, false])
+
+
 ## 권한 쪽: 가구를 다 뒤짐 → 간식이 있으면 (오늘 아직이면) 먹음
 func _do_search(f: Fighter, c: int) -> void:
-	if f.dead or phase != "evening" or c < 0 or c >= mansion.containers.size():
+	if f.dead or f.downed or phase != "evening" or c < 0 or c >= mansion.containers.size():
 		return
 	var cp: Vector3 = mansion.container_world_pos(c)
 	if f.global_position.distance_to(cp) > REACH + 1.5:
@@ -682,6 +1071,10 @@ func on_client_message(pid: int, msg: Array) -> void:
 				for i in mansion.doors.size():
 					if bool(mansion.doors[i].open):
 						send_to_peer(pid, ["door", i, true])
+				send_to_peer(pid, ["hp", int(_hearts.get(f.slot, HEARTS)), ""])
+				for o in fighters:
+					if o.downed:
+						send_to_peer(pid, ["down", o.slot, true])
 		"st":
 			if f and not f.dead and msg.size() >= 3 and _loaded.has(pid):
 				_server_receive_state(f, float(msg[1]), msg[2])
@@ -691,12 +1084,30 @@ func on_client_message(pid: int, msg: Array) -> void:
 		"search":
 			if f and msg.size() >= 2:
 				_do_search(f, int(msg[1]))
+		"throw":
+			if f and msg.size() >= 4 and msg[2] is Vector3 and msg[3] is Vector3:
+				_server_receive_throw(f, pid, int(msg[1]), msg[2], msg[3])
+		"revive":
+			if f and msg.size() >= 2:
+				_do_revive(f, int(msg[1]))
 		"push":
 			if f and msg.size() >= 4 and is_playing():
 				_server_receive_push(f, int(msg[1]), msg[2], float(msg[3]))
 		"pop":
 			if msg.size() >= 4:
 				broadcast(["pop", String(msg[1]), msg[2], msg[3]], true, pid)
+
+
+## 서버: 던지기 요청 검사 (저녁, 안 기절, 쿨타임, 손 위치, 속도)
+func _server_receive_throw(f: Fighter, pid: int, id: int, origin: Vector3, vel: Vector3) -> void:
+	if f.dead or f.downed or phase != "evening" or id / 100000 != f.slot:
+		return
+	var now := net_now()
+	if now - float(_last_throw.get(f.slot, -10.0)) < THROW_CD * 0.75:
+		return
+	if origin.distance_to(f.global_position + Vector3(0, 1.4, 0)) > 2.5:
+		return
+	_authority_throw(f, id, origin, vel.limit_length(PROJ_SPEED * 1.3), pid)
 
 
 func _allies_of(f: Fighter) -> Array:
@@ -734,7 +1145,7 @@ func _server_receive_push(a: Fighter, target_slot: int, impulse: Vector3, stun: 
 	_apply_push(t, Vector3(h.x, clampf(impulse.y, 0.0, 6.0), h.z), clampf(stun, 0.0, Fighter.STUN_MAX), a)
 
 
-## 밀치기 (낮·밤 모두 밀리기만 — 하트는 다음 단계)
+## 밀치기 결과 (저택에선 밀치기가 없고, 솜뭉치 맞을 때 조금 밀리는 데만 씀)
 func deliver_push(attacker: Fighter, target: Fighter, impulse: Vector3, stun: float) -> bool:
 	if phase != "evening":
 		return false
@@ -862,6 +1273,33 @@ func on_server_message(msg: Array) -> void:
 				var dp: Vector3 = mansion.door_world_pos(int(msg[1]))
 				if dp.distance_to(human.global_position) < 14.0:
 					Sfx.play("kick", -10.0, 0.7 if bool(msg[2]) else 0.55)
+		"proj":
+			var tf := _fighter_at(int(msg[2]))
+			if tf and tf.remote:
+				tf.push_anim = 0.3
+			_spawn_proj(int(msg[1]), int(msg[2]), msg[3], msg[4], false)
+		"phit":
+			var pid_ := int(msg[1])
+			for p in _projs:
+				if int(p.id) == pid_:
+					p.t = PROJ_LIFE + 1.0           # 다음 프레임에 사라짐
+					if p.node:
+						(p.node as Node3D).visible = false
+			var vf := _fighter_at(int(msg[2]))
+			_proj_poof(msg[3], true)
+			if vf and human and vf.global_position.distance_to(human.global_position) < 18.0:
+				Sfx.play("swat", -8.0 if vf != human else 0.0, 1.3)
+				if vf.remote:
+					vf.hit_fx()
+		"down":
+			_apply_down(_fighter_at(int(msg[1])), bool(msg[2]))
+		"hp":
+			var old_h := hearts
+			hearts = int(msg[1])
+			if hud and String(msg[2]) == "revived":
+				hud.toast("누군가 일으켜 줬어요! (하트 1)")
+			elif hud and hearts < old_h and hearts > 0:
+				hud.flash_hit()
 		"knock":
 			if human and not human.dead:
 				human.receive_push(msg[1], float(msg[2]), _fighter_at(int(msg[3])))

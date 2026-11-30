@@ -13,9 +13,10 @@ const F_CHARGING := 2
 const F_INVULN := 4
 const F_PUSH_ANIM := 8
 const F_STUN := 16
-# 32: (예전 무거운 신발 — 비워 둠)
+const F_AIM := 32                # 조준 중 (깜깜 저택 — 팔 든 자세)
 const F_SHIELD := 64             # 무적 아이템 보호막 (보기용)
 const F_PUSH_WINDOW := 128
+const F_DOWNED := 256            # 기절 (깜깜 저택)
 
 const BUFFER_MAX := 32
 const EXTRAPOLATE_MAX := 0.12        # 최신 상태가 늦으면 속도로 이만큼까지만 앞질러 그린다
@@ -37,6 +38,10 @@ static func flags_of(f: Fighter) -> int:
         fl |= F_SHIELD
     if f.push_window > 0.0:
         fl |= F_PUSH_WINDOW
+    if f.aiming:
+        fl |= F_AIM
+    if f.downed:
+        fl |= F_DOWNED
     return fl
 
 
@@ -152,3 +157,7 @@ static func apply_flags(f: Fighter, fl: int, charge_time: float) -> void:
     f.push_anim = 0.2 if fl & F_PUSH_ANIM else 0.0
     f.push_window = 0.15 if fl & F_PUSH_WINDOW else 0.0
     f.stun_timer = 0.15 if fl & F_STUN else 0.0
+    if f.remote:
+        f.aiming = (fl & F_AIM) != 0
+        if f.game == null or not f.game.is_server():
+            f.downed = (fl & F_DOWNED) != 0     # 서버는 기절을 스스로 정함 (클라이언트가 보낸 값은 무시)

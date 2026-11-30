@@ -28,7 +28,7 @@ const Teams := preload("res://scripts/core/teams.gd")
 const WordFilter := preload("res://scripts/core/word_filter.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
-const PROTOCOL_VERSION := 54
+const PROTOCOL_VERSION := 55
 const LOGIN_TIMEOUT := 6.0
 const DEFAULT_PORT := 7777
 const DEFAULT_TEAMS := 2                    # 새 방의 기본 모드: 2팀전 (0 = 개인전)
@@ -1100,6 +1100,7 @@ func _start_manor(rid: int) -> void:
     snap["seed"] = randi()
     snap["bot_fill"] = false
     snap["teams"] = 0
+    snap["dolls"] = int(OS.get_environment("SPW_MANOR_DOLLS")) if OS.get_environment("SPW_MANOR_DOLLS") != "" else 0   # 개발용 인형 (클라이언트도 같은 수를 만듦)
     print("[server] 저택 시작 #%d %d명" % [rid, players.size()])
     for pid in players:
         s_game_start.rpc_id(pid, snap)

@@ -32,6 +32,10 @@ var _beat_t := 0.0
 var _progress: ProgressBar
 var _spec: HBoxContainer
 var _spec_label: Label
+var _hit_t := 0.0
+var _down_label: Label
+var _aim_tip: Label
+var _ov: Control                    ## 하트·조준점을 그리는 맨 위 층 (밤 가장자리 어둠보다 위)
 
 
 func _ready() -> void:
@@ -90,7 +94,10 @@ void fragment() {
 
 	_hint = UI.yellow_button("")
 	_hint.focus_mode = Control.FOCUS_NONE
-	_hint.pressed.connect(func(): game.try_interact(game.human))
+	_hint.button_down.connect(func():
+		game.hint_held = true
+		game.try_interact(game.human))
+	_hint.button_up.connect(func(): game.hint_held = false)
 	_hint.visible = false
 	add_child(_hint)
 
@@ -113,6 +120,13 @@ void fragment() {
 	_progress.max_value = 1.0
 	_progress.visible = false
 	add_child(_progress)
+	_down_label = UI.title("기절!  엉금엉금 기어서 다른 사람에게 일으켜 달라고 해요", 24, Color(1.0, 0.6, 0.5))
+	UI.outline(_down_label, 8)
+	_down_label.visible = false
+	add_child(_down_label)
+	_aim_tip = UI.label("", 17, UI.CREAM)
+	UI.outline(_aim_tip, 6)
+	add_child(_aim_tip)
 	_spec = UI.hbox(10)
 	_spec.visible = false
 	add_child(_spec)
@@ -140,11 +154,24 @@ void fragment() {
 	_end_box.add_child(ev)
 	_end_text = UI.title("", 34, UI.INK)
 	ev.add_child(_end_text)
-	var back := UI.cta_button("대기룸으로")
+	var row := UI.hbox(12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ev.add_child(row)
+	if not game.is_online_match():
+		var again := UI.yellow_button("다시 하기")
+		again.pressed.connect(func(): game.restart_offline())
+		row.add_child(again)
+	var back := UI.cta_button("대기룸으로" if game.is_online_match() else "나가기")
 	back.pressed.connect(func(): game.leave_to_menu())
-	ev.add_child(back)
+	row.add_child(back)
 	_end_box.visible = false
 	add_child(_end_box)
+	_ov = Control.new()
+	_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ov.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ov.draw.connect(_draw_overlay)
+	add_child(_ov)
+	move_child(_ov, 1)                 # 어둠 바로 위, 글자·버튼 아래
 
 
 ## 게임이 알림: 페이즈가 바뀜
@@ -176,6 +203,11 @@ func on_phase(p: String, d: int) -> void:
 			_banner_t = 0.0
 		_:
 			_banner.text = name_
+
+
+## 맞았을 때 화면 가장자리가 붉게 번쩍
+func flash_hit() -> void:
+	_hit_t = 0.45
 
 
 func toast(text: String) -> void:
@@ -277,11 +309,30 @@ func _process(delta: float) -> void:
 		if _beat_t <= 0.0:
 			_beat_t = 0.9 if left > 10.0 else 0.55
 			Sfx.play("bump", -2.0, 0.55)
-	# 가구 뒤지는 중
-	_progress.visible = int(game.searching) >= 0
+	# 가구 뒤지는 중 · 일으키는 중
+	var pr: float = game.progress_ratio()
+	_progress.visible = pr >= 0.0
 	if _progress.visible:
-		_progress.value = clampf(float(game.search_t) / game.SEARCH_SEC, 0.0, 1.0)
+		_progress.value = pr
 		_progress.position = Vector2((scr.x - _progress.size.x) * 0.5, scr.y * 0.58)
+	# 기절 안내
+	var downed: bool = game.human != null and game.human.downed and not game.human.dead and evening
+	_down_label.visible = downed
+	if downed:
+		_down_label.reset_size()
+		_down_label.position = Vector2((scr.x - _down_label.size.x) * 0.5, scr.y * 0.68)
+	# 조준 안내 (저녁, 처음 몇 초 + 조준 중)
+	var can_aim: bool = evening and alive and not downed
+	_aim_tip.visible = can_aim
+	if can_aim:
+		if game.human.aiming:
+			_aim_tip.text = ("던지기 버튼 = 솜뭉치 던지기   ·   조준 버튼 = 조준 끄기" if _touch else "왼쪽 클릭 = 솜뭉치 던지기   ·   오른쪽 클릭을 떼면 조준 끝")
+		else:
+			_aim_tip.text = ("조준 버튼 → 솜뭉치 던지기" if _touch else "오른쪽 클릭을 누르고 있으면 조준")
+		_aim_tip.reset_size()
+		_aim_tip.position = Vector2(20, scr.y - _aim_tip.size.y - (220.0 if _touch else 20.0))
+	_hit_t = maxf(_hit_t - delta, 0.0)
+	_ov.queue_redraw()
 	# 관전
 	_spec.visible = game.human != null and game.human.dead and p != "end"
 	if _spec.visible:
@@ -301,3 +352,48 @@ func _process(delta: float) -> void:
 		_end_box.position = (scr - _end_box.size) * 0.5
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## 하트(왼쪽 위)·조준점(가운데)·맞았을 때 붉은 테두리
+func _draw_overlay() -> void:
+	if game == null or game.human == null:
+		return
+	var scr := get_viewport_rect().size
+	var p: String = game.phase
+	var me: Fighter = game.human
+	if p in ["evening", "day", "vote"] and not me.dead:
+		var hp := int(game.hearts)
+		for i in game.HEARTS:
+			_heart(Vector2(34 + i * 34, 104), 13.0, i < hp)
+	if me.aiming and not me.dead:
+		var c := scr * 0.5
+		var cd: float = me.cooldown_timer
+		var col := Color(1, 1, 1, 0.95) if cd <= 0.0 else Color(1, 1, 1, 0.45)
+		var gap := 7.0 + cd * 10.0
+		for d in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			_ov.draw_line(c + d * gap, c + d * (gap + 10.0), Color(0, 0, 0, 0.6), 4.0)
+			_ov.draw_line(c + d * gap, c + d * (gap + 10.0), col, 2.0)
+		_ov.draw_circle(c, 2.2, col)
+		if cd > 0.0:
+			var f := 1.0 - cd / maxf(me.cooldown_total, 0.01)
+			_ov.draw_arc(c, 22.0, -PI * 0.5, -PI * 0.5 + TAU * f, 32, Color(1, 1, 1, 0.5), 2.0, true)
+	if _hit_t > 0.0:
+		var a := _hit_t / 0.45 * 0.5
+		var w := 26.0
+		_ov.draw_rect(Rect2(0, 0, scr.x, w), Color(1, 0.1, 0.1, a))
+		_ov.draw_rect(Rect2(0, scr.y - w, scr.x, w), Color(1, 0.1, 0.1, a))
+		_ov.draw_rect(Rect2(0, 0, w, scr.y), Color(1, 0.1, 0.1, a))
+		_ov.draw_rect(Rect2(scr.x - w, 0, w, scr.y), Color(1, 0.1, 0.1, a))
+
+
+func _heart(c: Vector2, r: float, full: bool) -> void:
+	var pts := PackedVector2Array()
+	for k in 32:
+		var t := TAU * k / 32.0
+		var x := 16.0 * pow(sin(t), 3)
+		var y := 13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t)
+		pts.append(c + Vector2(x, -y) * (r / 16.0))
+	var outline := pts.duplicate()
+	outline.append(pts[0])
+	_ov.draw_colored_polygon(pts, Color(0.95, 0.25, 0.35) if full else Color(0.15, 0.12, 0.2, 0.7))
+	_ov.draw_polyline(outline, Color(1, 1, 1, 0.9), 2.0, true)

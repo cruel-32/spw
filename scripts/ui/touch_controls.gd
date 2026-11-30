@@ -28,6 +28,7 @@ var _stick_pos := Vector2.ZERO
 var _look_index := -1
 var _push_index := -1
 var _jump_index := -1
+var _aim_index := -1
 var _last_pos := {}                 # 손가락 index -> 마지막 위치
 var _press_pos := {}                # 손가락 index -> 누른 위치
 var _button_looking := {}           # 버튼 손가락이 시점 회전을 시작했는가
@@ -58,6 +59,16 @@ func _jump_center() -> Vector2:
     return Vector2(s.x - 255, s.y - 85)
 
 
+## 조준 버튼 (게임이 touch_aim_button 을 켠 경우): 밀치기 버튼 위. 누를 때마다 조준 모드 켜기·끄기
+func _has_aim() -> bool:
+    return bool(game.get("touch_aim_button")) if game.get("touch_aim_button") != null else false
+
+
+func _aim_center() -> Vector2:
+    var s := _scr()
+    return Vector2(s.x - 110, s.y - 262)
+
+
 func _push_radius() -> float:
     return 66.0
 
@@ -84,7 +95,7 @@ func _input(event: InputEvent) -> void:
             _update_stick()
         elif d.index == _look_index:
             _look(d.position - last)
-        elif d.index == _push_index or d.index == _jump_index:
+        elif d.index == _push_index or d.index == _jump_index or d.index == _aim_index:
             # 버튼을 누른 채 끌기 → 시점 회전 (조금 움직인 뒤부터)
             if not _button_looking.get(d.index, false):
                 if d.position.distance_to(_press_pos.get(d.index, d.position)) < BUTTON_LOOK_SLOP:
@@ -112,6 +123,10 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
     if pos.distance_to(_push_center()) <= _push_radius() + 12.0:
         _push_index = index
         fighter.touch_push = true
+        return
+    if _has_aim() and not fighter.dead and pos.distance_to(_aim_center()) <= 46.0 + 12.0:
+        _aim_index = index
+        fighter.touch_aim = not fighter.touch_aim
         return
     if pos.distance_to(_jump_center()) <= _jump_radius() + 12.0:
         _jump_index = index
@@ -141,6 +156,8 @@ func _on_touch_up(index: int) -> void:
         fighter.touch_push = false
     elif index == _jump_index:
         _jump_index = -1
+    elif index == _aim_index:
+        _aim_index = -1
 
 
 func _update_stick() -> void:
@@ -190,6 +207,20 @@ func _draw() -> void:
         var f := 1.0 - fighter.cooldown_timer / maxf(fighter.cooldown_total, 0.01)
         draw_arc(pc, _push_radius() + 7, -PI * 0.5, -PI * 0.5 + TAU * f, 48, Color(1, 1, 1, 0.6), 5.0, true)
     _draw_label(pc, String(game.get("touch_push_label")) if game.get("touch_push_label") != null else "밀치기", 22)
+
+    # 조준 버튼 (켜져 있으면 빨갛게)
+    if _has_aim():
+        var ac := _aim_center()
+        var on := fighter.touch_aim
+        var acol := Color(0.9, 0.3, 0.3, 0.95) if on else Color(0.22, 0.2, 0.32, 0.82)
+        draw_circle(ac, 46.0, acol)
+        draw_arc(ac, 46.0, 0, TAU, 40, Color(1, 1, 1, 0.85), 3.0, true)
+        draw_arc(ac, 16.0, 0, TAU, 24, Color.WHITE, 3.0, true)
+        draw_line(ac + Vector2(-26, 0), ac + Vector2(-10, 0), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(10, 0), ac + Vector2(26, 0), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(0, -26), ac + Vector2(0, -10), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(0, 10), ac + Vector2(0, 26), Color.WHITE, 3.0)
+        _draw_label(ac + Vector2(0, 62), "조준 끄기" if on else "조준", 17)
 
     # 점프 버튼
     var jc := _jump_center()
