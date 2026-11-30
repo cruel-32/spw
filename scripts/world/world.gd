@@ -126,7 +126,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.4
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
 
@@ -145,8 +145,8 @@ func _build_environment() -> void:
 	env.glow_hdr_threshold = 1.3
 
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.14
+	env.adjustment_contrast = 1.09
 
 	# Forward+ 전용 효과 (Compatibility 렌더러에선 지원 안 됨)
 	if RenderingServer.get_current_rendering_method() == "forward_plus":

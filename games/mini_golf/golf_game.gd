@@ -282,26 +282,25 @@ func _spawn_players(entries: Array) -> void:
 
 
 func _add_club(f: Fighter) -> void:
-	if f.right_arm == null:
+	if f.right_fore == null:
 		return
 	var m := Toon.make(Color(0.75, 0.76, 0.8), {"rim_strength": 0.3})
 	var shaft := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.025
 	cm.bottom_radius = 0.025
-	cm.height = 0.95
+	cm.height = 0.75
 	shaft.mesh = cm
 	shaft.material_override = m
-	f.right_arm.add_child(shaft)
-	shaft.position = Vector3(-0.15, -0.75, -0.02)
-	shaft.rotation.z = -0.3
+	f.right_fore.add_child(shaft)
+	shaft.position = Vector3(0.0, -0.5, 0.0)          # 손(-0.16)에서 아래팔 방향으로 곧게
 	var head := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(0.28, 0.08, 0.1)
+	bm.size = Vector3(0.24, 0.08, 0.09)
 	head.mesh = bm
 	head.material_override = Toon.make(Color(0.2, 0.2, 0.25), {"rim_strength": 0.2})
-	f.right_arm.add_child(head)
-	head.position = Vector3(-0.3, -1.2, -0.02)
+	f.right_fore.add_child(head)
+	head.position = Vector3(-0.07, -0.88, 0.0)
 
 
 func _make_ball(b: Ball, f: Fighter, mine: bool) -> void:
@@ -463,10 +462,14 @@ func _on_shot(slot: int, yaw: float, power: float) -> void:
 	if is_server():
 		return
 	var f: Fighter = fighters[slot]
-	f.rotation.y = yaw
+	f.rotation.y = yaw - PI * 0.5
+	# 백스윙(다른 사람은 여기서 들어 올림) → 빠르게 휘둘러 마무리 → 천천히 제자리
 	var tw := f.create_tween()
-	tw.tween_property(f, "golf_swing", 1.0, 0.12)
-	tw.tween_property(f, "golf_swing", 0.0, 0.5)
+	if slot != me:
+		tw.tween_property(f, "golf_swing", -0.4 - power * 0.6, 0.35).set_trans(Tween.TRANS_SINE)
+	tw.tween_property(f, "golf_swing", 0.9, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_interval(0.35)
+	tw.tween_property(f, "golf_swing", 0.0, 0.6).set_trans(Tween.TRANS_SINE)
 	var p: Vector3 = (balls[slot] as Ball).pos
 	if slot == me:
 		Sfx.play("golf_putt", -2.0 + power * 3.0, 0.9 + power * 0.25)
@@ -1019,9 +1022,9 @@ func _place_fighters() -> void:
 			continue
 		var yaw := aim_yaw if slot == me else _yaw_to(b.pos, h.world(h.cup))
 		var d := yaw_dir(yaw)
-		var side := Vector3(-d.z, 0, d.x)          # 왼쪽
-		f.global_position = b.pos - d * 0.35 + side * 0.55 + Vector3(0, -BALL_R, 0)
-		f.rotation.y = yaw
+		# 칠 쪽을 왼쪽에 두고 공을 마주 보며 옆으로 섬 (오른손잡이 골퍼)
+		f.rotation.y = yaw - PI * 0.5
+		f.global_position = b.pos - yaw_dir(yaw - PI * 0.5) * 0.78 + Vector3(0, -BALL_R, 0)
 
 
 func _update_arrow() -> void:

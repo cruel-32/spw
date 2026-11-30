@@ -6,6 +6,7 @@ extends RefCounted
 ## 움직이는 장애물(풍차 날개·회전 원판·미끄러지는 벽)은 꽈당 레이스처럼 서버 시계 t 로만 자세가 정해짐 → 주고받지 않음
 
 const Toon := preload("res://scripts/world/toon.gd")
+const Shapes := preload("res://scripts/world/shapes.gd")
 
 const KINDS := ["straight", "elbow", "windmill", "hill", "bridge", "sand_ice", "jump", "zigzag", "disc", "sliders", "two_tier", "boost",
 	"pond", "terrace", "fences", "island"]
@@ -51,10 +52,11 @@ class Hole extends Node3D:
 	func srv() -> bool:
 		return game != null and game.is_server()
 
-	func mat(c: Color) -> Material:
-		var key := c.to_html()
+	## line = false: 줄무늬·컵 같은 얇은 장식 (외곽선 없음)
+	func mat(c: Color, line: bool = true) -> Material:
+		var key := c.to_html() + ("" if line else "_flat")
 		if not _mats.has(key):
-			_mats[key] = Toon.make(c, {"rim_strength": 0.15})
+			_mats[key] = Toon.make(c, {"rim_strength": 0.15, "outline": Toon.OUTLINE_PX if line else 0.0})
 		return _mats[key]
 
 	func world(p: Vector3) -> Vector3:
@@ -90,10 +92,8 @@ class Hole extends Node3D:
 		sh.size = s
 		return sh
 
-	static func _box_mesh(s: Vector3) -> BoxMesh:
-		var m := BoxMesh.new()
-		m.size = s
-		return m
+	static func _box_mesh(s: Vector3) -> Mesh:
+		return Shapes.rounded_box(s)
 
 	## 바닥 (윗면 높이 y, 두께 1). 잔디는 줄무늬 두 색
 	func tile(x0: float, z0: float, x1: float, z1: float, y: float = 0.0, surf: String = "grass", thick: float = 1.0) -> void:
@@ -115,7 +115,7 @@ class Hole extends Node3D:
 					continue
 				var st := MeshInstance3D.new()
 				st.mesh = _box_mesh(Vector3(sx - 0.02, 0.02, minf(2.0, sz - i * 2.0)))
-				st.material_override = mat(C_GRASS2)
+				st.material_override = mat(C_GRASS2, false)
 				add_child(st)
 				st.position = Vector3((x0 + x1) * 0.5, y + 0.005, maxf(z0, z1) - i * 2.0 - 1.0)
 
@@ -166,7 +166,7 @@ class Hole extends Node3D:
 			return
 		var pad := MeshInstance3D.new()
 		pad.mesh = _box_mesh(Vector3(2.0, 0.04, 2.0))
-		pad.material_override = mat(C_BOOST)
+		pad.material_override = mat(C_BOOST, false)
 		add_child(pad)
 		pad.position = Vector3(x, y + 0.02, z)
 		for i in 2:
@@ -178,7 +178,7 @@ class Hole extends Node3D:
 			var pm := PrismMesh.new()
 			pm.size = Vector3(1.2, 0.6, 0.05)
 			ar.mesh = pm
-			ar.material_override = mat(Color(1, 1, 0.9))
+			ar.material_override = mat(Color(1, 1, 0.9), false)
 			ar.rotation.x = -PI * 0.5
 			yaw.add_child(ar)
 
@@ -193,7 +193,7 @@ class Hole extends Node3D:
 		cm.bottom_radius = 0.42
 		cm.height = 0.02
 		hole.mesh = cm
-		hole.material_override = mat(Color(0.06, 0.07, 0.09))
+		hole.material_override = mat(Color(0.06, 0.07, 0.09), false)
 		add_child(hole)
 		hole.position = cup + Vector3(0, 0.012, 0)
 		var ring := MeshInstance3D.new()
@@ -201,7 +201,7 @@ class Hole extends Node3D:
 		tm.inner_radius = 0.42
 		tm.outer_radius = 0.5
 		ring.mesh = tm
-		ring.material_override = mat(Color(1, 1, 1))
+		ring.material_override = mat(Color(1, 1, 1), false)
 		ring.scale = Vector3(1, 0.15, 1)
 		add_child(ring)
 		ring.position = cup + Vector3(0, 0.01, 0)
@@ -237,7 +237,7 @@ class Hole extends Node3D:
 			return
 		var mi := MeshInstance3D.new()
 		mi.mesh = _box_mesh(Vector3(5.0, 0.03, 1.8))
-		mi.material_override = mat(Color(0.18, 0.5, 0.22))
+		mi.material_override = mat(Color(0.18, 0.5, 0.22), false)
 		add_child(mi)
 		mi.position = tee + Vector3(0, 0.015, 0.3)
 

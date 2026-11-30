@@ -11,6 +11,7 @@ extends PartyGame
 ## - 장애물은 서버 시계로 자세가 정해져 주고받지 않음. 가짜 문을 뚫는 것만 ["door", 구간, 문] 으로 알림
 ## - 클라이언트: 내 캐릭터만 직접 움직임 (장애물에 맞는 것·떨어져 다시 시작하는 것도 내 화면에서). 서버는 받은 위치로 도착 판정
 
+const Shapes := preload("res://scripts/world/shapes.gd")
 const BOT_BRAIN := preload("res://games/obstacle_race/bot_brain.gd")
 const HUD_SCRIPT := preload("res://games/obstacle_race/hud.gd")
 const Course := preload("res://games/obstacle_race/course.gd")
@@ -179,9 +180,7 @@ func _plat(pos: Vector3, size: Vector3, c: Color, drop: float = 0.5) -> Node3D:
 	b.position = pos - Vector3(0, drop, 0)
 	if not is_server():
 		var mi := MeshInstance3D.new()
-		var m := BoxMesh.new()
-		m.size = size
-		mi.mesh = m
+		mi.mesh = Shapes.rounded_box(size, 0.14)
 		mi.material_override = Toon.make(c, {"rim_strength": 0.25})
 		b.add_child(mi)
 	return b
@@ -201,9 +200,7 @@ func _arch(pos: Vector3, text: String, c: Color, w: float) -> void:
 		add_child(p)
 		p.position = pos + Vector3((w * 0.5 - 0.3) * (1 if s == 0 else -1), 2.5, 0)
 	var top := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(w, 1.1, 0.4)
-	top.mesh = bm
+	top.mesh = Shapes.rounded_box(Vector3(w, 1.1, 0.4), 0.12)
 	top.material_override = mat
 	add_child(top)
 	top.position = pos + Vector3(0, 5.2, 0)

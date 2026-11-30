@@ -115,6 +115,7 @@ var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
+const WAIST := 0.45                    # 허리 관절 높이
 var drum_l := 0.0
 var drum_r := 0.0
 var drum_hold_l := false                ## 북을 누르고 있는 중 (피버) → 팔을 내린 채로
@@ -169,10 +170,13 @@ var _air_blend := 0.0
 
 # 노드
 var visual: Node3D
+var torso: Node3D                      # 허리 관절 (윗몸·머리·팔이 붙음) — 비틀기·숙이기
 var head: Node3D
 var tall_hair: Array[Node3D] = []      # 헬멧을 쓰면 숨기는 머리·모자 부분
 var left_arm: Node3D
 var right_arm: Node3D
+var left_fore: Node3D                  # 팔꿈치 관절 (아래팔·손)
+var right_fore: Node3D
 var left_leg: Node3D
 var right_leg: Node3D
 var skin_mat: ShaderMaterial
@@ -291,12 +295,24 @@ func _part(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInsta
     var mi := MeshInstance3D.new()
     mi.mesh = mesh
     # 눈·단추·볼터치 같은 작은 부품은 그림자를 안 만든다 (그림자 패스 그리기 호출 절약)
-    if mesh.get_aabb().get_longest_axis_size() < 0.22:
+    var small := mesh.get_aabb().get_longest_axis_size() < 0.22
+    if small:
         mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    # 눈·입·단추 같은 작은 부품엔 외곽선을 안 붙임 (선이 부품을 덮어 뭉개 보여서)
+    if small and mat is ShaderMaterial and (mat as ShaderMaterial).next_pass:
+        mat = _flat_copy(mat)
     mi.material_override = mat
     mi.position = pos
     parent.add_child(mi)
     return mi
+
+
+static func _flat_copy(m: Material) -> Material:
+    if not m.has_meta(&"flat_copy"):
+        var c: Material = m.duplicate()
+        c.next_pass = null
+        m.set_meta(&"flat_copy", c)
+    return m.get_meta(&"flat_copy")
 
 
 ## 기본 도형은 분할 수가 아주 많다(구 하나 ≈ 4천 삼각형) — 작은 몸 부품엔 과해서 크기에 맞게 줄인다
@@ -377,22 +393,25 @@ func _build_mannequin() -> void:
     visual.name = "Kid"
     add_child(visual)
 
-    # 몸통: 티셔츠 위 + 멜빵바지 아래
-    _part(visual, _capsule(0.26, 0.6), Vector3(0, 0.68, 0), shirt)
+    # 몸통: 티셔츠 위 + 멜빵바지 아래. 허리(높이 WAIST) 위는 torso 에 붙어 비틀고 숙일 수 있음
     var pants := _part(visual, _capsule(0.275, 0.42), Vector3(0, 0.52, 0), skin_mat)
     pants.scale = Vector3(1.0, 1.0, 0.98)
+    torso = _pivot(visual, Vector3(0, WAIST, 0))
+    _part(torso, _capsule(0.26, 0.6), Vector3(0, 0.68 - WAIST, 0), shirt)
+    var belly := _part(torso, _capsule(0.27, 0.34), Vector3(0, 0.56 - WAIST, 0), skin_mat)
+    belly.scale = Vector3(1.0, 1.0, 0.98)
     var bib := BoxMesh.new()
     bib.size = Vector3(0.3, 0.2, 0.06)
-    _part(visual, bib, Vector3(0, 0.72, -0.235), skin_mat)
+    _part(torso, bib, Vector3(0, 0.72 - WAIST, -0.235), skin_mat)
     var strap := BoxMesh.new()
     strap.size = Vector3(0.06, 0.34, 0.5)
     for side: float in [-1.0, 1.0]:
-        var st := _part(visual, strap, Vector3(side * 0.12, 0.84, 0.0), skin_mat)
+        var st := _part(torso, strap, Vector3(side * 0.12, 0.84 - WAIST, 0.0), skin_mat)
         st.scale = Vector3(1.0, 1.0, 1.08)
-        _part(visual, _sphere(0.032), Vector3(side * 0.11, 0.8, -0.27), button)
+        _part(torso, _sphere(0.032), Vector3(side * 0.11, 0.8 - WAIST, -0.27), button)
 
     # 머리 (얼굴은 -Z 쪽)
-    head = _pivot(visual, Vector3(0, 1.2, 0))
+    head = _pivot(torso, Vector3(0, 1.2 - WAIST, 0))
     var skull := _part(head, _sphere(0.38), Vector3.ZERO, skin)
     skull.scale = Vector3(1.04, 0.96, 1.0)
     for side: float in [-1.0, 1.0]:
@@ -416,13 +435,19 @@ func _build_mannequin() -> void:
     if HAIR_STYLES[lk] == "beanie":
         _build_beard(hair)
 
-    # 팔: 반팔(캐릭터 색) + 맨팔 + 손
-    left_arm = _pivot(visual, Vector3(-0.31, 0.88, 0))
-    right_arm = _pivot(visual, Vector3(0.31, 0.88, 0))
+    # 팔: 반팔(캐릭터 색) + 맨팔 + 손. 팔꿈치(fore)에서 한 번 더 굽힘
+    left_arm = _pivot(torso, Vector3(-0.31, 0.88 - WAIST, 0))
+    right_arm = _pivot(torso, Vector3(0.31, 0.88 - WAIST, 0))
     for arm in [left_arm, right_arm]:
         _part(arm, _capsule(0.095, 0.2), Vector3(0, -0.07, 0), shirt)
-        _part(arm, _capsule(0.07, 0.26), Vector3(0, -0.2, 0), skin)
-        _part(arm, _sphere(0.085), Vector3(0, -0.32, 0), skin)
+        _part(arm, _capsule(0.072, 0.16), Vector3(0, -0.13, 0), skin)
+        var fore := _pivot(arm, Vector3(0, -0.16, 0))
+        _part(fore, _capsule(0.07, 0.17), Vector3(0, -0.06, 0), skin)
+        _part(fore, _sphere(0.085), Vector3(0, -0.16, 0), skin)
+        if arm == left_arm:
+            left_fore = fore
+        else:
+            right_fore = fore
 
     # 다리: 청바지 + 흰 운동화(빨간 밑창)
     left_leg = _pivot(visual, Vector3(-0.13, 0.36, 0))
@@ -1611,8 +1636,19 @@ func _animate(delta: float) -> void:
     var wobble := 0.0
     var crouch := absf(sin(_anim_time)) * 0.06 * _anim_amp
     var jitter := 0.0
+    # 허리·팔꿈치·고개 (뛸 땐 팔꿈치를 굽히고 윗몸을 다리와 반대로 살짝 비틈, 서 있을 땐 숨쉬기)
+    var bend := -0.12 * _anim_amp                       # 윗몸 숙이기 (음수 = 앞으로)
+    var twist := s * 0.35
+    var el := 0.25 + 0.9 * _anim_amp - _air_blend * 0.2   # 팔꿈치 (양수 = 앞으로 굽힘)
+    var er := el
+    var head_x := 0.0
+    var breathe := sin(_t * 2.2) * 0.012 * (1.0 - clampf(_anim_amp * 3.0, 0.0, 1.0))
 
     if drum_mode:
+        el = 0.35
+        er = 0.35
+        twist = 0.0
+        bend = 0.0
         # 북 치기 (뒷북의 달인): drum_l/drum_r 가 1 이면 막 내리친 순간, 0 이면 들고 있는 자세
         # 친 순간 팔을 확 내리고(바로 그 자세로) 천천히 들어 올림 → 빠르게 쳐도 한 번 한 번이 보이게
         drum_l = maxf(drum_l - delta * 5.0, 0.85 if drum_hold_l else 0.0)
@@ -1625,30 +1661,53 @@ func _animate(delta: float) -> void:
         lean = 0.08 + 0.12 * hit
         k = 1.0 if hit > 0.6 else maxf(k, clampf(delta * 20.0, 0.0, 1.0))
     elif golf_mode:
-        # 공 뒤에 서서 두 손으로 채를 쥐고 앞뒤로 흔드는 퍼팅
-        la = 0.2 + golf_swing * 0.85
+        # 골프 자세: 공을 앞에 두고 옆으로 서서(칠 쪽 = 왼쪽) 허리를 숙이고 두 손 모아 채를 쥠
+        # golf_swing < 0 백스윙(허리·어깨를 오른쪽으로 비틀며 채를 듦), > 0 휘두른 뒤(왼쪽으로 돌아 마무리)
+        var sw := golf_swing
+        bend = -0.42 + absf(sw) * 0.12
+        twist = sw * 1.05
+        # 허리를 숙인 만큼(0.42) 팔을 더 들어야 채 끝이 공(앞 0.78) 바닥에 닿는다
+        la = 0.9 + absf(sw) * 0.55
         ra = la
-        arm_spread = -0.25
-        lean = 0.22
-        crouch = -0.05
-        k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
+        arm_spread = -0.3 - absf(sw) * 0.1
+        el = 0.25 + absf(sw) * 0.25
+        er = el
+        lean = 0.0
+        crouch = -0.08
+        head_x = 0.35
+        k = maxf(k, clampf(delta * 22.0, 0.0, 1.0))
     elif is_stunned():
         la = 2.6 + sin(_t * 18.0) * 0.5
         ra = 2.6 - sin(_t * 18.0) * 0.5
+        el = 0.3
+        er = 0.3
         arm_spread = 0.5
         wobble = sin(_t * 22.0) * 0.3
         lean = 0.15
+        bend = 0.1
+        twist = sin(_t * 9.0) * 0.25
     elif push_anim > 0.0:
         la = 1.55
         ra = 1.55
+        el = 0.0
+        er = 0.0
         arm_spread = 0.0
         lean = -0.35
+        bend = -0.15
+        twist = 0.0
     elif charging:
+        # 돌진 준비: 무릎을 굽혀 웅크리고 윗몸을 숙이며 두 팔을 뒤로 당김, 고개는 앞을 봄 (다 차면 부르르)
         var c := get_charge_ratio()
-        la = -0.6 - 0.6 * c
+        la = -0.5 - 0.75 * c
         ra = la
-        lean = 0.12 + 0.1 * c
-        crouch = -0.1 * c
+        el = 0.5 + 0.4 * c
+        er = el
+        arm_spread = 0.15 + 0.15 * c
+        bend = -0.25 - 0.3 * c
+        lean = 0.05
+        crouch = -0.06 - 0.12 * c
+        head_x = 0.25 + 0.3 * c
+        twist = 0.0
         if c >= 0.999:
             jitter = sin(_t * 60.0) * 0.025
 
@@ -1661,4 +1720,10 @@ func _animate(delta: float) -> void:
     visual.rotation.x = lerpf(visual.rotation.x, lean, k)
     visual.rotation.z = lerpf(visual.rotation.z, wobble, k)
     visual.position = Vector3(jitter, crouch, 0.0)
+    torso.rotation.x = lerpf(torso.rotation.x, bend, k)
+    torso.rotation.y = lerpf(torso.rotation.y, twist, k)
+    torso.position.y = WAIST + breathe
+    left_fore.rotation.x = lerpf(left_fore.rotation.x, el, k)
+    right_fore.rotation.x = lerpf(right_fore.rotation.x, er, k)
+    head.rotation.x = lerpf(head.rotation.x, head_x - bend * 0.5, k)
     head.rotation.z = lerpf(head.rotation.z, sin(_anim_time * 0.5) * 0.08 * _anim_amp + wobble * 0.6, k)

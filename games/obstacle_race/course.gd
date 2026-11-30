@@ -10,6 +10,7 @@ extends RefCounted
 ##   - 서버(화면 없음)는 충돌 모양만 만든다
 
 const Toon := preload("res://scripts/world/toon.gd")
+const Shapes := preload("res://scripts/world/shapes.gd")
 
 const KINDS := ["sweep", "pendulum", "doors", "blink", "balls", "movers", "conveyor", "pads", "discs", "cannon",
 	"windmill", "hop", "logs", "drum", "holes"]
@@ -96,12 +97,13 @@ class Section extends Node3D:
 		var l := local(p)
 		return l.z <= 0.6 and l.z >= -length - 0.6
 
-	func mat(c: Color) -> Material:
-		var key := c.to_html()
+	## line = false: 바닥 줄무늬처럼 얇은 장식 (외곽선 없음)
+	func mat(c: Color, line: bool = true) -> Material:
+		var key := c.to_html() + ("" if line else "_flat")
 		if not _mats.has(key):
 			# 하늘 위 밝은 조명에서 색이 바래 보여서, 채도는 올리고 밝기는 낮춰 진하게
 			var hc := Color.from_hsv(c.h, clampf(c.s * 1.3 + 0.05, 0.0, 1.0), c.v * 0.8, c.a)
-			_mats[key] = Toon.make(hc, {"rim_strength": 0.15})
+			_mats[key] = Toon.make(hc, {"rim_strength": 0.15, "outline": Toon.OUTLINE_PX if line else 0.0})
 		return _mats[key]
 
 	## 고정 상자 (윗면 높이 top, 가운데 x·z, 크기)
@@ -124,10 +126,8 @@ class Section extends Node3D:
 		n.position = center
 		if not srv():
 			var mi := MeshInstance3D.new()
-			var m := BoxMesh.new()
-			m.size = size
-			mi.mesh = m
-			mi.material_override = mat(c)
+			mi.mesh = box_mesh(size)
+			mi.material_override = mat(c, minf(size.x, minf(size.y, size.z)) >= 0.1)
 			n.add_child(mi)
 		return n
 
@@ -197,10 +197,8 @@ class Section extends Node3D:
 		cm.radial_segments = 32
 		return cm.create_convex_shape(true, false)
 
-	static func box_mesh(s: Vector3) -> BoxMesh:
-		var m := BoxMesh.new()
-		m.size = s
-		return m
+	static func box_mesh(s: Vector3) -> Mesh:
+		return Shapes.rounded_box(s)
 
 	## 효과음: 안쪽 위치 lp 에서. 내 캐릭터에서 near m 안일 때만 (멀리 있는 장애물 소리로 시끄럽지 않게)
 	func snd(name: String, lp: Vector3, db: float = 0.0, near: float = 28.0) -> void:
