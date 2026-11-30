@@ -39,7 +39,7 @@ static func create(total: int, participants: Array) -> Dictionary:
 
 
 ## 라운드 결과 반영 → 마지막 라운드면 phase = final
-static func apply_result(s: Dictionary, placements: Array) -> void:
+static func apply_result(s: Dictionary, placements: Array, players: Array = []) -> void:
     var rows := []
     for p in placements:
         var rank := int(p.get("rank", 99))
@@ -56,7 +56,7 @@ static func apply_result(s: Dictionary, placements: Array) -> void:
             s.scores[key] = e
         rows.append({"rank": rank, "team": String(p.get("team", "")), "names": ", ".join(names), "points": pts})
     rows.sort_custom(func(a, b): return a.rank < b.rank)
-    s.last = {"round": s.round, "game": s.game, "rows": rows}
+    s.last = {"round": s.round, "game": s.game, "rows": rows, "players": players}     # players: 팀전 개인 순위 [{rank, name, team, detail}]
     s.phase = "final" if int(s.round) >= int(s.total) else "between"
     s.ready = {}
 

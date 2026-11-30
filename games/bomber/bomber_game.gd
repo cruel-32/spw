@@ -1483,6 +1483,11 @@ func _score(f: Fighter) -> float:
 func _placements() -> Array:
     if teams >= 2:
         return _team_placements()
+    return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
     var order := fighters.duplicate()
     order.sort_custom(func(a: Fighter, b: Fighter): return _score(a) > _score(b))
     var out := []
@@ -2066,3 +2071,7 @@ func _exit_tree() -> void:
     if Net.disconnected.is_connected(_on_net_disconnected):
         Net.disconnected.disconnect(_on_net_disconnected)
 
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+    return "끝까지 생존" if not f.dead else "%.1f초에 탈락" % _score(f)

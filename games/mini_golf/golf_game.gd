@@ -61,6 +61,7 @@ var feed: Array = []
 var me := -1                        ## 내 slot (-1: 없음)
 var aim_yaw := 0.0                  ## 내 조준 방향 (= 카메라가 보는 방향)
 var cam_pitch := 0.45               ## 카메라가 내려다보는 각도 (라디안)
+var view_yaw_off := 0.0             ## 치려고 누르고 있는 동안 둘러본 만큼 (카메라만 돎, 칠 방향은 그대로). 떼면 0 으로 돌아옴
 var loft := 0.0                     ## 띄우는 각도 (도)
 var charging := false
 var charge := 0.0
@@ -727,6 +728,11 @@ func _human_result() -> void:
 func _placements() -> Array:
 	if teams >= 2:
 		return _team_placements()
+	return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
 	var order := fighters.duplicate()
 	order.sort_custom(func(a: Fighter, b: Fighter): return total(a.slot) < total(b.slot))
 	var out := []
@@ -873,8 +879,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if mb and mb.device != InputEvent.DEVICE_ID_EMULATION:      # 터치로 흉내 낸 마우스 누름은 무시 (치기는 화면 버튼으로)
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed and not captured and not Fighter.touch_device() and not Settings.popup_open:
-				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED      # 커서가 보일 때 첫 클릭 = 다시 가두기 (치기 아님)
 				get_viewport().set_input_as_handled()
+			elif captured and not Fighter.touch_device():
+				# 왼쪽 클릭 = Space 와 같이 누르고 있다 떼면 치기
+				if mb.pressed:
+					begin_charge()
+				else:
+					release_charge()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_zoom = clampf(_zoom - 0.6, 3.5, 14.0)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
@@ -903,7 +915,10 @@ var _zoom := 6.5
 
 ## 카메라 돌리기 (가로 = 방향, 세로 = 내려다보는 각도). 칠 방향은 카메라가 보는 쪽
 func _orbit(rel: Vector2) -> void:
-	aim_yaw -= rel.x
+	if charging:
+		view_yaw_off -= rel.x           # 치려고 누르고 있는 동안: 둘러보기만 (방향·각도는 누를 때 그대로)
+	else:
+		aim_yaw -= rel.x
 	var inv := -1.0 if Settings.get_b("invert_y") else 1.0
 	cam_pitch = clampf(cam_pitch + rel.y * inv, 0.05, 1.35)
 
@@ -984,7 +999,10 @@ func _process(delta: float) -> void:
 			turn += 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			turn -= 1.0
-		aim_yaw += turn * delta * (0.6 if charging else 1.4)
+		if charging:
+			view_yaw_off += turn * delta * 1.4      # 누르고 있는 동안엔 둘러보기만
+		else:
+			aim_yaw += turn * delta * 1.4
 		var up := 0.0
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			up += 1.0
@@ -1060,7 +1078,11 @@ func _update_camera(delta: float) -> void:
 	_cam_look = _cam_look.lerp(target, clampf(delta * 6.0, 0.0, 1.0))
 	_cam_dist = lerpf(_cam_dist if _cam_dist > 0.0 else dist, dist, clampf(delta * 4.0, 0.0, 1.0))
 	var pitch := clampf(cam_pitch, 0.05, 1.35)
-	var back := -yaw_dir(aim_yaw)
+	if not charging and view_yaw_off != 0.0:
+		view_yaw_off = lerpf(view_yaw_off, 0.0, clampf(delta * 6.0, 0.0, 1.0))     # 떼면 칠 방향 뒤로 돌아옴
+		if absf(view_yaw_off) < 0.002:
+			view_yaw_off = 0.0
+	var back := -yaw_dir(aim_yaw + view_yaw_off)
 	_cam_pos = _cam_look + back * cos(pitch) * _cam_dist + Vector3.UP * sin(pitch) * _cam_dist
 	_cam.global_position = _cam_pos
 	_cam.look_at(_cam_look, Vector3.UP)
@@ -1312,3 +1334,8 @@ func _exit_tree() -> void:
 		Net.game_message.disconnect(on_server_message)
 	if Net.disconnected.is_connected(_on_net_disconnected):
 		Net.disconnected.disconnect(_on_net_disconnected)
+
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+	return "%d타" % total(f.slot)

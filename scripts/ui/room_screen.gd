@@ -16,6 +16,7 @@ var _title: Label
 var _s_name: LineEdit
 var _state_badge_holder: HBoxContainer
 var _rounds_box: HBoxContainer        ## 경기: 가로 아코디언 (라운드마다 한 칸 + '+ 라운드' 칸)
+var _all_random_btn: Button           ## 방장: 지금 라운드를 모두 랜덤으로
 var _mode_row: HBoxContainer          ## 참가자 제목 옆: 팀 수 · 최대 인원 · 봇 채우기
 const ACC_H := 98.0                   ## 아코디언 칸 높이 (모두 같은 높이, 위아래 줄 맞춤)
 const ACC_TAB_W := 104.0              ## 접힌 칸 너비
@@ -87,6 +88,14 @@ func _ready() -> void:
     var pts := UI.label("라운드마다 1등 3점 · 2등 2점 · 3등 1점, 합계 1위가 우승", 12, UI.MUTED)
     pts.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     cap.add_child(pts)
+    var spacer := Control.new()
+    spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    cap.add_child(spacer)
+    _all_random_btn = _tiny_button("? 모두 랜덤", "지금 있는 라운드를 모두 '랜덤'으로 (시작할 때 게임을 무작위로 골라요)")
+    _all_random_btn.custom_minimum_size = Vector2(0, 28)
+    _all_random_btn.pressed.connect(func(): Net.update_settings({"all_random": true}))
+    _all_random_btn.visible = false
+    cap.add_child(_all_random_btn)
     _rounds_box = UI.hbox(6)
     sv.add_child(_rounds_box)
 
@@ -302,6 +311,9 @@ func _build_settings(r: Dictionary, editable: bool) -> void:
     _last_settings_key = key
     for c in _rounds_box.get_children():
         c.queue_free()
+    if _all_random_btn:
+        _all_random_btn.visible = editable
+        _all_random_btn.disabled = rg.all(func(g): return String(g) == Series.RANDOM)
     for c in _mode_row.get_children():
         c.queue_free()
     var n_items := rg.size() + (1 if editable and rg.size() < Series.MAX_ROUNDS else 0)
@@ -478,6 +490,12 @@ func _acc_open(i: int, rg: Array, editable: bool) -> Control:
         o.select(_choice_index(choice))
         o.item_selected.connect(func(idx): Net.update_settings({"round_game": [i, _choice_at(idx)]}))
         head.add_child(o)
+        # 이 라운드를 바로 랜덤으로 (고르기 상자를 열지 않고)
+        var dice := _tiny_button("? 랜덤", "이 라운드를 '랜덤'으로")
+        dice.custom_minimum_size = Vector2(30, 24)
+        dice.disabled = choice == Series.RANDOM
+        dice.pressed.connect(func(): Net.update_settings({"round_game": [i, Series.RANDOM]}))
+        head.add_child(dice)
         if i == rg.size() - 1 and rg.size() > Series.MIN_ROUNDS:
             var x := _tiny_button("×", "%d라운드 빼기" % (i + 1))
             x.custom_minimum_size = Vector2(26, 24)

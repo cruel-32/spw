@@ -804,6 +804,16 @@ func c_update_settings(settings: Dictionary) -> void:
             r.round_games[i] = g
             games_changed = true
             _room_system_chat(rid, "%d라운드 게임이 '%s'(으)로 바뀌었습니다" % [i + 1, Series.choice_name(g)])
+    if settings.has("all_random") and bool(settings.all_random):
+        # 방장의 '모두 랜덤': 지금 있는 라운드를 모두 랜덤으로 (알림 한 줄)
+        var changed := false
+        for k in r.rounds:
+            if r.round_games[k] != Series.RANDOM:
+                r.round_games[k] = Series.RANDOM
+                changed = true
+        if changed:
+            games_changed = true
+            _room_system_chat(rid, "모든 라운드가 '랜덤'으로 바뀌었습니다")
     if settings.has("teams"):
         var t := int(settings.teams)
         if Teams.MODES.has(t) and t != r.teams:
@@ -1241,14 +1251,14 @@ func _start_round(rid: int) -> void:
 
 
 ## 게임 모듈이 경기 결과를 알림 (PartyGame.report_result)
-func on_match_result(rid: int, placements: Array) -> void:
+func on_match_result(rid: int, placements: Array, players: Array = []) -> void:
     if not _rooms.has(rid):
         return
     var r: Dictionary = _rooms[rid]
     var s: Dictionary = r.series
     if s.is_empty() or s.phase != "playing":
         return
-    Series.apply_result(s, placements)
+    Series.apply_result(s, placements, players)
     if s.phase == "between":
         s.next_at = server_now() + Series.BETWEEN_SEC
     var top: Array = s.last.rows.filter(func(row): return row.rank == 1)

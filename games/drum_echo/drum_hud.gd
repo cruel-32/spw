@@ -272,6 +272,15 @@ func _update_scores() -> void:
             totals[f.team] = int(totals.get(f.team, 0)) + int(game.scores.get(f.slot, 0))
         for tm in range(game.teams):
             rows.append([Teams.team_name(tm), int(totals.get(tm, 0)), Teams.color(tm), game.my_slot >= 0 and game.fighters[game.my_slot].team == tm])
+        # 팀전이어도 개인 순위·점수 (위 5명 + 나)
+        var order: Array = game.fighters.duplicate()
+        order.sort_custom(func(a, b): return int(game.scores.get(a.slot, 0)) > int(game.scores.get(b.slot, 0)))
+        for k in order.size():
+            var f = order[k]
+            if k < 5 or f.slot == game.my_slot:
+                var dn: int = game.diff_of(f.slot)
+                rows.append(["%d. %s%s" % [k + 1, f.display_name, "" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]],
+                        int(game.scores.get(f.slot, 0)), Teams.color(f.team), f.slot == game.my_slot])
     else:
         var order: Array = game.fighters.duplicate()
         order.sort_custom(func(a, b): return int(game.scores.get(a.slot, 0)) > int(game.scores.get(b.slot, 0)))
@@ -312,6 +321,14 @@ func _update_results() -> void:
         for r in game.final_rank:
             var l := UI.label("%d위  %s  —  %d점" % [int(r.rank), String(r.name), int(r.score)], 22, UI.INK)
             _result_list.add_child(l)
+        if not game.final_players.is_empty():
+            # 팀전이어도 개인 순위·점수를 모두 (누가 잘했는지)
+            var hd := UI.heading("개인 순위", 18, UI.MUTED)
+            _result_list.add_child(hd)
+            for p in game.final_players:
+                var mine: bool = int(p.get("slot", -1)) == game.my_slot
+                var l := UI.label("%d등  %s · %s  —  %s" % [int(p.rank), String(p.name), String(p.team), String(p.detail)], 18, UI.CTA if mine else UI.INK)
+                _result_list.add_child(l)
     _result.size = _result.get_minimum_size()
     _result.position = (_screen() - _result.size) * 0.5
 

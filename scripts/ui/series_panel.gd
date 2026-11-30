@@ -14,6 +14,8 @@ var _title: Label
 var _sub: Label
 var _round_list: VBoxContainer
 var _total_list: VBoxContainer
+var _player_list: VBoxContainer     ## 팀전: 개인 순위·기록 (누가 잘했나)
+var _player_col: Control
 var _status: Label
 var _ready_btn: Button
 var _leave_btn: Button
@@ -36,6 +38,9 @@ func _ready() -> void:
     var cols := UI.hbox(16)
     v.add_child(cols)
     _round_list = _column(cols, "이번 라운드")
+    _player_list = _column(cols, "개인 순위")
+    _player_col = _player_list.get_parent().get_parent()
+    _player_col.size_flags_stretch_ratio = 1.3
     _total_list = _column(cols, "합계")
     var bottom := UI.hbox(12)
     v.add_child(bottom)
@@ -128,6 +133,17 @@ func _fill(s: Dictionary) -> void:
         var row: Dictionary = rows[i]
         var who := String(row.names) if String(row.team) == "" else "%s (%s)" % [row.team, row.names]
         _round_list.add_child(_row("%d등" % int(row.rank), who, "+%d" % int(row.points) if int(row.points) > 0 else "", false))
+    # 팀전: 개인 순위·기록 (팀 점수와 별개로 누가 잘했는지)
+    for c in _player_list.get_children():
+        c.queue_free()
+    var players: Array = s.get("last", {}).get("players", [])
+    _player_col.visible = not players.is_empty()
+    custom_minimum_size.x = 980 if not players.is_empty() else 640
+    for i in mini(players.size(), 12):
+        var pl: Dictionary = players[i]
+        var nm := String(pl.name)
+        var who := nm + ("" if String(pl.get("team", "")) == "" else " · " + String(pl.team))
+        _player_list.add_child(_row("%d등" % int(pl.rank), who, String(pl.get("detail", "")), nm == Net.nickname))
     var me_key := "p:%d" % Net.my_id
     var st: Array = s.get("standings", [])
     for c in _total_list.get_children():

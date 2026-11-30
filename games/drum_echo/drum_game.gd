@@ -67,6 +67,7 @@ var scores := {}                    ## fighter slot -> 총점
 var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
 var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
 var final_rank: Array = []          ## 끝난 뒤 [{name, score, team, rank}]
+var final_players: Array = []       ## 팀전이 끝난 뒤 개인 순위 [{rank, name, team, detail, slot}]
 var last_judge := ""                ## 내 마지막 판정 (HUD)
 var last_judge_time := -10.0
 var winner_text := ""
@@ -1094,6 +1095,7 @@ func on_server_message(msg: Array) -> void:
                 scores[int(k)] = int(d[k])
             final_rank = msg[2]
             winner_text = String(msg[3]) if msg.size() > 3 else ""
+            final_players = msg[4] if msg.size() > 4 and msg[4] is Array else []
             state = State.ENDED
             if not _hosts.is_empty():
                 _hosts[0].gesture("cheer")
@@ -1416,8 +1418,28 @@ func _end() -> void:
             rank.append({"name": f.display_name, "score": int(scores[f.slot]), "team": -1, "rank": r, "slot": f.slot})
             placements.append({"rank": r, "members": [participant(f)], "team": ""})
         win = "%s 우승!" % order[0].display_name if not order.is_empty() else ""
-    _emit(["end", scores.duplicate(), rank, win])
-    report_result(placements)
+    var players := individual_scores() if teams >= 2 else []
+    _emit(["end", scores.duplicate(), rank, win, players])
+    report_result(placements, players)
+
+
+## 개인 순위 (팀전에서도 누가 잘했나): 점수 높은 순, 같은 점수는 같은 순위
+func individual_scores() -> Array:
+    var order: Array = fighters.duplicate()
+    order.sort_custom(func(x, y): return int(scores.get(x.slot, 0)) > int(scores.get(y.slot, 0)))
+    var out := []
+    var r := 0
+    var prev := -999999
+    for idx in order.size():
+        var f: Fighter = order[idx]
+        var sc := int(scores.get(f.slot, 0))
+        if sc != prev:
+            r = idx + 1
+            prev = sc
+        var dn := diff_of(f.slot)
+        out.append({"rank": r, "name": f.display_name, "team": Teams.team_name(f.team) if f.team >= 0 else "",
+                "detail": "%d점%s" % [sc, "" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]], "slot": f.slot})
+    return out
 
 
 ## 사람이 나가면: 팀전은 그 자리를 봇이 이어받고, 개인전은 그대로 (남은 노트는 MISS)

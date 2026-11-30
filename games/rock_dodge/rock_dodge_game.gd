@@ -445,6 +445,11 @@ func _on_fighter_died(f: Fighter) -> void:
 func _placements() -> Array:
     if teams >= 2:
         return _team_placements()
+    return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
     var order := fighters.duplicate()
     order.sort_custom(func(a: Fighter, b: Fighter):
         var ta: float = INF if not a.dead else float(_death_elapsed.get(a.slot, 0.0))
@@ -1114,3 +1119,8 @@ static var _debug_on := OS.get_environment("SPW_DEBUG") != ""
 func _debug(text: String) -> void:
     if _debug_on:
         print("[server:debug] ", text)
+
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+    return "끝까지 생존" if not f.dead else "%.1f초 생존" % float(_death_elapsed.get(f.slot, 0.0))

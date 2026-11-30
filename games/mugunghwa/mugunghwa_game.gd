@@ -541,6 +541,11 @@ func _winner_text(places: Array) -> String:
 func _placements() -> Array:
     if teams >= 2:
         return _team_placements()
+    return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
     var order := fighters.duplicate()
     order.sort_custom(func(a: Fighter, b: Fighter): return _score(a) > _score(b))
     var out := []
@@ -978,3 +983,10 @@ func _exit_tree() -> void:
         Net.game_message.disconnect(on_server_message)
     if Net.disconnected.is_connected(_on_net_disconnected):
         Net.disconnected.disconnect(_on_net_disconnected)
+
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+    if finished.has(f.slot):
+        return "%d번째 통과 (%.1f초)" % [int(finished[f.slot][0]), float(finished[f.slot][1])]
+    return "탈락 · %d%% 지점" % int(round(progress(f) * 100.0)) if f.dead else "%d%% 지점" % int(round(progress(f) * 100.0))

@@ -22,6 +22,7 @@ extends Node3D
 
 const TOUCH_SCRIPT := preload("res://scripts/ui/touch_controls.gd")
 const ROTATE_HINT := preload("res://scripts/ui/rotate_hint.gd")
+const TEAMS_LIB := preload("res://scripts/core/teams.gd")
 const GAME_CHAT := preload("res://scripts/ui/game_chat.gd")
 const LOADING_WATCH := preload("res://scripts/ui/loading_watch.gd")
 const MENU_SCENE := "res://scenes/app.tscn"
@@ -212,9 +213,37 @@ static func mixed_spots(teams_of: Array) -> Array:
 ## 서버: 경기가 끝났을 때 순위를 알린다 → 라운드 승점(1등 3·2등 2·3등 1) 계산 (scripts/core/series.gd)
 ##   placements = [{"rank": 1, "members": [participant(f)], "team": ""}, ...]
 ##   팀 게임은 한 항목의 members 에 팀원 전부를 넣고 team 에 팀 이름. 동점은 같은 rank
-func report_result(placements: Array) -> void:
+func report_result(placements: Array, players: Array = []) -> void:
     if is_server():
-        Net.on_match_result(room_id(), placements)
+        if players.is_empty():
+            players = individual_rows()
+        Net.on_match_result(room_id(), placements, players)
+
+
+## 팀전이어도 개인 순위·기록을 보여 준다: [{rank, name, team, detail}] (개인전이면 빈 배열 — 순위표가 곧 개인 순위)
+##   게임은 _solo_placements()(개인전 순위)와 individual_detail(f)(기록 글: 12.3초 · 5타 · 8,420점 …)를 주면 된다
+func individual_rows() -> Array:
+    if int(get("teams") if get("teams") != null else 0) < 2 or not has_method(&"_solo_placements"):
+        return []
+    var out := []
+    for p in call(&"_solo_placements"):
+        for m in p.members:
+            var f := _fighter_by_key(String(m.key))
+            out.append({"rank": int(p.rank), "name": String(m.name),
+                    "team": TEAMS_LIB.team_name(f.team) if f and f.team >= 0 else "",
+                    "detail": individual_detail(f) if f else ""})
+    return out
+
+
+func individual_detail(_f: Fighter) -> String:
+    return ""
+
+
+func _fighter_by_key(key: String) -> Fighter:
+    for f in fighters:
+        if participant(f).key == key:
+            return f
+    return null
 
 
 ## 순위표에 넣을 참가자 정보 (사람은 접속 id, 봇은 이름으로 라운드 사이에도 같은 사람으로 센다)

@@ -21,7 +21,7 @@ func _ready() -> void:
 	if _touch:
 		_help.text = "화면을 끌어 시점·방향 · ▲▼ 띄우는 각도 · 치기 버튼을 누르고 있다 떼면 쳐요 (오래 누를수록 세게)"
 	else:
-		_help.text = "마우스 = 시점·방향 · W/S 띄우는 각도 · Space 누르고 있다 떼기 = 치기 · 휠 확대 · V 전체 보기 · Q 취소 · Esc 커서%s" \
+		_help.text = "마우스 = 시점·방향 · W/S 띄우는 각도 · 왼쪽 클릭·Space 누르고 있다 떼기 = 치기 (누른 채 마우스 = 둘러보기) · 휠 확대 · V 전체 보기 · Q 취소 · Esc 커서%s" \
 				% ("" if game.is_online_match() else " · R 재시작")
 	_help.position = Vector2(22, 20)
 	_build_menu_bar()
