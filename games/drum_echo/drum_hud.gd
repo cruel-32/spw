@@ -29,6 +29,8 @@ var _result: PanelContainer
 var _result_list: VBoxContainer
 var _result_title: Label
 var _score_key := ""
+var _diff_box: HBoxContainer        ## 난이도 고르기 (첫 차례 전까지)
+var _diff_btns: Array[Button] = []
 
 
 func _ready() -> void:
@@ -41,8 +43,39 @@ func _ready() -> void:
     _score_box.position = Vector2(24, 22)
     add_child(_score_box)
     _build_menu_bar()
+    _build_diff_picker()
     _build_drum_buttons()
     _build_results()
+
+
+## 난이도: 쉬움 · 보통 · 어려움 (곡은 같이 듣고, 칠 노트만 사람마다 다름). 첫 차례 직전에 잠김
+func _build_diff_picker() -> void:
+    _diff_box = UI.hbox(6)
+    _diff_box.add_to_group("touch_block")
+    add_child(_diff_box)
+    var cap := UI.label("난이도", 16, UI.CREAM)
+    cap.add_theme_color_override("font_outline_color", UI.INK)
+    cap.add_theme_constant_override("outline_size", 6)
+    _diff_box.add_child(cap)
+    for d in 3:
+        var b := UI.pill_button(Chart.DIFF_NAMES[d], [UI.TEAL, UI.BLUE, UI.RED][d])
+        b.focus_mode = Control.FOCUS_NONE
+        b.add_theme_font_size_override("font_size", 15)
+        b.pressed.connect(func(): game.set_my_diff(d))
+        _diff_btns.append(b)
+        _diff_box.add_child(b)
+
+
+func _update_diff_picker() -> void:
+    var locked: bool = game.diff_locked() or game.state == PartyGame.State.ENDED or game.my_slot < 0
+    for d in 3:
+        var b := _diff_btns[d]
+        var on: bool = d == game.my_diff
+        b.disabled = locked and not on
+        b.visible = not locked or on
+        b.self_modulate = Color.WHITE if on else Color(0.62, 0.62, 0.62)
+    _diff_box.reset_size()
+    _diff_box.position = Vector2(24, _score_box.position.y + _score_box.size.y + 10)
 
 
 func _label(size: int, display: bool = false) -> Label:
@@ -176,6 +209,7 @@ func _process(delta: float) -> void:
         b.position = Vector2(30.0 if lane == 0 else sc.x - bs - 30.0, sc.y - bs - 30.0)
         b.visible = game.state != PartyGame.State.ENDED
     _update_scores()
+    _update_diff_picker()
     _update_results()
     queue_redraw()
 
@@ -196,7 +230,7 @@ func _update_banner(t: float) -> void:
         return
     if game.t0 < 0.0:
         _banner.text = "곧 시작해요!"
-        _sub.text = "모두 준비되면 반주가 나와요"
+        _sub.text = "모두 준비되면 반주가 나와요 · 왼쪽 위에서 난이도를 골라요"
         return
     if t < 0.0:
         _banner.text = str(ceili(-t))
@@ -231,7 +265,8 @@ func _update_scores() -> void:
         var order: Array = game.fighters.duplicate()
         order.sort_custom(func(a, b): return int(game.scores.get(a.slot, 0)) > int(game.scores.get(b.slot, 0)))
         for f in order.slice(0, 5):
-            rows.append([f.display_name, int(game.scores.get(f.slot, 0)), f.body_color, f.slot == game.my_slot])
+            var dn: int = game.diff_of(f.slot)
+            rows.append([f.display_name + ("" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]), int(game.scores.get(f.slot, 0)), f.body_color, f.slot == game.my_slot])
     if game.my_slot >= 0:
         rows.append(["내 점수", int(game.scores.get(game.my_slot, 0)), UI.YELLOW, true])
     var key := str(rows)

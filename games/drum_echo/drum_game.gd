@@ -57,6 +57,8 @@ var view_final := {}                ## turn -> true (칠 노트 확정)
 var view_taken := {}                ## turn -> {note index: judge, -(index+1): 피버 뗌 판정} 내가 맞힌 노트
 var view_hold := {}                 ## lane -> [turn, note index] 내가 피버를 누르고 있는 중
 var scores := {}                    ## fighter slot -> 총점
+var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
+var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
 var final_rank: Array = []          ## 끝난 뒤 [{name, score, team, rank}]
 var last_judge := ""                ## 내 마지막 판정 (HUD)
 var last_judge_time := -10.0
@@ -98,6 +100,30 @@ const VIEW_NAMES := ["자동 연출", "무대 정면", "전체 시점"]
 var view_mode := 0
 
 
+## 난이도는 첫 차례가 발표되기 조금 전까지만 바꿀 수 있다 (서버와 노트 번호가 맞아야 해서)
+func diff_locked(margin: float = 1.5) -> bool:
+    if turns.is_empty() or t0 < 0.0:
+        return false
+    return song_time() > float(turns[0].start) - ANNOUNCE_AHEAD - margin
+
+
+func set_my_diff(d: int) -> void:
+    d = clampi(d, 0, 2)
+    if diff_locked() or my_slot < 0:
+        return
+    my_diff = d
+    Settings.values["drum_diff"] = d
+    Settings.save_all()
+    if is_client():
+        send_to_server(["diff", d])
+    else:
+        diffs[my_slot] = d
+
+
+func diff_of(slot: int) -> int:
+    return int(diffs.get(slot, Chart.DIFF_DEFAULT))
+
+
 func cycle_view() -> String:
     view_mode = (view_mode + 1) % 3
     return VIEW_NAMES[view_mode]
@@ -128,6 +154,9 @@ func _ready() -> void:
     _spawn_fighters()
     if is_server():
         return
+    my_diff = clampi(Settings.get_i("drum_diff"), 0, 2)
+    if my_slot >= 0:
+        diffs[my_slot] = my_diff
     _build_stage()
     _build_audio()
     _lighten_scene()
@@ -135,6 +164,7 @@ func _ready() -> void:
         Net.game_message.connect(on_server_message)
         Net.disconnected.connect(_on_net_disconnected)
         send_loaded_when_settled()      # 화면이 부드럽게 그려지기 시작한 뒤에 (PartyGame)
+        send_to_server(["diff", my_diff])
     # "게임 시작 준비 중…" 표시를 시작 신호(t0)가 오면 닫는다 (다른 게임은 add_common_ui 가 붙임)
     var watch: Node = LOADING_WATCH.new()
     watch.game = self
@@ -989,6 +1019,11 @@ func on_server_message(msg: Array) -> void:
                     if OTHER_DRUM_DB > -90.0:
                         _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
                 _set_hold(s, lane, down)
+        "diffs":
+            var d: Dictionary = msg[1]
+            for k in d:
+                if int(k) != my_slot:
+                    diffs[int(k)] = int(d[k])
         "tres":
             pass
         "score":
@@ -1016,7 +1051,7 @@ func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     var list := []
     for n in notes:
         list.append([int(n[0]), int(n[1]), int(n[2]) if n.size() > 2 else -1])
-    view_notes[i] = list
+    view_notes[i] = Chart.notes_for(turns[i], list, my_diff)        # 내가 칠 노트 (내 난이도)
     view_final[i] = true
     if attack:
         var now := mix_time()
@@ -1141,7 +1176,13 @@ func _difficulty(i: int) -> float:
 func _announce(i: int) -> void:
     var tr: Dictionary = turns[i]
     var notes: Array = tr.notes
-    _auth[i] = {"attacker": -1, "notes": notes, "rhold": {}, "taken": {}, "fixed": true}
+    var by := {}
+    var fac := {}
+    for f in fighters:
+        var d := diff_of(f.slot)
+        by[f.slot] = Chart.notes_for(tr, notes, d)
+        fac[f.slot] = Chart.diff_factor(notes, by[f.slot], d)
+    _auth[i] = {"attacker": -1, "notes": notes, "notes_by": by, "factor": fac, "rhold": {}, "taken": {}, "fixed": true}
     _emit(["turn", i, -1, notes])
 
 
@@ -1161,6 +1202,11 @@ func on_client_message(pid: int, msg: Array) -> void:
             # 이전 라운드 화면에서 늦게 온 결과는 버림 (이 경기에 "loaded" 를 보낸 뒤의 것만)
             if _slot_of_peer.has(pid) and _loaded.has(pid):
                 _apply_result(int(_slot_of_peer[pid]), msg)
+        "diff":
+            # 난이도: 첫 차례 발표 전까지만 (늦게 온 것은 무시 — 노트 번호가 어긋나지 않게)
+            if _slot_of_peer.has(pid) and msg.size() >= 2 and not diff_locked(0.0) and _announced < 0:
+                diffs[int(_slot_of_peer[pid])] = clampi(int(msg[1]), 0, 2)
+                broadcast(["diffs", diffs.duplicate()])
         "key":
             # 누름·뗌을 모두에게 그대로 전달 (캐릭터 움직임용)
             if _slot_of_peer.has(pid) and _loaded.has(pid) and msg.size() >= 3:
@@ -1189,19 +1235,20 @@ func _apply_result(slot: int, msg: Array) -> void:
             if not is_responder(slot, i) or not a.fixed or not j in RESPONSE_JUDGES:
                 return
             var taken: Dictionary = a.taken.get(slot, {})
+            var mine: Array = a.notes_by.get(slot, a.notes)
             if msg[0] == "res":
                 if n_i >= 0:
-                    if n_i >= a.notes.size() or taken.has(n_i) or j == "extra":
+                    if n_i >= mine.size() or taken.has(n_i) or j == "extra":
                         return
                     taken[n_i] = j
                 elif j != "extra":
                     return
             else:
-                if n_i < 0 or n_i >= a.notes.size() or not Chart.is_fever(a.notes[n_i]) or taken.has(-(n_i + 1)):
+                if n_i < 0 or n_i >= mine.size() or not Chart.is_fever(mine[n_i]) or taken.has(-(n_i + 1)):
                     return
                 taken[-(n_i + 1)] = j
             a.taken[slot] = taken
-            _add_score(slot, int(Chart.POINTS[j]))
+            _add_score(slot, Chart.points(j, float(a.factor.get(slot, 1.0))))
             if is_server():
                 broadcast(["j", slot, j, lane + (2 if msg[0] == "resrel" else 0)])
 
@@ -1213,11 +1260,11 @@ func _add_score(slot: int, pts: int) -> void:
 ## 차례가 끝남: 놓친 노트(피버 뗌 포함)는 MISS, 봇은 실력대로
 func _finalize(i: int) -> void:
     var a: Dictionary = _auth[i]
-    var units := Chart.units(a.notes)
     var res := {}
     for f in fighters:
         if not is_responder(f.slot, i):
             continue
+        var units := Chart.units(a.notes_by.get(f.slot, a.notes))
         var counts := {"perfect": 0, "good": 0, "bad": 0, "miss": 0}
         var pts := 0
         if _is_live_human(f) or (net_role == NetRole.OFFLINE and f.slot == my_slot):

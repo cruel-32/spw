@@ -18,6 +18,7 @@ const DEFAULTS := {
 	"shake": true,
 	"volume": 0.8,
 	"quality": 0,                  # 그래픽 품질: 0 자동, 1 낮음, 2 보통, 3 높음
+	"drum_diff": 1,                # 뒷북의 달인 난이도: 0 쉬움, 1 보통, 2 어려움
 }
 const QUALITY_NAMES := ["자동", "낮음", "보통", "높음"]
 

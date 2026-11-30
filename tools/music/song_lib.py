@@ -338,6 +338,47 @@ def funk_arrange(b, bar, ctx, add):
             add(b, s, d, CH_SAX, k, 92)
 
 
+def melody_notes(song, bars, c0, n, bar_len, step, base):
+    """차례 안 멜로디(리드·색소폰 리프)의 음 시작 자리 → 덧칠 노트 [[ms, 북]] (어려운 악보·멜로디 따라 치기용)
+    북: 리프 안에서 높은 음 = 딱, 낮은 음 = 둥. 북 파트 노트와 90ms 안으로 붙거나 피버 누르는 중인 자리는 뺀다"""
+    riffs = song.get("riffs", {})
+    keys = ["sax"]
+    for L in song.get("layers", []):
+        if L.get("type") == "lead":
+            k = L.get("key", "lead")
+            if k not in keys:
+                keys.append(k)
+    cand = []
+    for k in range(n):
+        bar = bars[c0 + k]
+        for key in keys:
+            name = bar.get(key)
+            if not name or name not in riffs:
+                continue
+            r = [x for x in riffs[name] if 0 <= x[0] < 16]
+            if not r:
+                continue
+            ps = sorted(x[2] for x in r)
+            mid = ps[len(ps) // 2]
+            prev = None
+            for (st, d, pitch) in r:
+                lane = 1 if (pitch > mid or (pitch == mid and prev is not None and pitch > prev)) else 0
+                cand.append([int(round((k * bar_len + st * step) * 1000)), lane])
+                prev = pitch
+            break                                   # 마디마다 리프 하나만
+    holds = [(b[0], b[2]) for b in base if b[2] >= 0]
+    taken = sorted(b[0] for b in base)
+    out = []
+    for ms, lane in sorted(cand):
+        if any(abs(ms - t) < 90 for t in taken):
+            continue
+        if any(h0 - 90 < ms < h1 + 90 for h0, h1 in holds):
+            continue
+        out.append([ms, lane])
+        taken.append(ms)
+    return out
+
+
 def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: str = None, song_id: str = "funk"):
     bpm = float(song["bpm"])
     beat = 60.0 / bpm
@@ -401,6 +442,7 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
                     e = -1 if h <= 0 else int(round((k * bar_len + (s + h) * step) * 1000))
                     tnotes.append([ms, lane, e])
         tnotes.sort()
+        mel = melody_notes(song, bars, c0, n, bar_len, step, tnotes)
         a = c0 * bar_len
         kv = blocks[c0][4] if blocks[c0] is not None else 0          # 이 차례의 북 소리 (구간마다 다름)
         for (ms, lane, e) in tnotes:
@@ -411,7 +453,7 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
                 while t < e - 20:
                     place(host, smp, a + t / 1000.0, 0.35)
                     t += step * 1000 * ROLL_STEP_16
-        turns.append({"bars": n, "start": round(a, 4), "notes": tnotes, "kit": kv})
+        turns.append({"bars": n, "start": round(a, 4), "notes": tnotes, "kit": kv, "mel": mel})
 
     wet = song.get("reverb", 0.16)
     mix_b = R.reverb(band + host * DRUM_GAIN, wet=wet)

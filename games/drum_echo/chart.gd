@@ -126,10 +126,87 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
         var notes := []
         for nn in td.notes:
             notes.append([int(nn[0]), int(nn[1]), int(nn[2])])
+        var mel := []
+        for m in td.get("mel", []):
+            mel.append([int(m[0]), int(m[1])])
         turns.append({"bars": n, "gap": clampi(int(round((a - prev_end) / beat)), 0, 4), "start": a, "notes": notes,
-                "beat": beat, "bar": bar})
+                "beat": beat, "bar": bar, "mel": mel, "kit": int(td.get("kit", 0))})
         prev_end = a + n * bar
     return turns
+
+
+# ================================================================ 난이도 (사람마다 따로 고름, 곡은 같이 들음)
+## 0 쉬움: 북 파트에서 박(4분음표) 자리 노트와 피버만, 서로 거의 한 박 이상 떨어지게
+## 1 보통: 북 파트 그대로 (+ 멜로디 따라 치기는 이후 단계)
+## 2 어려움: 북 파트 + 멜로디(리드 리프) 자리 + 8분음표 빈칸 채우기 (하이햇·셰이커 자리)
+## 점수: 노트 하나의 점수 = 기본 점수 × (보통 노트 수 / 내 노트 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%
+const DIFF_NAMES := ["쉬움", "보통", "어려움"]
+const DIFF_BONUS := [0.9, 1.0, 1.12]
+const DIFF_DEFAULT := 1
+
+
+## 이 차례에서 diff 난이도로 칠 노트 [[ms, 북, 끝]] (서버·클라이언트가 같은 결과 — 노트 번호가 맞아야 함)
+##   base = 이 차례 북 파트 노트 (진행자가 치는 것). turn 의 mel·beat 를 씀
+static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
+    var beat_ms := float(turn.beat) * 1000.0
+    var out := []
+    if diff <= 0:
+        var last := -1e9
+        for n in base:
+            var ms := float(n[0])
+            var ph := fposmod(ms, beat_ms)
+            var on_beat := ph < 25.0 or ph > beat_ms - 25.0
+            if (on_beat or is_fever(n)) and ms - last >= beat_ms * 0.9:
+                out.append([int(n[0]), int(n[1]), int(n[2])])
+                last = float(n[2]) if is_fever(n) else ms
+        if out.is_empty() and not base.is_empty():
+            out.append([int(base[0][0]), int(base[0][1]), int(base[0][2])])
+        return out
+    for n in base:
+        out.append([int(n[0]), int(n[1]), int(n[2])])
+    if diff >= 2:
+        _add_free(out, turn.get("mel", []), 90.0)
+        # 8분음표 빈칸: 양옆 노트와 한 칸(8분) 이상 떨어진 8분 자리에 하나씩 (앞 노트와 반대 북)
+        var eighth := beat_ms * 0.5
+        var span := int(turn.bars) * 4 * 2
+        var fills := []
+        for k in span:
+            var ms := k * eighth
+            fills.append([int(round(ms)), -1])
+        _add_free(out, fills, maxf(eighth * 0.95, 90.0))
+    out.sort_custom(func(x, y): return int(x[0]) < int(y[0]))
+    return out
+
+
+## cand 의 [ms, 북] 중 기존 노트(피버 누르는 구간 포함)와 gap ms 이상 떨어진 것만 더한다. 북 -1 = 앞 노트와 반대
+static func _add_free(out: Array, cand: Array, gap: float) -> void:
+    for c in cand:
+        var ms := float(c[0])
+        var ok := true
+        var prev_lane := 0
+        var prev_ms := -1e9
+        for n in out:
+            var a := float(n[0])
+            var e := float(n[2]) if is_fever(n) else a
+            if ms > a - gap and ms < e + gap:
+                ok = false
+                break
+            if a < ms and a > prev_ms:
+                prev_ms = a
+                prev_lane = int(n[1])
+        if ok:
+            var lane := int(c[1]) if int(c[1]) >= 0 else 1 - prev_lane
+            out.append([int(ms), lane, -1])
+
+
+## 이 난이도의 점수 배율 (노트 하나당)
+static func diff_factor(base: Array, mine: Array, diff: int) -> float:
+    return float(maxi(units(base), 1)) / float(maxi(units(mine), 1)) * float(DIFF_BONUS[clampi(diff, 0, 2)])
+
+
+static func points(j: String, factor: float) -> int:
+    var p := int(POINTS.get(j, 0))
+    return p if p <= 0 else int(round(p * factor))
 
 
 static func end_time(_turns: Array = [], id: String = DEFAULT_SONG) -> float:
