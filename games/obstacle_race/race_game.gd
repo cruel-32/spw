@@ -4,7 +4,7 @@ extends PartyGame
 ##   (방이 정한 시드 online_match.seed 로 모든 기기가 같은 코스를 만든다)
 ## - 구간 사이마다 체크포인트(깃발). 떨어지면 잠깐 뒤 마지막으로 지난 깃발에서 다시 시작 (탈락 없음)
 ## - 먼저 결승선을 넘을수록 높은 순위: 점수는 무궁화와 같음 (12명이면 1등 12점, 2등 11점 …). 팀전은 팀원 점수 합
-## - 시간 안에 못 들어온 사람은 얼마나 멀리 갔는지로 순위. 절반이 들어오면 남은 시간이 HURRY 초로 줄어듦
+## - 시간 안에 못 들어온 사람은 얼마나 멀리 갔는지로 순위. 1등이 들어오면 남은 시간이 HURRY_FIRST 초로, 절반이 들어오면 HURRY 초로 줄어듦
 ## - 밀치기·차징 돌진은 돌피하기 그대로 (남을 밀어 떨어뜨릴 수 있음)
 ##
 ## 온라인 (무궁화와 같은 구조)
@@ -32,7 +32,8 @@ const RESPAWN_DELAY := 0.6
 const WATER_DEPTH := 13.0         ## 물 높이 (코스 아래)
 
 const TIME_LIMIT := 300.0
-const HURRY := 30.0
+const HURRY_FIRST := 45.0          ## 1등이 들어오면 남은 시간
+const HURRY := 20.0                ## 절반이 들어오면 남은 시간
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
@@ -560,15 +561,18 @@ func _finish(f: Fighter, t: float) -> void:
 
 
 func _maybe_hurry() -> void:
-	if _hurried or play_start_t < 0.0:
+	if _hurried or play_start_t < 0.0 or finished.is_empty() or runners().is_empty():
 		return
 	var n := 0
 	for f in fighters:
 		if not left.has(f.slot):
 			n += 1
-	if finished.size() * 2 >= n and runners().size() > 0:
+	var left_s := HURRY_FIRST
+	if finished.size() * 2 >= n:
 		_hurried = true
-		var t := minf(end_t, net_now() + HURRY)
+		left_s = HURRY
+	if net_now() + left_s < end_t - 0.5:
+		var t := net_now() + left_s
 		_set_end(t)
 		if is_server():
 			broadcast(["endt", t])
@@ -577,7 +581,8 @@ func _maybe_hurry() -> void:
 func _set_end(t: float) -> void:
 	if t < end_t:
 		end_t = t
-		_feed("절반이 들어왔어요! %d초 남음" % int(ceil(maxf(t - net_now(), 0.0))), Color(1.0, 0.85, 0.4))
+		var head := "1등이 들어왔어요!" if finished.size() <= 1 else "절반이 들어왔어요!"
+		_feed("%s %d초 남음" % [head, int(ceil(maxf(t - net_now(), 0.0)))], Color(1.0, 0.85, 0.4))
 
 
 func _on_finished(f: Fighter) -> void:

@@ -7,6 +7,7 @@ const MODULES := [
     preload("res://games/mugunghwa/module.gd"),
     preload("res://games/bomber/module.gd"),
     preload("res://games/obstacle_race/module.gd"),
+    preload("res://games/mini_golf/module.gd"),
 ]
 
 static var _cache: Array = []

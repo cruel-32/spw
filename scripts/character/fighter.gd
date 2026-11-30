@@ -113,6 +113,8 @@ var control_vel := Vector3.ZERO
 var knock := Vector3.ZERO
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
+var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
+var golf_swing := 0.0
 var drum_l := 0.0
 var drum_r := 0.0
 var drum_hold_l := false                ## 북을 누르고 있는 중 (피버) → 팔을 내린 채로
@@ -1622,6 +1624,14 @@ func _animate(delta: float) -> void:
         crouch = -0.09 * hit
         lean = 0.08 + 0.12 * hit
         k = 1.0 if hit > 0.6 else maxf(k, clampf(delta * 20.0, 0.0, 1.0))
+    elif golf_mode:
+        # 공 뒤에 서서 두 손으로 채를 쥐고 앞뒤로 흔드는 퍼팅
+        la = 0.2 + golf_swing * 0.85
+        ra = la
+        arm_spread = -0.25
+        lean = 0.22
+        crouch = -0.05
+        k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
     elif is_stunned():
         la = 2.6 + sin(_t * 18.0) * 0.5
         ra = 2.6 - sin(_t * 18.0) * 0.5
