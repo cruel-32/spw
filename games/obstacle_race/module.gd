@@ -14,3 +14,4 @@ func _init() -> void:
 	thumbnail_path = "res://games/obstacle_race/thumbnail.png"
 	accent = Color(0.98, 0.55, 0.25)
 	arena_half = 40.0
+	show_ground = false             # 하늘 위 코스 — 아래는 바다가 다 가림

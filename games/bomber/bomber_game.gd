@@ -671,7 +671,7 @@ func throw_start(f: Fighter, r: float, dir: Vector3 = Vector3.ZERO) -> Array:
     if r < 0.0:
         return [f.global_position + Vector3(0, Phys.R + 0.05, 0), Vector3.ZERO]
     if dir == Vector3.ZERO:
-        dir = f.aim_dir()           # 사람: 카메라가 보는 수평 방향 / 봇: 몸이 보는 방향
+        dir = f.aim_dir()           # 몸이 보는 방향 (밀치기와 같은 조작)
     var vel := f.velocity if not f.remote else Vector3.ZERO
     return [hand_pos(f), throw_velocity(dir, r, vel)]
 

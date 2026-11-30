@@ -19,33 +19,49 @@ static func rounded_box(size: Vector3, radius: float = -1.0) -> Mesh:
     if _cache.has(key):
         return _cache[key]
     var half := size * 0.5 - Vector3(r, r, r)
-    var rings := 12
-    var segs := 24
+    # 구를 8조각(팔분원)으로 나눠 각 조각을 자기 모서리 쪽으로 밀어냄. 조각 경계(적도·경도 90°마다)는 점을 두 벌 두어
+    # 그 사이 띠가 평평한 면이 되게 한다 (면 위 법선이 기울지 않아 툰 명암이 고르게 나옴)
+    var q := 3                     # 90°당 분할 (모서리가 작아서 이 정도로 매끈)
+    var rows: Array = []           # [위도각, y 쪽(+1/-1)]
+    for i in q + 1:
+        rows.append([PI * 0.5 * float(i) / q, 1.0])
+    for i in q + 1:
+        rows.append([PI * 0.5 + PI * 0.5 * float(i) / q, -1.0])
+    var cols: Array = []           # [경도각, x 쪽, z 쪽]
+    for k in 4:
+        var mid := TAU * (float(k) + 0.5) / 4.0
+        for j2 in q + 1:
+            cols.append([TAU * (float(k) + float(j2) / q) / 4.0, signf(cos(mid)), signf(sin(mid))])
     var st := SurfaceTool.new()
     st.begin(Mesh.PRIMITIVE_TRIANGLES)
-    var verts: Array[Vector3] = []
-    var norms: Array[Vector3] = []
-    # 위도는 극을 피해 반 칸씩 밀고(가운데 줄이 생기지 않게), 경도도 반 칸 밀어 축 위 점이 없게
-    for i in rings + 1:
-        var th := PI * float(i) / rings
-        for j in segs + 1:
-            var ph := TAU * (float(j) + 0.5) / segs
+    var nc := cols.size()
+    var pts: Array[Vector3] = []
+    var nrm: Array[Vector3] = []
+    for rw in rows:
+        var th: float = rw[0]
+        for cl in cols:
+            var ph: float = cl[0]
             var n := Vector3(sin(th) * cos(ph), cos(th), sin(th) * sin(ph))
-            var off := Vector3(signf(n.x) if absf(n.x) > 1e-5 else 0.0, signf(n.y) if absf(n.y) > 1e-5 else 0.0, signf(n.z) if absf(n.z) > 1e-5 else 0.0)
-            verts.append(n * r + off * half)
-            norms.append(n)
-    # 위도 가운데(적도)에서 위아래 반구를 잇는 띠가 옆면이 되도록, 적도 줄을 두 벌로 (위쪽 밀기·아래쪽 밀기)
-    var idx := func(i: int, j: int) -> int: return i * (segs + 1) + j
-    for i in rings:
-        for j in segs:
-            var a: int = idx.call(i, j)
-            var b: int = idx.call(i + 1, j)
-            var c: int = idx.call(i + 1, j + 1)
-            var d: int = idx.call(i, j + 1)
-            for k in [a, b, c, a, c, d]:
-                st.set_normal(norms[k])
-                st.set_uv(Vector2(float(k % (segs + 1)) / segs, float(k / (segs + 1)) / rings))
-                st.add_vertex(verts[k])
+            nrm.append(n)
+            pts.append(n * r + Vector3(float(cl[1]) * half.x, float(rw[1]) * half.y, float(cl[2]) * half.z))
+    var quad := func(a: int, b: int, c: int, d: int) -> void:
+        for k in [a, b, c, a, c, d]:
+            st.set_normal(nrm[k])
+            st.add_vertex(pts[k])
+    for i in rows.size() - 1:
+        for j2 in nc:
+            var j3 := (j2 + 1) % nc
+            quad.call(i * nc + j2, (i + 1) * nc + j2, (i + 1) * nc + j3, i * nc + j3)
+    # 윗면·아랫면 가운데 사각형 (극의 네 점)
+    for side: float in [1.0, -1.0]:
+        var y: float = half.y * side + r * side
+        var nn := Vector3(0.0, side, 0.0)
+        var c4 := [Vector3(half.x, y, half.z), Vector3(-half.x, y, half.z), Vector3(-half.x, y, -half.z), Vector3(half.x, y, -half.z)]
+        var order := [0, 2, 1, 0, 3, 2] if side < 0.0 else [0, 1, 2, 0, 2, 3]
+        for k in order:
+            st.set_normal(nn)
+            st.add_vertex(c4[k])
+    st.index()                     # 같은 정점 합치기 (정점 수 감소)
     var mesh := st.commit()
     _cache[key] = mesh
     return mesh

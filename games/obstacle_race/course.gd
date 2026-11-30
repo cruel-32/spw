@@ -62,6 +62,8 @@ class Section extends Node3D:
 	var rng := RandomNumberGenerator.new()
 	var _cd := {}
 	var _mats := {}
+	var merge_boxes := true        ## 고정 상자 메시를 재질별로 합침 (상자를 나중에 움직이거나 숨기는 구간은 false)
+	var _static_meshes: Array = []
 
 	func setup(g: Node, i: int, k: String, z: float, y: float, seed_v: int) -> void:
 		game = g
@@ -129,8 +131,84 @@ class Section extends Node3D:
 			var mi := MeshInstance3D.new()
 			mi.mesh = box_mesh(size)
 			mi.material_override = mat(c, minf(size.x, minf(size.y, size.z)) >= 0.1)
+			if minf(size.x, minf(size.y, size.z)) < 0.25:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF     # 얇은 띠·장식은 그림자 안 만듦
 			n.add_child(mi)
+			if host == self:
+				_static_meshes.append(mi)
 		return n
+
+	## 나중에 움직이거나 숨길 상자: 합치기에서 뺀다 (상자 노드를 그대로 돌려줌)
+	func keep(n: Node3D) -> Node3D:
+		for c in n.get_children():
+			_static_meshes.erase(c)
+		return n
+
+	## 한 노드(예: 도는 통나무) 아래 같은 재질 메시들을 하나로 합침 (노드째 움직이는 건 괜찮음)
+	func merge_children(n: Node3D) -> void:
+		if srv() or n == null:
+			return
+		var groups := {}
+		for c in n.get_children():
+			var mi := c as MeshInstance3D
+			if mi == null or mi.mesh == null or mi.material_override == null or mi.get_child_count() > 0:
+				continue
+			var key := "%d|%d" % [mi.material_override.get_instance_id(), mi.cast_shadow]
+			if not groups.has(key):
+				groups[key] = []
+			groups[key].append(mi)
+		for key in groups:
+			var list: Array = groups[key]
+			if list.size() < 2:
+				continue
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for mi: MeshInstance3D in list:
+				for si in mi.mesh.get_surface_count():
+					st.append_from(mi.mesh, si, mi.transform)
+			var out := MeshInstance3D.new()
+			out.name = "Merged"
+			out.mesh = st.commit()
+			out.material_override = list[0].material_override
+			out.cast_shadow = list[0].cast_shadow
+			n.add_child(out)
+			for mi: MeshInstance3D in list:
+				n.remove_child(mi)
+				mi.free()
+
+	## 다 만든 뒤 (클라이언트): 구간에 바로 붙은 고정 상자들의 메시를 재질별로 하나로 합침 → 그리기 호출 감소
+	## 충돌체는 그대로 두고 보이는 메시만 합친다
+	func merge_static() -> void:
+		if srv() or not merge_boxes or not is_inside_tree():
+			return
+		var inv := global_transform.affine_inverse()
+		var groups := {}
+		for mi: MeshInstance3D in _static_meshes:
+			if not is_instance_valid(mi) or not mi.is_inside_tree() or not mi.visible:
+				continue
+			var key := "%d|%d" % [mi.material_override.get_instance_id(), mi.cast_shadow]
+			if not groups.has(key):
+				groups[key] = []
+			groups[key].append(mi)
+		for key in groups:
+			var list: Array = groups[key]
+			if list.size() < 2:
+				continue
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for mi: MeshInstance3D in list:
+				for si in mi.mesh.get_surface_count():
+					st.append_from(mi.mesh, si, inv * mi.global_transform)
+			var out := MeshInstance3D.new()
+			out.name = "Merged"
+			out.mesh = st.commit()
+			out.material_override = list[0].material_override
+			out.cast_shadow = list[0].cast_shadow
+			add_child(out)
+			for mi: MeshInstance3D in list:
+				mi.get_parent().remove_child(mi)
+				mi.free()
+		_static_meshes.clear()
 
 	## 바닥판 (윗면 = y 0 기준 높이 top)
 	func floor_box(x: float, z_from: float, z_to: float, w: float, top: float = 0.0, c: Color = C_FLOOR) -> Node3D:
@@ -174,6 +252,8 @@ class Section extends Node3D:
 		cone.top_radius = 0.0
 		cone.bottom_radius = 0.22
 		cone.height = 0.6
+		cone.radial_segments = 8
+		cone.rings = 1
 		var nx := maxi(int(sz.x / 0.55), 1)
 		var nz := maxi(int(sz.y / 0.5), 1)
 		for i in nx:
@@ -183,6 +263,7 @@ class Section extends Node3D:
 				mi.material_override = mat(Color(0.3, 0.3, 0.38))
 				add_child(mi)
 				mi.position = c + Vector3(-sz.x * 0.5 + (i + 0.5) * sz.x / nx, 0.4, -sz.y * 0.5 + (j + 0.5) * sz.y / nz)
+				_static_meshes.append(mi)
 
 	static func box_shape(s: Vector3) -> BoxShape3D:
 		var sh := BoxShape3D.new()
@@ -460,7 +541,7 @@ class Doors extends Section:
 			box(Vector3(0, 5.0, z), Vector3(width + 0.6, 1.2, 0.7), C_METAL, false)
 			for i in N:
 				var x := -width * 0.5 + (i + 0.5) * DW
-				doors[w * N + i] = box(Vector3(x, 2.2, z), Vector3(DW - 0.2, 4.4, 0.6), C_FLOOR2 if (i + w) % 2 == 0 else C_EDGE)
+				doors[w * N + i] = keep(box(Vector3(x, 2.2, z), Vector3(DW - 0.2, 4.4, 0.6), C_FLOOR2 if (i + w) % 2 == 0 else C_EDGE))
 				box(Vector3(-width * 0.5 + i * DW, 2.5, z), Vector3(0.25, 5.0, 0.8), C_METAL, false)
 			box(Vector3(width * 0.5, 2.5, z), Vector3(0.25, 5.0, 0.8), C_METAL, false)
 
@@ -578,7 +659,7 @@ class Blink extends Section:
 			for c in COLS:
 				var x := -width * 0.5 + (c + 0.5) * SP
 				var z := -3.0 - (r + 0.5) * SP
-				var b := box(Vector3(x, float(hs[r]) - 0.4, z), Vector3(TS, 0.8, TS), C_FLOOR2 if (r + c) % 2 == 0 else C_FLOOR)
+				var b := keep(box(Vector3(x, float(hs[r]) - 0.4, z), Vector3(TS, 0.8, TS), C_FLOOR2 if (r + c) % 2 == 0 else C_FLOOR))
 				var ph := float(c) / COLS + r * 0.37 + rng.randf_range(-0.05, 0.05)
 				tiles.append([b, period, ph, b.get_child(b.get_child_count() - 1) if not srv() else null])
 
@@ -797,9 +878,9 @@ class Conveyor extends Section:
 				var span := ln if dir.x == 0.0 else width
 				for i in int(span / 2.5):
 					if dir.x == 0.0:
-						st.append(box(Vector3(0, 0.02, z), Vector3(width - 0.4, 0.04, 0.45), Color(0.98, 0.85, 0.3), false))
+						st.append(keep(box(Vector3(0, 0.02, z), Vector3(width - 0.4, 0.04, 0.45), Color(0.98, 0.85, 0.3), false)))
 					else:
-						st.append(box(Vector3(0, 0.02, z - ln * 0.5), Vector3(0.45, 0.04, ln - 0.3), Color(0.98, 0.85, 0.3), false))
+						st.append(keep(box(Vector3(0, 0.02, z - ln * 0.5), Vector3(0.45, 0.04, ln - 0.3), Color(0.98, 0.85, 0.3), false)))
 			segs.append([z, z - ln, dir, sp, st])
 			z -= ln
 		length = -z
@@ -1570,6 +1651,8 @@ class Logs extends Section:
 				cone.top_radius = 0.0
 				cone.bottom_radius = 0.3
 				cone.height = 0.9
+				cone.radial_segments = 8
+				cone.rings = 1
 				for s in sp:
 					var x := float(s[0]) + 0.3
 					while x < float(s[1]):
@@ -1582,6 +1665,7 @@ class Logs extends Section:
 							c.rotation.x = PI * 0.5 - a
 							vis.add_child(c)
 						x += 0.55
+				merge_children(vis)     # 가시 수십~백 개를 통나무마다 메시 하나로
 			logs.append([vis, z, rng.randf_range(1.8, 2.1), sp])
 		length = 2.5 + 8.0 * STEP + 3.0
 		floor_box(0, -length + 3.0, -length, 12)

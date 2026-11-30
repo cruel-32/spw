@@ -126,6 +126,7 @@ func _build_course() -> void:
 		add_child(s)
 		s.setup(self, i, String(kinds[i]), z, y, _seed * 31 + i * 7919)
 		s.build()
+		s.merge_static()
 		sections.append(s)
 		z -= s.length
 		y += s.rise

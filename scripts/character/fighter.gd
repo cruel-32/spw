@@ -231,6 +231,7 @@ func _ready() -> void:
     floor_snap_length = 0.3
     _build_collision()
     _build_mannequin()
+    _merge_parts()
     _build_item_visuals()
     _build_arrow()
     _build_name_tag()
@@ -252,13 +253,8 @@ func facing() -> Vector3:
     return f.normalized()
 
 
-## 던질 방향: 사람이 던지기 모드(크레이지 봄버)로 차징 중이면 카메라가 보는 수평 방향, 아니면 몸이 보는 방향
+## 던질 방향 = 밀치기와 같이 몸이 보는 방향 (차징 중에도 이동 키로 몸을 돌려 방향을 정함)
 func aim_dir() -> Vector3:
-    if throw_mode and is_human and pitch_pivot != null:
-        var f := -_camera_basis().z
-        f.y = 0.0
-        if f.length() > 0.01:
-            return f.normalized()
     return facing()
 
 
@@ -320,6 +316,42 @@ func _part(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInsta
     mi.position = pos
     parent.add_child(mi)
     return mi
+
+
+## 관절(피벗)마다 같은 재질 부품들을 메시 하나로 합친다 — 겉모습은 같고 그리기 호출만 줄어듦
+## (한 명당 부품 약 40개 → 15개 안팎. 외곽선·그림자도 합친 메시 단위로 한 번씩만 그림)
+func _merge_parts() -> void:
+    for pivot: Node3D in [visual, torso, head, left_arm, right_arm, left_fore, right_fore, left_leg, right_leg]:
+        if pivot == null:
+            continue
+        var groups := {}
+        for c in pivot.get_children():
+            var mi := c as MeshInstance3D
+            if mi == null or mi.mesh == null or mi.get_child_count() > 0 or mi.material_override == null:
+                continue
+            if tall_hair.has(mi as Node3D):
+                continue                # 헬멧을 쓰면 따로 숨기는 부분
+            var key := "%d|%d" % [mi.material_override.get_instance_id(), mi.cast_shadow]
+            if not groups.has(key):
+                groups[key] = []
+            groups[key].append(mi)
+        for key in groups:
+            var list: Array = groups[key]
+            if list.size() < 2:
+                continue
+            var st := SurfaceTool.new()
+            st.begin(Mesh.PRIMITIVE_TRIANGLES)
+            for mi: MeshInstance3D in list:
+                for si in mi.mesh.get_surface_count():
+                    st.append_from(mi.mesh, si, mi.transform)
+            var out := MeshInstance3D.new()
+            out.mesh = st.commit()
+            out.material_override = list[0].material_override
+            out.cast_shadow = list[0].cast_shadow
+            pivot.add_child(out)
+            for mi: MeshInstance3D in list:
+                pivot.remove_child(mi)
+                mi.free()
 
 
 static func _flat_copy(m: Material) -> Material:
@@ -1024,8 +1056,6 @@ func _physics_process(delta: float) -> void:
     # 돌진·밀치기 직후 정지 중이나 경직 중엔 돌지 않음 → 상대가 바라보는 방향을 보고 수를 읽을 수 있음
     if controllable and lock_timer <= 0.0:
         var look := intent_face if intent_face.length() > 0.01 else intent_move
-        if throw_mode and is_human and charging and charge_time >= tap_threshold:
-            look = aim_dir()           # 던지기 차징 중엔 이동 방향과 상관없이 카메라가 보는 쪽으로 몸을 돌림
         look.y = 0.0
         if look.length() > 0.01:
             var yaw := atan2(-look.x, -look.z)

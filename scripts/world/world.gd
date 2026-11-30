@@ -39,6 +39,9 @@ var _menu_fighters: Array = []
 var _menu_t := 0.0
 
 
+var _show_ground := true          ## false = 하늘 위 게임: 땅은 충돌·높이만, 풀·나무·바위·유적 없음
+
+
 func _ready() -> void:
 	# 게임마다 경기장 크기가 다를 수 있다 (지형의 평평한 구역·풀·나무 배치가 이 값을 씀)
 	if not menu_mode:
@@ -46,6 +49,8 @@ func _ready() -> void:
 		var m = GameRegistry.get_or_default(String(cfg.get("game_id", offline_game_id)))
 		if m != null and float(m.arena_half) > 0.0:
 			arena_half = float(m.arena_half)
+		if m != null and not bool(m.show_ground):
+			_show_ground = false
 	if not server_config.is_empty():
 		# 서버: 보이는 것 없이 판정에 필요한 지형 충돌만
 		_build_terrain()
@@ -65,11 +70,12 @@ func _ready() -> void:
 	noise_tex = _make_noise_texture(512, 0.012, 3, 7)
 	_build_environment()
 	_build_terrain()
-	_build_grass()
-	_scatter_trees()
-	_scatter_rocks()
-	_build_ruins()
-	_batch_scenery()
+	if _show_ground:
+		_build_grass()
+		_scatter_trees()
+		_scatter_rocks()
+		_build_ruins()
+		_batch_scenery()
 	_apply_low_spec()
 	if menu_mode:
 		_start_menu_showcase()
@@ -178,6 +184,8 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 120.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS     # 4구간 → 2구간: 그림자 그리기 절반 (가까운 그림자 선명도는 거의 같음)
+	sun.directional_shadow_split_1 = 0.2
 	add_child(sun)
 
 
@@ -195,7 +203,7 @@ func _build_terrain() -> void:
 	terrain = TERRAIN_SCRIPT.new()
 	terrain.name = "Terrain"
 	terrain.flat_half = arena_half + 4.0
-	terrain.headless = not server_config.is_empty()
+	terrain.headless = not server_config.is_empty() or not _show_ground
 	add_child(terrain)
 	terrain.generate(mat)
 
