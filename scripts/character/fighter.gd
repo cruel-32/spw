@@ -1190,9 +1190,11 @@ func _update_push(delta: float, pressed: bool) -> void:
             and not (throw_mode and game and game.has_method(&"can_throw") and not game.can_throw(self)):
         # 쿨타임 중에 누른 것은 아예 무시 (탭·차징 모두). 쿨타임이 끝난 뒤 새로 눌러야 함
         # 던지기 모드: 던질 폭탄이 없으면(폭탄 쿨타임 중) 탭·차징 모두 안 됨
-        charging = true
-        charge_time = 0.0
-        _full_sfx = false
+        # 게임이 이 누름을 다른 행동(문 열기·가구 뒤지기 등)으로 쓰면 밀치기는 안 함 (깜깜 저택: 한 버튼으로)
+        if not (game and game.has_method(&"try_interact") and game.try_interact(self)):
+            charging = true
+            charge_time = 0.0
+            _full_sfx = false
     _charge_was_pressed = pressed
 
 

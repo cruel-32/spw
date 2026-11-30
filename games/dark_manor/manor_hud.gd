@@ -26,6 +26,12 @@ var _toast_t := 0.0
 var _bar: HBoxContainer
 var _touch := false
 var _last_tick := -1
+var _food: Label
+var _warn: Label
+var _beat_t := 0.0
+var _progress: ProgressBar
+var _spec: HBoxContainer
+var _spec_label: Label
 
 
 func _ready() -> void:
@@ -84,7 +90,7 @@ void fragment() {
 
 	_hint = UI.yellow_button("")
 	_hint.focus_mode = Control.FOCUS_NONE
-	_hint.pressed.connect(func(): game.interact())
+	_hint.pressed.connect(func(): game.try_interact(game.human))
 	_hint.visible = false
 	add_child(_hint)
 
@@ -92,6 +98,31 @@ void fragment() {
 	_toast.add_theme_stylebox_override("normal", UI.box(UI.INK, 20, 18, UI.INK, 0, 4))
 	_toast.visible = false
 	add_child(_toast)
+
+	_food = UI.heading("", 20, UI.CREAM)
+	_food.add_theme_stylebox_override("normal", UI.box(Color(0.1, 0.12, 0.3, 0.9), 18, 16))
+	_food.visible = false
+	add_child(_food)
+	_warn = UI.title("", 30, Color(1.0, 0.4, 0.4))
+	UI.outline(_warn, 8)
+	_warn.visible = false
+	add_child(_warn)
+	_progress = ProgressBar.new()
+	_progress.custom_minimum_size = Vector2(220, 18)
+	_progress.show_percentage = false
+	_progress.max_value = 1.0
+	_progress.visible = false
+	add_child(_progress)
+	_spec = UI.hbox(10)
+	_spec.visible = false
+	add_child(_spec)
+	_spec_label = UI.heading("관전 중 · 탈락하면 채팅할 수 없어요", 20, UI.CREAM)
+	_spec_label.add_theme_stylebox_override("normal", UI.box(UI.INK, 18, 16))
+	_spec.add_child(_spec_label)
+	var nxt := UI.pill_button("다음 사람 ▶", UI.TEAL)
+	nxt.focus_mode = Control.FOCUS_NONE
+	nxt.pressed.connect(func(): game.spectate_next())
+	_spec.add_child(nxt)
 
 	_bar = UI.hbox(8)
 	add_child(_bar)
@@ -125,20 +156,17 @@ func on_phase(p: String, d: int) -> void:
 			_banner.text = ""
 			_banner_sub.text = ""
 			_banner_t = 0.0
-		"day":
-			_banner.text = "%d일째 낮" % d
-			_banner_sub.text = "아이템을 찾고, 함께 다닐 사람을 정해요"
-			_banner.add_theme_color_override("font_color", UI.YELLOW)
-			Sfx.play("count_go", -6.0)
-		"night":
-			_banner.text = "%d일째 밤" % d
-			_banner_sub.text = "불이 꺼졌어요… 간식을 찾아요"
+		"evening":
+			_banner.text = "%d일째 저녁" % d
+			_banner_sub.text = "불이 꺼졌어요… 가구를 뒤져 간식을 찾아요"
 			_banner.add_theme_color_override("font_color", Color(0.6, 0.7, 1.0))
 			Sfx.play("whistle", -8.0, 0.6)
-		"morning":
-			_banner.text = "%d일째 아침" % d
-			_banner_sub.text = "회의실에 모였어요. 어젯밤 일을 이야기해요"
+		"day":
+			_banner.text = "%d일째 낮" % d
+			var outs: Array = game.out_names
+			_banner_sub.text = ("어젯밤 탈락: %s" % ", ".join(PackedStringArray(outs))) if not outs.is_empty() else "어젯밤엔 아무도 탈락하지 않았어요"
 			_banner.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
+			_banner_t = 5.0
 			Sfx.play("count_go", -6.0, 1.2)
 		"vote":
 			_banner.text = "투표"
@@ -171,12 +199,12 @@ func _process(delta: float) -> void:
 		_top.text = "역할 공개  %d" % secs
 	else:
 		_top.text = "%d일째 · %s · %d:%02d" % [int(game.day), String(game.PHASE_NAMES.get(p, p)), secs / 60, secs % 60]
-	var col: Color = {"day": UI.INK, "night": Color(0.1, 0.12, 0.3), "morning": Color(0.55, 0.32, 0.12), "vote": UI.RED}.get(p, UI.INK)
+	var col: Color = {"evening": Color(0.1, 0.12, 0.3), "day": Color(0.55, 0.32, 0.12), "vote": UI.RED}.get(p, UI.INK)
 	_top.add_theme_stylebox_override("normal", UI.box(col, 22, 22, UI.INK, 0, 4))
 	_top.reset_size()
 	_top.position = Vector2((scr.x - _top.size.x) * 0.5, 16)
 	# 남은 10초: 똑딱
-	if p in ["day", "night", "vote"] and secs <= 10 and secs != _last_tick and left > 0.0:
+	if p in ["evening", "vote"] and secs <= 10 and secs != _last_tick and left > 0.0:
 		_last_tick = secs
 		Sfx.play("count_tick", -10.0)
 	# 왼쪽 위: 내 편 · 지금 있는 곳
@@ -190,7 +218,8 @@ func _process(delta: float) -> void:
 		_role_chip.add_theme_stylebox_override("normal", UI.box(UI.YELLOW, 16, 14))
 	_role_chip.position = Vector2(20, 18)
 	if game.human:
-		_place.text = game.mansion.place_name(game.human.global_position)
+		var who: Node3D = game.spectating if game.human.dead and game.spectating else game.human
+		_place.text = game.mansion.place_name(who.global_position) + ("  (관전)" if game.human.dead else "")
 	_place.position = Vector2(20, 58)
 	# 오른쪽 위 메뉴
 	_bar.reset_size()
@@ -213,21 +242,51 @@ func _process(delta: float) -> void:
 			_role_title.text = "당신은 꼬마 좀비"
 			_role_title.add_theme_color_override("font_color", Color(0.2, 0.55, 0.25))
 			var al: Array = game.my_allies
-			_role_body.text = "밤마다 좀비 사탕으로 한 명씩 좀비로 만들어요.\n들키지 마세요!" \
+			_role_body.text = "저녁마다 좀비 사탕으로 한 명씩 좀비로 만들어요.\n들키지 마세요!" \
 					+ ("\n\n동료 좀비: %s" % ", ".join(PackedStringArray(al)) if not al.is_empty() else "\n\n이번 판 좀비는 당신 혼자예요")
 		else:
 			_role_title.text = "당신은 사람"
 			_role_title.add_theme_color_override("font_color", Color(0.75, 0.5, 0.05))
-			_role_body.text = "저택 어딘가에 꼬마 좀비가 숨어 있어요.\n밤마다 간식을 찾아 먹고, 아침엔 투표로 좀비를 찾아내요"
+			_role_body.text = "저택 어딘가에 꼬마 좀비가 숨어 있어요.\n저녁마다 가구를 뒤져 간식을 찾아 먹고, 낮엔 투표로 좀비를 찾아내요"
 		_role_card.reset_size()
 		_role_card.position = (scr - _role_card.size) * 0.5
 	# 아래: E 로 할 수 있는 것
 	var hint: String = game.interact_hint()
 	_hint.visible = hint != ""
 	if _hint.visible:
-		_hint.text = ("" if _touch else "E   ") + hint
+		_hint.text = hint if _touch else "클릭 · E   " + hint
 		_hint.reset_size()
 		_hint.position = Vector2((scr.x - _hint.size.x) * 0.5, scr.y - _hint.size.y - (150.0 if _touch else 60.0))
+	# 간식 현황 (저녁) — 오른쪽 위 메뉴 아래
+	var evening := p == "evening"
+	var alive: bool = game.human != null and not game.human.dead
+	_food.visible = evening
+	if evening:
+		_food.text = "간식 %d / %d   ·   나: %s" % [int(game.food_eaten), int(game.food_total), "먹었어요" if game.fed else ("관전 중" if not alive else "아직!")]
+		_food.reset_size()
+		_food.position = Vector2(scr.x - _food.size.x - 18, 64)
+	# 간식을 못 먹었는데 30초 남음: 경고 + 심장 소리
+	var hungry: bool = evening and alive and not game.fed and left < game.HUNGER_WARN and left > 0.0
+	_warn.visible = hungry
+	if hungry:
+		_warn.text = "간식을 못 먹으면 탈락해요!  %d" % secs
+		_warn.modulate.a = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.008)
+		_warn.reset_size()
+		_warn.position = Vector2((scr.x - _warn.size.x) * 0.5, 96)
+		_beat_t -= delta
+		if _beat_t <= 0.0:
+			_beat_t = 0.9 if left > 10.0 else 0.55
+			Sfx.play("bump", -2.0, 0.55)
+	# 가구 뒤지는 중
+	_progress.visible = int(game.searching) >= 0
+	if _progress.visible:
+		_progress.value = clampf(float(game.search_t) / game.SEARCH_SEC, 0.0, 1.0)
+		_progress.position = Vector2((scr.x - _progress.size.x) * 0.5, scr.y * 0.58)
+	# 관전
+	_spec.visible = game.human != null and game.human.dead and p != "end"
+	if _spec.visible:
+		_spec.reset_size()
+		_spec.position = Vector2((scr.x - _spec.size.x) * 0.5, scr.y - _spec.size.y - 26)
 	# 알림
 	_toast_t = maxf(_toast_t - delta, 0.0)
 	_toast.visible = _toast_t > 0.0

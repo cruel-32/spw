@@ -1,9 +1,12 @@
 extends PartyGame
-## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 1단계: 저택 · 역할 · 낮/밤/아침/투표 흐름 · 문 · 보이는 사람에게만 채팅
+## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 저택 · 역할 · 낮/저녁 흐름 · 한 버튼(문·가구·공격) · 간식 · 배고픔 탈락 · 관전
 ##
 ## 흐름 (서버가 정함, 모든 시각은 서버 시계)
-##   역할 공개 → [1일] 낮 90초 → 밤 180초 → [2일] 아침 회의 90초 → 투표 20초 → 낮 → 밤 … 최대 5일
-##   (간식·하트·좀비 사탕·투표·승패는 다음 단계에서. 지금은 5일째 밤이 끝나면 '사람 승' 으로 끝남)
+##   역할 공개 → [1일] 저녁 270초 → 저녁 끝 판정 → [2일] 낮(회의 90초 → 투표 20초) → 저녁 … 최대 5일
+##   낮 = 회의실에서 회의·투표 (원래 모습·이름). 저녁 = 어두운 저택에서 파밍·간식·전투 (이름 숨김)
+##   저녁이 시작되면 살아 있는 사람 수만큼 간식이 가구 안에 숨음 (방 하나에 하나). 가구를 뒤져 찾으면 바로 먹음 (하루 1개)
+##   저녁이 끝날 때 간식을 못 먹은 사람은 탈락 → 관전만 (채팅 못 함). 아침(낮)에 탈락자 이름만 알림
+## 한 버튼: 밀치기 키(왼쪽 클릭·E·터치 밀치기)를 누르면 — 앞에 가구가 있으면 뒤지기, 문이 있으면 열고 닫기, 아니면 밀치기
 ## 온라인: 서버가 규칙·문·역할·채팅 대상을 정하고, 내 캐릭터는 내 PC 가 움직여 위치를 보냄 (무궁화와 같은 방식)
 ##   역할은 본인에게만 보냄. 채팅은 서버가 '말한 사람이 보이는 사람'에게만 보냄 (밤엔 이름 없이)
 ## 개발용: 서버 환경 변수 SPW_MANOR_DOLLS=N → 가만히 서성이는 '테스트 인형' N개를 넣음 (게임 규칙상 봇 없음)
@@ -15,12 +18,16 @@ const Sync := preload("res://scripts/core/fighter_sync.gd")
 const Settings := preload("res://scripts/core/settings.gd")
 
 const MAX_DAYS := 5
-const PHASE_SEC := {"role": 6.0, "day": 90.0, "night": 180.0, "morning": 90.0, "vote": 20.0}
-const PHASE_FAST := {"role": 4.0, "day": 14.0, "night": 16.0, "morning": 10.0, "vote": 6.0}
-const PHASE_NAMES := {"role": "역할 공개", "day": "낮", "night": "밤", "morning": "아침 회의", "vote": "투표", "end": "끝"}
+const PHASE_SEC := {"role": 6.0, "evening": 270.0, "day": 90.0, "vote": 20.0}
+const PHASE_FAST := {"role": 4.0, "evening": 30.0, "day": 8.0, "vote": 5.0}
+const PHASE_NAMES := {"role": "역할 공개", "evening": "저녁", "day": "낮 · 회의", "vote": "낮 · 투표", "end": "끝"}
+const SEARCH_SEC := 1.0              ## 가구 뒤지는 시간 (그동안 못 움직임)
+const REACH := 1.6                   ## 가구 앞·문까지 손이 닿는 거리
+const HUNGER_WARN := 30.0
 const ZOMBIES := {6: 1, 7: 1, 8: 2, 9: 2, 10: 2, 11: 2, 12: 3}
 const MOVE_SPEED := 5.0
 const DOOR_REACH := 1.9
+const LOCKED_PHASES := ["role", "day", "vote"]       ## 회의실 자리에 앉아 못 움직임
 const CHAT_RANGE_DAY := 15.0
 const CHAT_RANGE_NIGHT := 7.0
 const MANSION_Y := 40.0
@@ -30,7 +37,7 @@ const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
 
 var mansion: Node3D
-var phase := ""                      ## role · day · night · morning · vote · end
+var phase := ""                      ## role · evening · day · vote · end
 var day := 0
 var phase_t0 := 0.0                  ## 서버 시각
 var phase_t1 := 0.0
@@ -38,7 +45,17 @@ var my_role := ""                    ## 이 PC 사람의 편: human / zombie (�
 var my_allies: Array = []            ## 좀비: 동료 이름
 var roles := {}                      ## (서버·오프라인) slot -> "human" / "zombie"
 var result_text := ""
-var night_k := 0.0                   ## 0 = 낮 조명, 1 = 밤 (부드럽게)
+var night_k := 0.0                   ## 0 = 낮 조명, 1 = 저녁 (부드럽게)
+var food_total := 0
+var food_eaten := 0
+var fed := false                     ## 이 PC 사람이 오늘 간식을 먹었나
+var out_names: Array = []            ## 지난 저녁에 탈락한 사람 (낮에 알림)
+var searching := -1                  ## 이 PC: 뒤지는 중인 가구 번호
+var search_t := 0.0
+var spectating: Fighter
+var _fed := {}                       ## (권한 쪽) slot -> true
+var _food := {}                      ## (권한 쪽) 가구 번호 -> true (간식 있음)
+var _food_n := 0
 
 var _slot_of_peer := {}
 var _loaded := {}
@@ -105,19 +122,9 @@ func _exit_tree() -> void:
 	_push_e_removed.clear()
 
 
-## E = 문·줍기·간식 (이 게임에서는 밀치기 키에서 E 를 뺀다)
+## 조작은 다른 게임과 같음: 밀치기 키(왼쪽 클릭·E) 하나로 문·가구·공격 (try_interact)
 func _setup_input() -> void:
-	if not InputMap.has_action(&"interact"):
-		InputMap.add_action(&"interact")
-		var ev := InputEventKey.new()
-		ev.physical_keycode = KEY_E
-		InputMap.action_add_event(&"interact", ev)
-	if InputMap.has_action(&"push"):
-		for ev in InputMap.action_get_events(&"push"):
-			var k := ev as InputEventKey
-			if k and (k.physical_keycode == KEY_E or k.keycode == KEY_E):
-				InputMap.action_erase_event(&"push", ev)
-				_push_e_removed.append(ev)
+	pass
 
 
 # ================================================================ 참가자
@@ -225,42 +232,115 @@ func _set_phase(p: String, d: int, now: float) -> void:
 	if is_server():
 		Net.set_room_day(room_id(), d)
 	match p:
-		"morning":
-			_seat_everyone()
 		"day":
-			pass
+			_seat_everyone()
+		"evening":
+			_start_evening()
 
 
 func _next_phase(now: float) -> void:
 	match phase:
 		"role":
-			_set_phase("day", 1, now)
-		"day":
-			_set_phase("night", day, now)
-		"night":
+			_set_phase("evening", 1, now)
+		"evening":
+			_resolve_evening()
+			if phase == "end":
+				return
 			if day >= MAX_DAYS:
-				_end("5일을 버텼어요 — 사람 승리!\n(간식·감염·투표는 다음 단계에서 붙어요)")
-			else:
-				_set_phase("morning", day + 1, now)
-		"morning":
+				_finish("human", "%d일을 버텼어요!" % MAX_DAYS)
+				return
+			_set_phase("day", day + 1, now)
+		"day":
 			_set_phase("vote", day, now)
 		"vote":
-			_set_phase("day", day, now)
+			_set_phase("evening", day, now)
 
 
-func _end(text: String) -> void:
-	_emit(["end", text])
+## 저녁 시작 (권한 쪽): 간식을 가구에 숨김 — 살아 있는 사람 수만큼, 방 하나에 하나
+func _start_evening() -> void:
+	_fed.clear()
+	_food.clear()
+	var alive := alive_fighters()
+	var by_room := {}
+	for c in mansion.containers:
+		var ri := int(c.room)
+		if ri < 0:
+			continue
+		if not by_room.has(ri):
+			by_room[ri] = []
+		by_room[ri].append(int(c.id))
+	var room_ids: Array = by_room.keys()
+	for i in range(room_ids.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var t = room_ids[i]
+		room_ids[i] = room_ids[j]
+		room_ids[j] = t
+	var n := mini(alive.size(), room_ids.size())
+	for k in n:
+		var list: Array = by_room[room_ids[k]]
+		_food[int(list[_rng.randi_range(0, list.size() - 1)])] = true
+	# 테스트 인형은 굶지 않음 (개발용)
+	for f in alive:
+		if is_doll(f):
+			_fed[f.slot] = true
+	_food_n = n
+	_emit(["food", _fed.size(), _food_n, false])
+	if is_server():
+		print("[manor] #%d %d일째 저녁: 간식 %d개" % [room_id(), day, _food.size()])
+
+
+## 저녁 끝 (권한 쪽): 간식 못 먹은 사람 탈락 → 승패
+func _resolve_evening() -> void:
+	var outs := []
+	for f in alive_fighters():
+		if not _fed.has(f.slot):
+			outs.append(f.slot)
+	_emit(["outs", outs])
+	_check_victory()
+
+
+func _eliminate(f: Fighter) -> void:
+	f.dead = true
+	f.visible = false
+	f.collision_layer = 0
+	f.velocity = Vector3.ZERO
+
+
+## 승패: 좀비가 다 없으면 사람 승, 좀비 수 ≥ 나머지면 좀비 승, 모두 탈락하면 무승부
+func _check_victory() -> void:
+	var z := 0
+	var h := 0
+	for f in alive_fighters():
+		if roles.get(f.slot, "") == "zombie":
+			z += 1
+		else:
+			h += 1
+	if z + h == 0:
+		_finish("draw", "모두 탈락했어요 — 무승부")
+	elif z == 0:
+		_finish("human", "꼬마 좀비가 모두 사라졌어요!")
+	elif z >= h:
+		_finish("zombie", "좀비가 저택을 차지했어요!")
+
+
+func _finish(side: String, why: String) -> void:
+	var zs := PackedStringArray()
+	for f in fighters:
+		if roles.get(f.slot, "") == "zombie":
+			zs.append(f.display_name)
+	var head: String = {"human": "사람 승리!", "zombie": "꼬마 좀비 승리!", "draw": "무승부"}.get(side, "")
+	_emit(["end", "%s\n%s\n\n꼬마 좀비: %s" % [head, why, ", ".join(zs)]])
 
 
 ## 아침: 살아 있는 사람을 회의 의자로 (내 캐릭터는 각자 PC 가 옮김)
 func _seat_everyone() -> void:
-	var k := 0
+	var k := -1
 	for f in fighters:
+		k += 1                                  # 의자 = 처음 자리 번호 (탈락자 자리는 비어 있음)
 		if f.dead:
 			continue
 		var pos: Vector3 = mansion.seat_pos(k) + Vector3(0, 0.25, 0)
 		var yaw: float = mansion.seat_yaw(k)
-		k += 1
 		if f.remote:
 			send_to_peer(f.peer_id, ["tp", pos, yaw])
 		else:
@@ -304,6 +384,12 @@ func _apply_authority(msg: Array) -> void:
 			phase_t1 = float(msg[4])
 		"door":
 			mansion.set_door(int(msg[1]), bool(msg[2]))
+		"food":
+			food_eaten = int(msg[1])
+			food_total = int(msg[2])
+		"outs":
+			for slot in msg[1]:
+				_eliminate(fighters[int(slot)])
 		"end":
 			phase = "end"
 			state = State.ENDED
@@ -313,7 +399,7 @@ func _apply_authority(msg: Array) -> void:
 
 ## 문 열기·닫기 요청 (권한 쪽에서 판정)
 func _try_door(f: Fighter, i: int) -> void:
-	if i < 0 or i >= mansion.doors.size() or f.dead or phase in ["role", "morning", "vote", "end", ""]:
+	if i < 0 or i >= mansion.doors.size() or f.dead or phase != "evening":
 		return
 	var dp: Vector3 = mansion.door_world_pos(i)
 	if f.global_position.distance_to(dp + Vector3(0, 0.5, 0)) > DOOR_REACH + 1.2:
@@ -354,11 +440,14 @@ func _phase_tick(now: float) -> void:
 
 ## 역할 공개·아침·투표 동안은 제자리 (자리에 앉아 있음)
 func _lock_movement() -> void:
-	if phase in ["role", "morning", "vote"]:
+	if phase in LOCKED_PHASES:
 		for f in fighters:
 			if not f.remote:
 				f.lock_timer = maxf(f.lock_timer, 0.15)
 				f.intent_jump = false
+	# 가구 뒤지는 동안 제자리
+	if searching >= 0 and human:
+		human.lock_timer = maxf(human.lock_timer, 0.1)
 
 
 ## 테스트 인형: 천천히 서성임 (게임에는 안 나옴)
@@ -381,37 +470,124 @@ func _process(delta: float) -> void:
 	if is_server():
 		return
 	mansion.animate_doors(delta)
-	# 조명: 밤이면 어둡게 (2초에 걸쳐)
-	var want := 1.0 if phase == "night" else 0.0
+	mansion.animate_containers(delta)
+	# 조명: 저녁이면 어둡게 (2초에 걸쳐)
+	var want := 1.0 if phase == "evening" else 0.0
 	night_k = move_toward(night_k, want, delta / 2.0)
 	_apply_lighting(night_k)
-	# E: 가까운 문
-	if human and not human.dead and Input.is_action_just_pressed(&"interact") and not Settings.popup_open \
-			and (chat_ui == null or not chat_ui.get("is_open")):
-		interact()
+	# 저녁엔 다른 사람 이름표를 숨김 (누군지 모르게)
+	for f in fighters:
+		if f.name_tag and f != human:
+			f.name_tag.visible = phase != "evening" and not f.dead
+	# 가구 뒤지기 (1초) — 다 뒤지면 서버에 알림
+	if searching >= 0:
+		search_t += delta
+		var cp: Vector3 = mansion.container_world_pos(searching)
+		if human == null or human.dead or human.is_stunned() or phase != "evening" \
+				or Vector2(human.global_position.x - cp.x, human.global_position.z - cp.z).length() > REACH + 0.6:
+			searching = -1
+		elif search_t >= SEARCH_SEC:
+			var c := searching
+			searching = -1
+			if is_client():
+				send_to_server(["search", c])
+			else:
+				_do_search(human, c)
+	_update_spectate()
 
 
-## E 키·터치 버튼: 가까운 문 열고 닫기
-func interact() -> void:
-	if human == null or human.dead:
-		return
-	var i: int = mansion.nearest_door(human.global_position, DOOR_REACH)
-	if i < 0:
-		return
+## 한 버튼 (Fighter 가 밀치기 키를 누른 순간 부름): 앞의 가구 → 뒤지기, 문 → 열고 닫기. 했으면 true (밀치기 안 함)
+func try_interact(f: Fighter) -> bool:
+	if f != human or f.dead or phase in ["role", "end", ""]:
+		return false
+	if phase in LOCKED_PHASES:
+		return true                     # 회의 중엔 아무것도 안 함 (밀치기도 없음)
+	var target := _interact_target()
+	if target.is_empty():
+		return false
+	if target.kind == "container":
+		if phase != "evening":
+			return false
+		searching = int(target.i)
+		search_t = 0.0
+		Sfx.play("pickup", -12.0, 0.8)
+		mansion.open_container(searching)
+		return true
 	if is_client():
-		send_to_server(["door", i])
+		send_to_server(["door", int(target.i)])
 	else:
-		_try_door(human, i)
+		_try_door(human, int(target.i))
+	return true
 
 
-## HUD: 지금 E 로 할 수 있는 것 (없으면 "")
+## 지금 버튼을 누르면 할 일: {kind: "container"/"door", i, name} (없으면 {})
+func _interact_target() -> Dictionary:
+	if human == null:
+		return {}
+	var p := human.global_position
+	var ci: int = mansion.nearest_container(p, REACH) if phase == "evening" else -1
+	var di: int = mansion.nearest_door(p, DOOR_REACH)
+	var cd := INF
+	var dd := INF
+	if ci >= 0:
+		cd = Vector2(p.x - mansion.container_world_pos(ci).x, p.z - mansion.container_world_pos(ci).z).length()
+	if di >= 0:
+		dd = Vector2(p.x - mansion.door_world_pos(di).x, p.z - mansion.door_world_pos(di).z).length()
+	if ci >= 0 and cd <= dd:
+		return {"kind": "container", "i": ci, "name": String(mansion.containers[ci].name)}
+	if di >= 0:
+		return {"kind": "door", "i": di, "name": "문 닫기" if bool(mansion.doors[di].open) else "문 열기"}
+	return {}
+
+
+## HUD: 지금 버튼으로 할 수 있는 것 (없으면 "")
 func interact_hint() -> String:
-	if human == null or human.dead or phase in ["role", "morning", "vote", "end", ""]:
+	if human == null or human.dead or phase in ["role", "day", "vote", "end", ""]:
 		return ""
-	var i: int = mansion.nearest_door(human.global_position, DOOR_REACH)
-	if i < 0:
+	if searching >= 0:
+		return "뒤지는 중…"
+	var t := _interact_target()
+	if t.is_empty():
 		return ""
-	return "문 닫기" if bool(mansion.doors[i].open) else "문 열기"
+	return ("%s 뒤지기" % t.name) if t.kind == "container" else String(t.name)
+
+
+## 권한 쪽: 가구를 다 뒤짐 → 간식이 있으면 (오늘 아직이면) 먹음
+func _do_search(f: Fighter, c: int) -> void:
+	if f.dead or phase != "evening" or c < 0 or c >= mansion.containers.size():
+		return
+	var cp: Vector3 = mansion.container_world_pos(c)
+	if f.global_position.distance_to(cp) > REACH + 1.5:
+		return
+	var result := "empty"
+	if _food.has(c):
+		if _fed.has(f.slot):
+			result = "full"
+		else:
+			_food.erase(c)
+			_fed[f.slot] = true
+			result = "food"
+	_emit_to(f, ["found", c, result])
+	_emit(["open", c])
+	if result == "food":
+		_emit(["food", _fed.size(), _food_n, true])
+
+
+## 탈락하면 관전: 살아 있는 사람을 따라 봄 (바꾸기 버튼)
+func _update_spectate() -> void:
+	if human == null or not human.dead:
+		return
+	if spectating == null or not is_instance_valid(spectating) or spectating.dead:
+		spectate_next()
+
+
+func spectate_next() -> void:
+	var alive := alive_fighters()
+	if alive.is_empty() or human == null:
+		return
+	var i := alive.find(spectating)
+	spectating = alive[(i + 1) % alive.size()]
+	human.set_spectate(spectating)
 
 
 func time_left() -> float:
@@ -502,6 +678,7 @@ func on_client_message(pid: int, msg: Array) -> void:
 			if _started and f:
 				send_to_peer(pid, ["ph", phase, day, phase_t0, phase_t1])
 				send_to_peer(pid, ["role", roles.get(f.slot, "human"), _allies_of(f)])
+				send_to_peer(pid, ["food", _fed.size(), _food_n, true])
 				for i in mansion.doors.size():
 					if bool(mansion.doors[i].open):
 						send_to_peer(pid, ["door", i, true])
@@ -511,6 +688,9 @@ func on_client_message(pid: int, msg: Array) -> void:
 		"door":
 			if f and msg.size() >= 2:
 				_try_door(f, int(msg[1]))
+		"search":
+			if f and msg.size() >= 2:
+				_do_search(f, int(msg[1]))
 		"push":
 			if f and msg.size() >= 4 and is_playing():
 				_server_receive_push(f, int(msg[1]), msg[2], float(msg[3]))
@@ -543,7 +723,7 @@ func _server_receive_state(f: Fighter, t: float, data: PackedFloat32Array) -> vo
 
 
 func _server_receive_push(a: Fighter, target_slot: int, impulse: Vector3, stun: float) -> void:
-	if a.dead or target_slot < 0 or target_slot >= fighters.size() or phase in ["role", "morning", "vote", "end"]:
+	if a.dead or target_slot < 0 or target_slot >= fighters.size() or phase != "evening":
 		return
 	var t := fighters[target_slot]
 	if t == a or t.dead:
@@ -556,7 +736,7 @@ func _server_receive_push(a: Fighter, target_slot: int, impulse: Vector3, stun: 
 
 ## 밀치기 (낮·밤 모두 밀리기만 — 하트는 다음 단계)
 func deliver_push(attacker: Fighter, target: Fighter, impulse: Vector3, stun: float) -> bool:
-	if phase in ["role", "morning", "vote", "end"]:
+	if phase != "evening":
 		return false
 	if is_client():
 		if target.dead or target.is_invulnerable():
@@ -583,8 +763,8 @@ func on_chat(pid: int, text: String) -> void:
 	if f.dead:
 		send_to_peer(pid, ["say_block", "탈락하면 채팅을 할 수 없어요"])
 		return
-	var everyone := phase in ["morning", "vote", "role", "end", ""]
-	var night := phase == "night"
+	var everyone := phase in ["day", "vote", "role", "end", ""]
+	var night := phase == "evening"
 	var nick := "누군가" if night else f.display_name
 	for o in fighters:
 		if o.peer_id == 0:
@@ -608,7 +788,7 @@ func can_see(a: Fighter, b: Fighter, max_d: float) -> bool:
 func bubble_visible(f: Node) -> bool:
 	if human == null or f == human or not (f is Fighter):
 		return true
-	return phase in ["morning", "vote", "role", "end"] or can_see(human, f, 40.0)
+	return phase in ["day", "vote", "role", "end"] or can_see(human, f, 40.0)
 
 
 ## 서버: 경기 중 나감 — 캐릭터는 그 자리에 남음 (봇이 이어받지 않음, 규칙대로 판정)
@@ -653,8 +833,10 @@ func on_server_message(msg: Array) -> void:
 			if not _started:
 				_started = true
 				state = State.PLAYING
-			if old != phase and hud:
-				hud.on_phase(phase, day)
+			if old != phase:
+				searching = -1
+				if hud:
+					hud.on_phase(phase, day)
 		"role":
 			my_role = String(msg[1])
 			my_allies = msg[2] if msg.size() > 2 and msg[2] is Array else []
@@ -686,6 +868,36 @@ func on_server_message(msg: Array) -> void:
 		"say":
 			if chat_ui and chat_ui.has_method(&"receive"):
 				chat_ui.receive(String(msg[2]), String(msg[3]), _fighter_at(int(msg[1])))
+		"food":
+			food_eaten = int(msg[1])
+			food_total = int(msg[2])
+			if not bool(msg[3]):
+				fed = false                    # 새 저녁: 다시 배고픔
+		"found":
+			var res := String(msg[2])
+			if res == "food":
+				fed = true
+				Sfx.play("pickup", -2.0)
+				if hud:
+					hud.toast("간식을 먹었어요! 오늘은 배불러요")
+			elif res == "full":
+				if hud:
+					hud.toast("간식이 있지만 오늘은 이미 먹었어요")
+			elif hud:
+				hud.toast("아무것도 없어요")
+		"open":
+			mansion.open_container(int(msg[1]))
+			if human and mansion.container_world_pos(int(msg[1])).distance_to(human.global_position) < 10.0:
+				Sfx.play("crate_break", -16.0, 1.6)
+		"outs":
+			out_names.clear()
+			for slot in msg[1]:
+				var of := _fighter_at(int(slot))
+				if of and not of.dead:
+					out_names.append(of.display_name)
+					_eliminate(of)
+					if of == human and hud:
+						hud.toast("배가 고파 잠들었어요… 이제 관전만 할 수 있어요")
 		"say_block":
 			if hud:
 				hud.toast(String(msg[1]))
