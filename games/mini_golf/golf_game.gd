@@ -109,6 +109,8 @@ func _ready() -> void:
 	if is_server():
 		return
 	_build_scenery()
+	if not Fighter.touch_device():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED      # 다른 게임처럼 처음부터 마우스로 시점 (웹은 첫 클릭 때 가둬짐)
 	_cam = Camera3D.new()
 	_cam.fov = 62.0
 	_cam.far = 700.0
@@ -861,16 +863,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	super._unhandled_input(event)
 	if me < 0 or state == State.ENDED:
 		return
+	# 시점: 다른 게임과 같이 마우스를 화면에 가둔 채 움직이면 돎 (커서 숨김). 왼쪽 클릭 = 다시 가두기, Esc = 풀기
+	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var mm := event as InputEventMouseMotion
-	if mm and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)):
-		_orbit(mm.relative * Settings.mouse_sensitivity() * 1.4)
+	if mm and captured and not Fighter.touch_device():
+		_orbit(mm.relative * Settings.mouse_sensitivity())
 	var mb := event as InputEventMouseButton
 	if mb and mb.device != InputEvent.DEVICE_ID_EMULATION:      # 터치로 흉내 낸 마우스 누름은 무시 (치기는 화면 버튼으로)
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
-				begin_charge()
-			else:
-				release_charge()
+			if mb.pressed and not captured and not Fighter.touch_device() and not Settings.popup_open:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+				get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_zoom = clampf(_zoom - 0.6, 3.5, 14.0)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
@@ -890,6 +893,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif k.pressed and (k.keycode == KEY_Q or k.keycode == KEY_ESCAPE):
 			charging = false
 			charge = 0.0
+			if k.keycode == KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 var _zoom := 6.5
