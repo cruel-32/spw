@@ -35,6 +35,9 @@ var _spec_label: Label
 var _hit_t := 0.0
 var _down_label: Label
 var _aim_tip: Label
+var _candy_btn: Button              ## 회복 사탕 (터치: 누르면 앞 사람에게 · 앞에 없으면 나에게)
+var _zc_btn: Button                 ## 좀비 사탕 (좀비만)
+var _zombie_t := -1.0               ## 잠복 → 좀비 알림을 띄울 때까지 (저녁 배너 뒤에)
 var _ov: Control                    ## 하트·조준점을 그리는 맨 위 층 (밤 가장자리 어둠보다 위)
 
 
@@ -94,10 +97,22 @@ void fragment() {
 
 	_hint = UI.yellow_button("")
 	_hint.focus_mode = Control.FOCUS_NONE
-	_hint.button_down.connect(func():
-		game.hint_held = true
-		game.try_interact(game.human))
-	_hint.button_up.connect(func(): game.hint_held = false)
+	_hint.pressed.connect(func():
+		if _hint.text.begins_with("회복 사탕") or _hint.text.begins_with("F  "):
+			game.use_candy("heal", false)
+		else:
+			game.try_interact(game.human))
+	_candy_btn = UI.plain_button("")
+	_candy_btn.focus_mode = Control.FOCUS_NONE
+	_candy_btn.add_theme_font_size_override("font_size", 16)
+	_candy_btn.pressed.connect(func(): game.use_candy("heal", false))
+	add_child(_candy_btn)
+	_zc_btn = UI.plain_button("")
+	_zc_btn.focus_mode = Control.FOCUS_NONE
+	_zc_btn.add_theme_font_size_override("font_size", 16)
+	_zc_btn.add_theme_stylebox_override("normal", UI.box(Color(0.3, 0.55, 0.28), 14, 12))
+	_zc_btn.pressed.connect(func(): game.use_candy("zombie", false))
+	add_child(_zc_btn)
 	_hint.visible = false
 	add_child(_hint)
 
@@ -210,6 +225,11 @@ func flash_hit() -> void:
 	_hit_t = 0.45
 
 
+## 잠복 좀비였던 내가 이번 저녁부터 좀비 (저녁 배너가 지나간 뒤 크게)
+func became_zombie() -> void:
+	_zombie_t = 2.8
+
+
 func toast(text: String) -> void:
 	_toast.text = text
 	_toast_t = 2.5
@@ -286,9 +306,36 @@ func _process(delta: float) -> void:
 	var hint: String = game.interact_hint()
 	_hint.visible = hint != ""
 	if _hint.visible:
-		_hint.text = hint if _touch else "클릭 · E   " + hint
+		if hint.ends_with("중…"):
+			_hint.text = hint
+		elif hint.begins_with("F  "):
+			_hint.text = hint.substr(3) if _touch else hint
+		else:
+			_hint.text = hint if _touch else "클릭 · E   " + hint
 		_hint.reset_size()
 		_hint.position = Vector2((scr.x - _hint.size.x) * 0.5, scr.y - _hint.size.y - (150.0 if _touch else 60.0))
+	# 사탕 (하트 아래)
+	var me_ok: bool = game.human != null and not game.human.dead and p in ["evening", "day", "vote"]
+	_candy_btn.visible = me_ok
+	if me_ok:
+		_candy_btn.text = ("회복 사탕 ×%d" % int(game.candies)) + ("" if _touch else "   F 앞 사람 · R 나")
+		_candy_btn.modulate.a = 1.0 if int(game.candies) > 0 else 0.55
+		_candy_btn.reset_size()
+		_candy_btn.position = Vector2(20, 126)
+	_zc_btn.visible = me_ok and game.my_role == "zombie" and bool(game.zcandy)
+	if _zc_btn.visible:
+		_zc_btn.text = "좀비 사탕" + ("" if _touch else "   Z (동료에게 주기도)")
+		_zc_btn.reset_size()
+		_zc_btn.position = Vector2(20, 126 + _candy_btn.size.y + 8)
+	if _zombie_t >= 0.0:
+		_zombie_t -= delta
+		if _zombie_t < 0.0:
+			_banner.text = "넌 이제 꼬마 좀비야!"
+			_banner.add_theme_color_override("font_color", Color(0.5, 0.95, 0.45))
+			var al: Array = game.my_allies
+			_banner_sub.text = ("동료: %s" % ", ".join(PackedStringArray(al))) if not al.is_empty() else "이제 좀비 편이에요"
+			_banner_t = 4.5
+			Sfx.play("bump", -2.0, 0.6)
 	# 간식 현황 (저녁) — 오른쪽 위 메뉴 아래
 	var evening := p == "evening"
 	var alive: bool = game.human != null and not game.human.dead

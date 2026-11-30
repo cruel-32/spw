@@ -3,7 +3,8 @@ extends RefCounted
 ## - 길찾기: 저택 충돌 모양으로 구운 길찾기 그물(NavigationServer3D) 위의 경로를 따라감. 앞에 닫힌 문이 있으면 엶
 ## - 저녁: 간식을 못 먹었으면 가까운 안 뒤진 가구부터 뒤짐 → 먹었으면 돌아다님
 ##   좀비 봇: 보이는 사람(좀비 편 아닌)을 쫓아가 솜뭉치를 던짐 (시간이 모자라면 간식 먼저)
-##   사람 봇: 나를 맞힌 상대가 보이면 되받아 던짐, 먹은 뒤엔 근처에 기절한 사람을 일으킴
+##   사람 봇: 나를 맞힌 상대가 보이면 되받아 던짐, 회복 사탕이 있으면 근처 기절한 사람에게 먹이거나 스스로 먹음
+##   좀비 봇: 좀비 사탕을 가지면 기절한 사람에게 먹임 (0.5초), 회복 사탕은 기절한 동료에게
 ## - 기절: 가까운 사람 쪽으로 엉금엉금
 
 const SIGHT := 13.0
@@ -17,12 +18,14 @@ var path := PackedVector3Array()
 var path_i := 0
 var goal := Vector3.ZERO
 var has_goal := false
-var task := ""                 ## food · wander · fight · revive · help
+var task := ""                 ## food · wander · fight · feed · help
 var goal_c := -1               ## 뒤지러 가는 가구
 var searched := {}             ## 이번 저녁에 뒤진 가구
 var search_t := -1.0
-var revive_slot := -1
-var revive_t := -1.0
+var feed_slot := -1
+var feed_kind := ""
+var feed_t := -1.0
+var feed_down := false
 var target: Fighter
 var grudge := {}               ## slot -> 맞은 시각
 var _think := 0.0
@@ -72,20 +75,28 @@ func tick(delta: float) -> void:
 			task = ""
 			has_goal = false
 		return
-	# 일으키는 중 (4초 제자리)
-	if revive_t >= 0.0:
+	# 사탕 먹이는 중 (기절한 상대 0.5초 · 멀쩡하면 3초, 제자리)
+	if feed_t >= 0.0:
 		f.intent_move = Vector3.ZERO
-		var tf: Fighter = game._fighter_at(revive_slot)
-		if tf == null or not tf.downed or tf.dead or f.downed or tf.global_position.distance_to(f.global_position) > game.REVIVE_REACH + 0.6:
-			revive_t = -1.0
-			task = ""
+		f.feeding = true
+		var tf: Fighter = game._fighter_at(feed_slot)
+		if tf == null or tf.dead or f.downed or (tf != f and tf.global_position.distance_to(f.global_position) > game.FEED_REACH + 0.5):
+			_end_feed()
 			return
-		revive_t += delta
-		if revive_t >= game.REVIVE_SEC:
-			game._do_revive(f, revive_slot)
-			revive_t = -1.0
-			task = ""
+		if tf != f:
+			var to := tf.global_position - f.global_position
+			f.intent_face = Vector3(to.x, 0, to.z).normalized()
+			if tf.downed != feed_down:
+				feed_down = tf.downed
+				feed_t = 0.0
+				game._on_feed_msg(f, ["feed0", feed_kind, feed_slot])
+		feed_t += delta
+		var need: float = game.FEED_DOWNED if (tf != f and tf.downed) else game.FEED_AWAKE
+		if feed_t >= need:
+			game._on_feed_msg(f, ["feed", feed_kind, feed_slot])
+			_end_feed()
 		return
+	f.feeding = false
 	_think -= delta
 	if _think <= 0.0:
 		_think = THINK_SEC + rng.randf() * 0.15
@@ -98,7 +109,8 @@ func _reset() -> void:
 	has_goal = false
 	path = PackedVector3Array()
 	search_t = -1.0
-	revive_t = -1.0
+	feed_t = -1.0
+	f.feeding = false
 	target = null
 	f.intent_move = Vector3.ZERO
 
@@ -145,13 +157,29 @@ func _decide() -> void:
 		target = foe
 		return
 	target = null
-	# 사람 봇: 먹은 뒤 기절한 사람 일으키기
-	if not zombie and not hungry:
-		var dn := _nearest(func(o): return o.downed, 10.0, true)
+	# 사탕: 좀비 사탕 → 기절한 사람 / 회복 사탕 → (사람 봇) 기절한 누구나·(좀비 봇) 기절한 동료 / 하트 2 이하면 스스로
+	var has_zc: bool = game._zc_holder == f.slot
+	var n_candy := int(game._candy.get(f.slot, 0))
+	if zombie and has_zc:
+		var v := _nearest(func(o): return o.downed and String(game.roles.get(o.slot, "")) == "human", 12.0, true)
+		if v:
+			_start_go_feed("zombie", v)
+			return
+	if n_candy > 0:
+		if int(game._hearts.get(f.slot, 5)) <= 2:
+			feed_kind = "heal"
+			feed_slot = f.slot
+			feed_down = false
+			feed_t = 0.0
+			game._on_feed_msg(f, ["feed0", "heal", f.slot])
+			return
+		var dn: Fighter
+		if zombie:
+			dn = _nearest(func(o): return o.downed and String(game.roles.get(o.slot, "")) == "zombie", 10.0, true)
+		elif not hungry:
+			dn = _nearest(func(o): return o.downed, 10.0, true)
 		if dn:
-			task = "revive"
-			revive_slot = dn.slot
-			_go(dn.global_position)
+			_start_go_feed("heal", dn)
 			return
 	if hungry:
 		if task == "food" and goal_c >= 0 and not searched.has(goal_c):
@@ -240,15 +268,18 @@ func _act(delta: float) -> void:
 				game.bot_throw(f, tp + Vector3(0, 1.0, 0) + Vector3(lead.x, 0, lead.z), deg_to_rad(4.0 + d * 0.5))
 			_avoid_stuck(delta)
 			return
-		"revive":
-			var tf: Fighter = game._fighter_at(revive_slot)
-			if tf == null or not tf.downed:
+		"feed":
+			var tf: Fighter = game._fighter_at(feed_slot)
+			if tf == null or tf.dead or not tf.downed:
 				task = ""
 				return
-			if me.distance_to(tf.global_position) < game.REVIVE_REACH - 0.2:
-				revive_t = 0.0
+			if me.distance_to(tf.global_position) < game.FEED_REACH - 0.25:
+				feed_t = 0.0
+				feed_down = tf.downed
 				f.intent_move = Vector3.ZERO
+				game._on_feed_msg(f, ["feed0", feed_kind, feed_slot])
 				return
+			_go(tf.global_position)
 		"food":
 			if goal_c >= 0:
 				var cp: Vector3 = game.mansion.container_world_pos(goal_c)
@@ -262,6 +293,19 @@ func _act(delta: float) -> void:
 		return
 	_follow(delta)
 	_avoid_stuck(delta)
+
+
+func _start_go_feed(kind: String, t: Fighter) -> void:
+	task = "feed"
+	feed_kind = kind
+	feed_slot = t.slot
+	_go(t.global_position)
+
+
+func _end_feed() -> void:
+	feed_t = -1.0
+	f.feeding = false
+	task = ""
 
 
 ## goal 로 가는 경로를 (가끔) 새로 구함

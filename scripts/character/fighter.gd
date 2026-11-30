@@ -118,6 +118,7 @@ var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번�
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
+var feeding := false                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
 var _aim_k := 0.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
@@ -1743,6 +1744,16 @@ func _animate(delta: float) -> void:
         head_x = -0.9
         s = cr * 0.4
         k = maxf(k, clampf(delta * 8.0, 0.0, 1.0))
+    elif feeding and not is_stunned():
+        la = 1.25
+        ra = 1.25
+        el = 0.6
+        er = 0.6
+        arm_spread = 0.15
+        bend = 0.25
+        lean = -0.1
+        head_x = 0.25
+        k = maxf(k, clampf(delta * 12.0, 0.0, 1.0))
     elif aiming and push_anim <= 0.0 and not is_stunned():
         # 조준: 던질 손(오른손)을 머리 뒤로 들고, 왼손은 앞으로 뻗어 겨냥
         la = 1.45

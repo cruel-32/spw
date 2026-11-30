@@ -1,12 +1,12 @@
 extends PartyGame
-## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 저택 · 역할 · 낮/저녁 흐름 · 행동 버튼(문·가구·일으키기) · 조준 던지기 · 하트·기절 · 간식 · 혼자 연습 봇 · 배고픔 탈락 · 관전
+## 깜깜 저택 (기획: 프로젝트 문서 깜깜저택_기획.md) — 저택 · 역할 · 낮/저녁 흐름 · 행동 버튼(문·가구) · 조준 던지기 · 하트·기절 · 회복 사탕·좀비 사탕·잠복 · 간식 · 혼자 연습 봇 · 배고픔 탈락 · 관전
 ##
 ## 흐름 (서버가 정함, 모든 시각은 서버 시계)
 ##   역할 공개 → [1일] 저녁 270초 → 저녁 끝 판정 → [2일] 낮(회의 90초 → 투표 20초) → 저녁 … 최대 5일
 ##   낮 = 회의실에서 회의·투표 (원래 모습·이름). 저녁 = 어두운 저택에서 파밍·간식·전투 (이름 숨김)
 ##   저녁이 시작되면 살아 있는 사람 수만큼 간식이 가구 안에 숨음 (방 하나에 하나). 가구를 뒤져 찾으면 바로 먹음 (하루 1개)
 ##   저녁이 끝날 때 간식을 못 먹은 사람은 탈락 → 관전만 (채팅 못 함). 아침(낮)에 탈락자 이름만 알림
-## 행동 버튼: 밀치기 키(왼쪽 클릭·E·터치)를 누르면 — 기절한 사람 일으키기, 가구 뒤지기, 문 열고 닫기 (밀치기 없음)
+## 행동 버튼: 밀치기 키(왼쪽 클릭·E·터치)를 누르면 — 가구 뒤지기, 문 열고 닫기 (밀치기 없음). 사탕은 F·R·Z
 ## 공격: 오른쪽 클릭을 누른 채 조준(터치: 조준 버튼) → 왼쪽 클릭으로 솜뭉치 던지기
 ## 온라인: 서버가 규칙·문·역할·채팅 대상을 정하고, 내 캐릭터는 내 PC 가 움직여 위치를 보냄 (무궁화와 같은 방식)
 ##   역할은 본인에게만 보냄. 채팅은 서버가 '말한 사람이 보이는 사람'에게만 보냄 (밤엔 이름 없이)
@@ -35,13 +35,18 @@ const CHAT_RANGE_NIGHT := 7.0
 const MANSION_Y := 40.0
 
 # 던지기 (조준 모드에서 왼쪽 클릭): 베개 솜뭉치. 맞으면 하트 1
-const HEARTS := 3
+const HEARTS := 5
 const THROW_CD := 0.8
 const PROJ_SPEED := 19.0
 const PROJ_GRAV := 7.0
 const PROJ_LIFE := 1.6
-const REVIVE_SEC := 4.0              ## 기절한 사람 일으키기 (버튼을 누른 채)
-const REVIVE_REACH := 1.6
+# 사탕 (원안 '치료제'·'감염자의 피'): 겉모습·소리·시간·회복량이 똑같음. 쓰는 사람만 구별
+const FEED_DOWNED := 0.5             ## 기절한 사람에게 먹이기
+const FEED_AWAKE := 3.0              ## 멀쩡한 사람(나 포함)에게 먹이기
+const FEED_REACH := 1.6              ## 먹이는 거리 (캐릭터끼리 0.8m 보다 가까이 못 붙어서 원안 1m 보다 조금 넓게)
+const CANDY_HEAL := 2
+const BAG := 2                       ## 회복 사탕 최대 개수 (가방 2칸)
+const CANDY_RATE := 0.65             ## 저녁마다 회복 사탕 목표 수 = ceil(살아 있는 수 × 0.65) — 모자란 만큼만 가구에 숨김
 const DOWNED_SPEED := 1.2
 const AIM_ASSIST_DEG := 7.0          ## 터치: 조준점 가까이(이 각도 안) 보이는 상대 쪽으로 살짝 보정
 const BOT_COUNT := 7                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
@@ -86,9 +91,13 @@ var _my_light: OmniLight3D
 var _push_e_removed: Array = []
 var hud: Control
 var hearts := HEARTS                 ## 이 PC 사람의 하트
-var reviving := -1                   ## 이 PC: 일으키는 중인 사람 slot
-var revive_t := 0.0
-var hint_held := false               ## 터치: 아래 안내 버튼을 누르고 있음 (일으키기)
+var candies := 0                     ## 이 PC: 가진 회복 사탕
+var zcandy := false                  ## 이 PC: 좀비 사탕을 가짐 (좀비만)
+var feeding := {}                    ## 이 PC: 먹이는 중 {kind: "heal"/"zombie", slot, t, need, downed, h0}
+var _candy := {}                     ## (권한 쪽) slot -> 회복 사탕 수
+var _candy_in := {}                  ## (권한 쪽) 회복 사탕이 숨은 가구 (안 찾으면 다음 저녁에도 그대로)
+var _zc_holder := -1                 ## (권한 쪽) 오늘 좀비 사탕을 가진 좀비 slot
+var _feed_start := {}                ## (권한 쪽) slot -> {kind, slot, t} 먹이기 시작 기록
 var touch_aim_button := true         ## TouchControls: 조준 버튼 보이기
 var touch_push_label := "행동"
 var _hearts := {}                    ## (권한 쪽) slot -> 하트
@@ -324,6 +333,10 @@ func _next_phase(now: float) -> void:
 
 ## 저녁 시작 (권한 쪽): 간식을 가구에 숨김 — 살아 있는 사람 수만큼, 방 하나에 하나
 func _start_evening() -> void:
+	_activate_latents()
+	_check_victory()
+	if phase == "end":
+		return
 	_fed.clear()
 	_food.clear()
 	var alive := alive_fighters()
@@ -351,6 +364,7 @@ func _start_evening() -> void:
 			_fed[f.slot] = true
 	_food_n = n
 	_emit(["food", _fed.size(), _food_n, false])
+	_stock_candies()
 	if is_server():
 		print("[manor] #%d %d일째 저녁: 간식 %d개" % [room_id(), day, _food.size()])
 
@@ -362,6 +376,13 @@ func _resolve_evening() -> void:
 		# 간식을 못 먹었거나, 좀비가 기절한 채로 저녁이 끝나면 탈락
 		if not _fed.has(f.slot) or (f.downed and roles.get(f.slot, "") == "zombie"):
 			outs.append(f.slot)
+	# 안 쓴 좀비 사탕은 저녁이 끝나면 사라짐
+	var zh := _fighter_at(_zc_holder)
+	_zc_holder = -1
+	_send_inv(zh)
+	_feed_start.clear()
+	for slot in outs:
+		_candy.erase(int(slot))
 	_emit(["outs", outs])
 	_check_victory()
 
@@ -379,14 +400,17 @@ func _eliminate(f: Fighter) -> void:
 func _check_victory() -> void:
 	var z := 0
 	var h := 0
+	var latent := 0
 	for f in alive_fighters():
 		if roles.get(f.slot, "") == "zombie":
 			z += 1
 		else:
-			h += 1
+			h += 1                                  # 잠복 좀비는 아직 사람으로 셈
+			if roles.get(f.slot, "") == "latent":
+				latent += 1
 	if z + h == 0:
 		_finish("draw", "모두 탈락했어요 — 무승부")
-	elif z == 0:
+	elif z == 0 and latent == 0:
 		_finish("human", "꼬마 좀비가 모두 사라졌어요!")
 	elif z >= h:
 		_finish("zombie", "좀비가 저택을 차지했어요!")
@@ -397,6 +421,8 @@ func _finish(side: String, why: String) -> void:
 	for f in fighters:
 		if roles.get(f.slot, "") == "zombie":
 			zs.append(f.display_name)
+		elif roles.get(f.slot, "") == "latent":
+			zs.append(f.display_name + "(잠복)")
 	var head: String = {"human": "사람 승리!", "zombie": "꼬마 좀비 승리!", "draw": "무승부"}.get(side, "")
 	_emit(["end", "%s\n%s\n\n꼬마 좀비: %s" % [head, why, ", ".join(zs)]])
 
@@ -523,7 +549,7 @@ func _lock_movement() -> void:
 				f.lock_timer = maxf(f.lock_timer, 0.15)
 				f.intent_jump = false
 	# 가구 뒤지는 동안·일으키는 동안 제자리
-	if (searching >= 0 or reviving >= 0) and human:
+	if searching >= 0 and human:
 		human.lock_timer = maxf(human.lock_timer, 0.1)
 	# 기절: 점프 못 함
 	for f in fighters:
@@ -574,33 +600,19 @@ func _process(delta: float) -> void:
 				send_to_server(["search", c])
 			else:
 				_do_search(human, c)
-	# 일으키기 (버튼을 누른 채 4초)
-	if reviving >= 0:
-		var tf := _fighter_at(reviving)
-		var held := human != null and (human.intent_charge or hint_held)
-		if human == null or human.dead or human.downed or tf == null or tf.dead or not tf.downed or phase != "evening" \
-				or not held or human.global_position.distance_to(tf.global_position) > REVIVE_REACH + 0.6:
-			reviving = -1
-		else:
-			revive_t += delta
-			if revive_t >= REVIVE_SEC:
-				var slot := reviving
-				reviving = -1
-				if is_client():
-					send_to_server(["revive", slot])
-				else:
-					_do_revive(human, slot)
+	_update_feeding(delta)
 	if human:
 		human.aim_enabled = phase == "evening" and not human.dead
 		if not human.aim_enabled:
 			human.touch_aim = false
-		touch_push_label = "던지기" if human.aiming else ("일으키기" if reviving >= 0 else "행동")
+		touch_push_label = "던지기" if human.aiming else "행동"
+		human.feeding = not feeding.is_empty()
 	_update_spectate()
 
 
 ## 한 버튼 (Fighter 가 밀치기 키 = 왼쪽 클릭·E 를 누른 순간 부름). 밀치기는 없음 — 늘 true
 ##   조준 중(오른쪽 클릭을 누른 채 · 터치는 조준 버튼) → 솜뭉치 던지기
-##   아니면 앞의 기절한 사람 → 일으키기(누른 채), 가구 → 뒤지기, 문 → 열고 닫기
+##   아니면 가구 → 뒤지기, 문 → 열고 닫기
 func try_interact(f: Fighter) -> bool:
 	if f != human:
 		return true
@@ -613,10 +625,6 @@ func try_interact(f: Fighter) -> bool:
 	if target.is_empty():
 		return true
 	match String(target.kind):
-		"revive":
-			reviving = int(target.i)
-			revive_t = 0.0
-			Sfx.play("pickup", -14.0, 0.6)
 		"container":
 			searching = int(target.i)
 			search_t = 0.0
@@ -630,22 +638,11 @@ func try_interact(f: Fighter) -> bool:
 	return true
 
 
-## 지금 버튼을 누르면 할 일: {kind: "revive"/"container"/"door", i, name} (없으면 {})
+## 지금 버튼을 누르면 할 일: {kind: "container"/"door", i, name} (없으면 {})
 func _interact_target() -> Dictionary:
 	if human == null:
 		return {}
 	var p := human.global_position
-	if phase == "evening" and not human.downed:
-		var best: Fighter = null
-		var bd := REVIVE_REACH
-		for o in fighters:
-			if o != human and o.downed and not o.dead:
-				var d := o.global_position.distance_to(p)
-				if d < bd:
-					bd = d
-					best = o
-		if best:
-			return {"kind": "revive", "i": best.slot, "name": "일으키기 (누른 채)"}
 	var ci: int = mansion.nearest_container(p, REACH) if phase == "evening" and not human.downed else -1
 	var di: int = mansion.nearest_door(p, DOOR_REACH)
 	var cd := INF
@@ -669,8 +666,11 @@ func interact_hint() -> String:
 		return ""
 	if searching >= 0:
 		return "뒤지는 중…"
-	if reviving >= 0:
-		return "일으키는 중…"
+	if not feeding.is_empty():
+		return "사탕 먹이는 중…" if int(feeding.slot) != human.slot else "사탕 먹는 중…"
+	var ft := _feed_target(false)
+	if ft and ft.downed and candies > 0:
+		return "F  회복 사탕 먹이기 (기절한 사람)"
 	var t := _interact_target()
 	if t.is_empty():
 		return ""
@@ -681,8 +681,8 @@ func interact_hint() -> String:
 func progress_ratio() -> float:
 	if searching >= 0:
 		return clampf(search_t / SEARCH_SEC, 0.0, 1.0)
-	if reviving >= 0:
-		return clampf(revive_t / REVIVE_SEC, 0.0, 1.0)
+	if not feeding.is_empty():
+		return clampf(float(feeding.t) / float(feeding.need), 0.0, 1.0)
 	return -1.0
 
 
@@ -911,23 +911,242 @@ func _apply_down(f: Fighter, on: bool) -> void:
 		if on:
 			hearts = 0
 			searching = -1
-			reviving = -1
+			feeding = {}
 		if hud:
 			hud.toast("기절했어요! 엉금엉금 기어서 도움을 받아요" if on else "다시 일어났어요!")
 	elif on and human and not is_server() and f.global_position.distance_to(human.global_position) < 12.0:
 		Sfx.play("bump", -6.0, 0.7)
 
 
-## 권한 쪽: 일으키기 완료 → 하트 1로 일어남
-func _do_revive(f: Fighter, slot: int) -> void:
+# ================================================================ 사탕 (회복 사탕 · 좀비 사탕)
+## 이 PC: F = 앞 사람에게 회복 사탕 (앞에 없으면 나에게), R = 나에게, Z = 좀비 사탕 (좀비 동료면 넘겨주기·받기)
+func _unhandled_input(event: InputEvent) -> void:
+	if human == null or Settings.popup_open:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match (event as InputEventKey).physical_keycode:
+			KEY_F:
+				use_candy("heal", false)
+			KEY_R:
+				use_candy("heal", true)
+			KEY_Z:
+				use_candy("zombie", false)
+
+
+## 앞(FEED_REACH 안, 앞쪽)의 사람. downed_first 면 기절한 사람 먼저
+func _feed_target(any_dir: bool) -> Fighter:
+	if human == null:
+		return null
+	var p := human.global_position
+	var fw := human.facing()
+	var best: Fighter = null
+	var bd := FEED_REACH
+	for o in fighters:
+		if o == human or o.dead:
+			continue
+		var to := o.global_position - p
+		var d := Vector2(to.x, to.z).length()
+		if d > FEED_REACH or absf(to.y) > 1.2:
+			continue
+		if not any_dir and not o.downed and Vector2(to.x, to.z).normalized().dot(Vector2(fw.x, fw.z).normalized()) < 0.3:
+			continue
+		var score := d - (1.0 if o.downed else 0.0)
+		if score < bd:
+			bd = score
+			best = o
+	return best
+
+
+## 사탕 쓰기 시작 (터치 버튼도 이걸 부름)
+func use_candy(kind: String, to_self: bool) -> void:
+	if human == null or human.dead or human.downed or phase != "evening" or not feeding.is_empty() or searching >= 0:
+		return
+	var t: Fighter = human if to_self else _feed_target(false)
+	if kind == "zombie":
+		if my_role != "zombie":
+			return
+		var ally: Fighter = t if t != human else null
+		if ally and my_allies.has(ally.display_name):
+			# 좀비끼리 좀비 사탕 넘겨주기·(기절한 동료에게서) 받기
+			if zcandy or ally.downed:
+				_send_or_do(["zgive", ally.slot])
+			return
+		if not zcandy:
+			if hud:
+				hud.toast("좀비 사탕이 없어요")
+			return
+		if t == null or t == human:
+			if hud:
+				hud.toast("가까이에 먹일 사람이 없어요")
+			return
+	else:
+		if candies <= 0:
+			if hud:
+				hud.toast("회복 사탕이 없어요 (가구를 뒤져 찾아요)")
+			return
+		if t == null:
+			t = human
+		if t == human and hearts >= HEARTS:
+			if hud:
+				hud.toast("하트가 다 차 있어요")
+			return
+	var need := FEED_AWAKE if (t == human or not t.downed) else FEED_DOWNED
+	feeding = {"kind": kind, "slot": t.slot, "t": 0.0, "need": need, "downed": t.downed, "h0": hearts}
+	_send_or_do(["feed0", kind, t.slot])
+	Sfx.play("pickup", -14.0, 0.7)
+
+
+func _send_or_do(msg: Array) -> void:
+	if is_client():
+		send_to_server(msg)
+	elif human:
+		_on_feed_msg(human, msg)
+
+
+## 이 PC: 먹이는 중 — 움직이거나 맞거나 상대가 멀어지면 취소, 상대가 기절·회복하면 처음부터
+func _update_feeding(delta: float) -> void:
+	if feeding.is_empty():
+		return
+	var t := _fighter_at(int(feeding.slot))
+	var cancel := human == null or human.dead or human.downed or phase != "evening" or t == null or t.dead \
+			or human.intent_move.length() > 0.2 or human.intent_jump or hearts < int(feeding.h0)
+	if not cancel and t != human and human.global_position.distance_to(t.global_position) > FEED_REACH + 0.5:
+		cancel = true
+	if cancel:
+		feeding = {}
+		return
+	if t != human and t.downed != bool(feeding.downed):
+		feeding.downed = t.downed
+		feeding.need = FEED_DOWNED if t.downed else FEED_AWAKE
+		feeding.t = 0.0
+		_send_or_do(["feed0", feeding.kind, t.slot])
+	if t != human:
+		var to := t.global_position - human.global_position
+		human.intent_face = Vector3(to.x, 0, to.z).normalized()
+	feeding.t = float(feeding.t) + delta
+	if float(feeding.t) >= float(feeding.need):
+		var msg := ["feed", feeding.kind, int(feeding.slot)]
+		feeding = {}
+		_send_or_do(msg)
+
+
+## 권한 쪽: 사탕 관련 요청 (사람 PC·서버·봇 모두 여기로)
+func _on_feed_msg(f: Fighter, msg: Array) -> void:
+	match String(msg[0]):
+		"feed0":
+			if msg.size() >= 3:
+				_feed_start[f.slot] = {"kind": String(msg[1]), "slot": int(msg[2]), "t": net_now()}
+		"feed":
+			if msg.size() >= 3:
+				_do_feed(f, String(msg[1]), int(msg[2]))
+		"zgive":
+			if msg.size() >= 2:
+				_do_zgive(f, int(msg[1]))
+
+
+## 권한 쪽: 먹이기 완료. 회복 사탕·좀비 사탕 모두 하트 +2(기절이면 일어남) — 좀비 사탕은 몰래 잠복 좀비로
+func _do_feed(f: Fighter, kind: String, slot: int) -> void:
+	var st: Dictionary = _feed_start.get(f.slot, {})
+	_feed_start.erase(f.slot)
 	var t := _fighter_at(slot)
-	if t == null or t == f or f.dead or f.downed or t.dead or not t.downed or phase != "evening":
+	if st.is_empty() or String(st.kind) != kind or int(st.slot) != slot or t == null:
 		return
-	if f.global_position.distance_to(t.global_position) > REVIVE_REACH + 1.5:
+	if f.dead or f.downed or t.dead or phase != "evening":
 		return
-	_hearts[slot] = 1
-	_emit_to(t, ["hp", 1, "revived"])
-	_emit(["down", slot, false])
+	var need := FEED_AWAKE if (t == f or not t.downed) else FEED_DOWNED
+	if net_now() - float(st.t) < need * 0.75:
+		return
+	if t != f and f.global_position.distance_to(t.global_position) > FEED_REACH + 1.2:
+		return
+	if kind == "heal":
+		if int(_candy.get(f.slot, 0)) <= 0:
+			return
+		_candy[f.slot] = int(_candy[f.slot]) - 1
+	elif kind == "zombie":
+		if roles.get(f.slot, "") != "zombie" or _zc_holder != f.slot or t == f:
+			return
+		if roles.get(slot, "") == "human":
+			roles[slot] = "latent"                   # 본인도 모름. 다음 저녁에 좀비로
+			_zc_holder = -1
+			if is_server():
+				print("[manor] #%d 좀비 사탕 성공" % room_id())
+	else:
+		return
+	_send_inv(f)
+	var h := mini(int(_hearts.get(slot, HEARTS)) + CANDY_HEAL, HEARTS)
+	_hearts[slot] = h
+	_emit_to(t, ["hp", h, "self" if t == f else "candy"])
+	if t.downed:
+		_emit(["down", slot, false])
+	_emit(["crunch", t.global_position])
+
+
+## 권한 쪽: 좀비끼리 좀비 사탕 넘겨주기 (가진 쪽이 주거나, 기절한 동료가 가진 걸 받음)
+func _do_zgive(f: Fighter, slot: int) -> void:
+	var t := _fighter_at(slot)
+	if t == null or t.dead or f.dead or phase != "evening" or roles.get(f.slot, "") != "zombie" or roles.get(slot, "") != "zombie":
+		return
+	if f.global_position.distance_to(t.global_position) > FEED_REACH + 1.2:
+		return
+	var to: Fighter = null
+	if _zc_holder == f.slot and not f.downed:
+		to = t
+	elif _zc_holder == slot and t.downed and not f.downed:
+		to = f
+	if to == null:
+		return
+	var from := _fighter_at(_zc_holder)
+	_zc_holder = to.slot
+	_send_inv(from)
+	_send_inv(to)
+	_emit_to(to, ["toast", "좀비 사탕을 받았어요"])
+
+
+## 권한 쪽: 가진 사탕을 그 사람에게만 알림
+func _send_inv(f: Fighter) -> void:
+	if f:
+		_emit_to(f, ["inv", int(_candy.get(f.slot, 0)), _zc_holder == f.slot])
+
+
+## 권한 쪽 저녁 시작: 회복 사탕을 모자란 만큼 가구에 숨기고, 좀비 사탕을 좀비 한 명에게
+func _stock_candies() -> void:
+	var alive := alive_fighters()
+	var held := 0
+	for f in alive:
+		held += int(_candy.get(f.slot, 0))
+	var goal := ceili(alive.size() * CANDY_RATE)
+	var add := maxi(goal - held - _candy_in.size(), 0)
+	var pool: Array = []
+	for c in mansion.containers:
+		if int(c.room) >= 0 and not _candy_in.has(int(c.id)) and not _food.has(int(c.id)):
+			pool.append(int(c.id))
+	for k in mini(add, pool.size()):
+		var j := _rng.randi_range(k, pool.size() - 1)
+		var tmp = pool[k]
+		pool[k] = pool[j]
+		pool[j] = tmp
+		_candy_in[int(pool[k])] = true
+	if OS.get_environment("SPW_MANOR_CANDY") != "":          # 개발용: 모두에게 회복 사탕
+		for f in alive:
+			_candy[f.slot] = clampi(int(OS.get_environment("SPW_MANOR_CANDY")), 0, BAG)
+	var zs: Array = alive.filter(func(f): return roles.get(f.slot, "") == "zombie")
+	_zc_holder = int(zs[_rng.randi_range(0, zs.size() - 1)].slot) if not zs.is_empty() else -1
+	for f in fighters:
+		_send_inv(f)
+
+
+## 권한 쪽 저녁 시작: 지난 저녁 좀비 사탕을 먹은 잠복 좀비가 좀비로 (본인에게만 알림, 동료 목록도 새로)
+func _activate_latents() -> void:
+	var changed := false
+	for f in alive_fighters():
+		if roles.get(f.slot, "") == "latent":
+			roles[f.slot] = "zombie"
+			changed = true
+	if not changed:
+		return
+	for f in fighters:
+		if roles.get(f.slot, "") == "zombie" and not f.dead:
+			_emit_to(f, ["role", "zombie", _allies_of(f), true])
 
 
 ## 권한 쪽: 낮이 되면 살아 있는 모두 하트가 다 차고 일어남
@@ -956,7 +1175,17 @@ func _do_search(f: Fighter, c: int) -> void:
 			_food.erase(c)
 			_fed[f.slot] = true
 			result = "food"
-	_emit_to(f, ["found", c, result])
+	# 회복 사탕 (가방 2칸이 차 있으면 그대로 둠)
+	var candy := ""
+	if _candy_in.has(c):
+		if int(_candy.get(f.slot, 0)) < BAG:
+			_candy_in.erase(c)
+			_candy[f.slot] = int(_candy.get(f.slot, 0)) + 1
+			candy = "got"
+			_send_inv(f)
+		else:
+			candy = "full"
+	_emit_to(f, ["found", c, result, candy])
 	_emit(["open", c])
 	if result == "food":
 		_emit(["food", _fed.size(), _food_n, true])
@@ -1066,7 +1295,8 @@ func on_client_message(pid: int, msg: Array) -> void:
 			# 늦게 화면을 연 사람: 지금 페이즈·문·역할을 다시 알려줌
 			if _started and f:
 				send_to_peer(pid, ["ph", phase, day, phase_t0, phase_t1])
-				send_to_peer(pid, ["role", roles.get(f.slot, "human"), _allies_of(f)])
+				send_to_peer(pid, ["role", "zombie" if roles.get(f.slot, "") == "zombie" else "human", _allies_of(f)])
+				send_to_peer(pid, ["inv", int(_candy.get(f.slot, 0)), _zc_holder == f.slot])
 				send_to_peer(pid, ["food", _fed.size(), _food_n, true])
 				for i in mansion.doors.size():
 					if bool(mansion.doors[i].open):
@@ -1087,9 +1317,9 @@ func on_client_message(pid: int, msg: Array) -> void:
 		"throw":
 			if f and msg.size() >= 4 and msg[2] is Vector3 and msg[3] is Vector3:
 				_server_receive_throw(f, pid, int(msg[1]), msg[2], msg[3])
-		"revive":
-			if f and msg.size() >= 2:
-				_do_revive(f, int(msg[1]))
+		"feed0", "feed", "zgive":
+			if f:
+				_on_feed_msg(f, msg)
 		"push":
 			if f and msg.size() >= 4 and is_playing():
 				_server_receive_push(f, int(msg[1]), msg[2], float(msg[3]))
@@ -1249,8 +1479,20 @@ func on_server_message(msg: Array) -> void:
 				if hud:
 					hud.on_phase(phase, day)
 		"role":
+			var was := my_role
 			my_role = String(msg[1])
 			my_allies = msg[2] if msg.size() > 2 and msg[2] is Array else []
+			if msg.size() > 3 and bool(msg[3]) and was != "zombie" and hud:
+				hud.became_zombie()
+		"inv":
+			candies = int(msg[1])
+			zcandy = bool(msg[2])
+		"toast":
+			if hud:
+				hud.toast(String(msg[1]))
+		"crunch":
+			if human and (msg[1] as Vector3).distance_to(human.global_position) < 12.0:
+				Sfx.play("pickup", -8.0, 1.25)          # 와삭 (회복·좀비 사탕 같은 소리)
 		"snap":
 			var base_t := float(msg[1])
 			var data: PackedFloat32Array = msg[2]
@@ -1296,8 +1538,11 @@ func on_server_message(msg: Array) -> void:
 		"hp":
 			var old_h := hearts
 			hearts = int(msg[1])
-			if hud and String(msg[2]) == "revived":
-				hud.toast("누군가 일으켜 줬어요! (하트 1)")
+			if hud and String(msg[2]) == "candy":
+				hud.toast("누가 사탕을 줬어요! 하트 +%d" % CANDY_HEAL)
+				Sfx.play("pickup", -6.0, 1.1)
+			elif hud and String(msg[2]) == "self":
+				hud.toast("사탕을 먹었어요! 하트 +%d" % CANDY_HEAL)
 			elif hud and hearts < old_h and hearts > 0:
 				hud.flash_hit()
 		"knock":
@@ -1313,6 +1558,16 @@ func on_server_message(msg: Array) -> void:
 				fed = false                    # 새 저녁: 다시 배고픔
 		"found":
 			var res := String(msg[2])
+			var cnd := String(msg[3]) if msg.size() > 3 else ""
+			if cnd == "got":
+				Sfx.play("pickup", -4.0, 1.2)
+				if hud:
+					hud.toast("회복 사탕을 찾았어요! (F = 앞 사람에게 · R = 나에게)" if res != "food" else "간식과 회복 사탕을 찾았어요!")
+				if res != "food":
+					return
+			elif cnd == "full" and hud and res != "food":
+				hud.toast("회복 사탕이 있지만 가방이 꽉 찼어요 (2개까지)")
+				return
 			if res == "food":
 				fed = true
 				Sfx.play("pickup", -2.0)
