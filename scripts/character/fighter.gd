@@ -140,6 +140,7 @@ var net_charge_voiced := false        ## 온라인: 다른 캐릭터 차징 목�
 var push_anim := 0.0
 var bump_cooldown := 0.0
 var shake := 0.0
+var flat_timer := 0.0                # 프레스에 깔려 납작 (보이기만, 0 이 되면 퐁 튀어 오름)
 
 # 아이템
 var helmets := 0
@@ -1801,7 +1802,13 @@ func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
     var st := _stretch * 0.12
     var sy := 1.0 - sq + st
     var sxz := 1.0 + sq * 0.6 - st * 0.45
-    visual.scale = Vector3(sxz, sy, sxz) * body_scale
+    if flat_timer > 0.0:
+        flat_timer -= delta
+        visual.scale = visual.scale.lerp(Vector3(1.55, 0.2, 1.55) * body_scale, clampf(delta * 30.0, 0.0, 1.0))
+        if flat_timer <= 0.0:
+            _stretch = 1.0
+    else:
+        visual.scale = Vector3(sxz, sy, sxz) * body_scale
     # 방향 틀 때 안쪽으로 기울기 (빨리 달릴수록 크게)
     var yaw_rate := wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.001)
     _prev_yaw = rotation.y
