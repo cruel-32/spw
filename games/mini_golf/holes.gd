@@ -7,11 +7,13 @@ extends RefCounted
 
 const Toon := preload("res://scripts/world/toon.gd")
 
-const KINDS := ["straight", "elbow", "windmill", "hill", "bridge", "sand_ice", "jump", "zigzag", "disc", "sliders", "two_tier", "boost"]
+const KINDS := ["straight", "elbow", "windmill", "hill", "bridge", "sand_ice", "jump", "zigzag", "disc", "sliders", "two_tier", "boost",
+	"pond", "terrace", "fences", "island"]
 const NAMES := {
 	"straight": "똑바로 또르르", "elbow": "ㄱ자 꺾기", "windmill": "풍차 터널", "hill": "언덕 넘기",
 	"bridge": "외나무다리", "sand_ice": "모래와 얼음", "jump": "점프대", "zigzag": "지그재그",
 	"disc": "빙글 원판", "sliders": "미끄러지는 벽", "two_tier": "2층 그린", "boost": "가속판 질주",
+	"pond": "연못 건너기", "terrace": "계단 그린", "fences": "울타리 넘기", "island": "섬 그린",
 }
 
 const C_GRASS := Color(0.3, 0.72, 0.3)
@@ -40,7 +42,7 @@ class Hole extends Node3D:
 	var par := 3
 	var tee := Vector3.ZERO          ## 티(공을 놓는 곳) — 안쪽 좌표
 	var cup := Vector3.ZERO          ## 홀컵
-	var aims: Array = []             ## 봇이 차례로 노리는 곳 [Vector3, 힘(0 = 거리로 계산)]
+	var aims: Array = []             ## 봇이 차례로 노리는 곳 [Vector3, 힘(0 = 거리로 계산), 띄우는 각도]
 	var boosts: Array = []           ## [x0, z0, x1, z1, 높이, 방향]
 	var movers: Array = []           ## [몸, 종류, 값들…]
 	var game: Node
@@ -94,7 +96,7 @@ class Hole extends Node3D:
 		return m
 
 	## 바닥 (윗면 높이 y, 두께 1). 잔디는 줄무늬 두 색
-	func tile(x0: float, z0: float, x1: float, z1: float, y: float = 0.0, surf: String = "grass") -> void:
+	func tile(x0: float, z0: float, x1: float, z1: float, y: float = 0.0, surf: String = "grass", thick: float = 1.0) -> void:
 		var sx := absf(x1 - x0)
 		var sz := absf(z1 - z0)
 		var c := C_GRASS
@@ -103,8 +105,8 @@ class Hole extends Node3D:
 				c = C_SAND
 			"ice":
 				c = C_ICE
-		var b := _body(_box_shape(Vector3(sx, 1.0, sz)), _box_mesh(Vector3(sx, 1.0, sz)), c, surf)
-		b.position = Vector3((x0 + x1) * 0.5, y - 0.5, (z0 + z1) * 0.5)
+		var b := _body(_box_shape(Vector3(sx, thick, sz)), _box_mesh(Vector3(sx, thick, sz)), c, surf)
+		b.position = Vector3((x0 + x1) * 0.5, y - thick * 0.5, (z0 + z1) * 0.5)
 		if surf == "grass" and not srv():
 			# 잔디 깎은 줄무늬 (보이기만)
 			var n := int(sz / 2.0)
@@ -239,8 +241,14 @@ class Hole extends Node3D:
 		add_child(mi)
 		mi.position = tee + Vector3(0, 0.015, 0.3)
 
-	func aim(p: Vector3, speed: float = 0.0) -> void:
-		aims.append([p, speed])
+	func aim(p: Vector3, speed: float = 0.0, loft_deg: float = 0.0) -> void:
+		aims.append([p, speed, loft_deg])
+
+	## 낮은 울타리(산울타리) — 굴려서는 못 지나가고 띄워서 넘김
+	func hedge(x0: float, x1: float, z: float, y: float = 0.0, h: float = 0.9) -> void:
+		var w := absf(x1 - x0)
+		var b := _body(_box_shape(Vector3(w, h, 0.6)), _box_mesh(Vector3(w, h, 0.6)), Color(0.12, 0.42, 0.2))
+		b.position = Vector3((x0 + x1) * 0.5, y + h * 0.5, z)
 
 	# ---------------------------------------------------------------- 움직이는 장애물
 	func _mover(shape: Shape3D, mesh: Mesh, c: Color, parent: Node3D = null) -> AnimatableBody3D:
@@ -420,10 +428,11 @@ class Hole extends Node3D:
 				par = 2
 				tile(-2.5, 2, 2.5, -20)
 				rails([Vector2(-2.5, 2), Vector2(2.5, 2), Vector2(2.5, -20), Vector2(-2.5, -20)])
-				post(-1.0, -9.0)
-				post(1.2, -12.5)
+				hedge(-2.5, 1.0, -9.0)                         # 오른쪽 1.5m 만 열린 산울타리 — 띄워 넘기거나 틈으로
+				post(-1.0, -13.0)
 				put_tee(0, 0)
 				put_cup(0, -17)
+				aim(Vector3(0, 0, -12.5), 0.0, 30.0)
 				aim(cup)
 			"elbow":
 				par = 3
@@ -583,4 +592,58 @@ class Hole extends Node3D:
 				put_tee(0, 0)
 				put_cup(0, -38.5)
 				aim(Vector3(0, 0, -10), 9.0)
+				aim(cup)
+			"pond":
+				par = 3
+				tile(-4, 2, 4, -6)
+				rails([Vector2(-4, -6), Vector2(-4, 2), Vector2(4, 2), Vector2(4, -6)], 0.0, false)
+				tile(-5, -16, 5, -28)                          # 연못 건너편 그린 (사이는 물)
+				rails([Vector2(-5, -16), Vector2(-5, -28), Vector2(5, -28), Vector2(5, -16)])   # 앞쪽 턱도 (굴러 돌아와 빠지지 않게)
+				put_tee(0, 0)
+				put_cup(0, -22)
+				aim(Vector3(0, 0, -19), 0.0, 40.0)
+				aim(cup)
+			"terrace":
+				par = 3
+				tile(-4, 2, 4, -9)
+				tile(-4, -9, 4, -17, 1.7, "grass", 2.7)        # 계단 두 층 — 굴려서는 못 올라가고 띄워 올림 (아래까지 꽉 찬 단)
+				tile(-4, -17, 4, -28, 3.4, "grass", 4.4)
+				for s in [-4.0, 4.0]:
+					rail(s, 2, s, -28, 0, 4.2)
+				rail(-4, 2, 4, 2)
+				rail(-4, -28, 4, -28, 3.4)
+				put_tee(0, 0)
+				put_cup(0, -23, 3.4)
+				aim(Vector3(0, 1.7, -12.5), 0.0, 45.0)
+				aim(Vector3(0, 3.4, -20.5), 0.0, 45.0)
+				aim(cup)
+			"fences":
+				par = 3
+				tile(-4, 2, 4, -31)
+				rails([Vector2(-4, 2), Vector2(4, 2), Vector2(4, -31), Vector2(-4, -31)])
+				hedge(-4, 2.4, -8)                             # 틈이 번갈아 있는 울타리 셋
+				hedge(-2.4, 4, -15)
+				hedge(-4, 2.4, -22)
+				put_tee(0, 0)
+				put_cup(0, -27)
+				aim(Vector3(0, 0, -11.5), 0.0, 35.0)
+				aim(Vector3(0, 0, -18.5), 0.0, 35.0)
+				aim(Vector3(0, 0, -24.5), 0.0, 35.0)
+				aim(cup)
+			"island":
+				par = 3
+				tile(-3, 2, 3, -4)
+				rails([Vector2(-3, -4), Vector2(-3, 2), Vector2(3, 2), Vector2(3, -4)], 0.0, false)
+				tile(-4.5, -16, 4.5, -25, 1.0)                 # 하늘에 뜬 작은 섬 (낮은 턱만)
+				for q in [[-4.5, -16, 4.5, -16], [4.5, -16, 4.5, -25], [4.5, -25, -4.5, -25], [-4.5, -25, -4.5, -16]]:
+					rail(q[0], q[1], q[2], q[3], 1.0, 0.25)
+				if not srv():
+					var col := MeshInstance3D.new()
+					col.mesh = _box_mesh(Vector3(2.0, 8.0, 2.0))
+					col.material_override = mat(Color(0.55, 0.4, 0.28))
+					add_child(col)
+					col.position = Vector3(0, -4.0, -20.5)
+				put_tee(0, 0)
+				put_cup(0, -20.5, 1.0)
+				aim(Vector3(0, 1.0, -19.5), 0.0, 50.0)
 				aim(cup)

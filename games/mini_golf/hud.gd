@@ -5,6 +5,8 @@ extends "res://games/rock_dodge/hud.gd"
 
 var _hole_label: Label
 var _shot_btn: Button
+var _up_btn: Button
+var _down_btn: Button
 var _view_toggle: Button
 var _last_big := -10.0
 var _last_c := ""
@@ -17,9 +19,9 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_help = _make_label(16)
 	if _touch:
-		_help.text = "화면을 끌어 방향 · 치기 버튼을 누르고 있다 떼면 쳐요 (오래 누를수록 세게)"
+		_help.text = "화면을 끌어 시점·방향 · ▲▼ 띄우는 각도 · 치기 버튼을 누르고 있다 떼면 쳐요 (오래 누를수록 세게)"
 	else:
-		_help.text = "마우스 오른쪽 끌기 / A·D 방향 · 왼쪽 클릭·Space 누르고 있다 떼기 = 치기 · 휠 확대 · V 전체 보기 · Q 취소%s" \
+		_help.text = "마우스 오른쪽 끌기 = 시점·방향 · W/S 띄우는 각도 · 왼쪽 클릭·Space 누르고 있다 떼기 = 치기 · 휠 확대 · V 전체 보기 · Q 취소%s" \
 				% ("" if game.is_online_match() else " · R 재시작")
 	_help.position = Vector2(22, 20)
 	_build_menu_bar()
@@ -47,6 +49,17 @@ func _ready() -> void:
 		_shot_btn.button_down.connect(func(): game.begin_charge())
 		_shot_btn.button_up.connect(func(): game.release_charge())
 		add_child(_shot_btn)
+		for up in [true, false]:
+			var b := UI.colored_button("▲" if up else "▼", UI.BLUE, UI.BLUE.lightened(0.15))
+			b.custom_minimum_size = Vector2(92, 80)
+			b.add_theme_font_size_override("font_size", 30)
+			b.focus_mode = Control.FOCUS_NONE
+			b.add_to_group("touch_block")
+			add_child(b)
+			if up:
+				_up_btn = b
+			else:
+				_down_btn = b
 
 
 ## 오른쪽 위: 전체 보기 · 옵션 · (혼자) 다시 하기 · 나가기
@@ -167,6 +180,17 @@ func _process(delta: float) -> void:
 		_shot_btn.visible = me >= 0 and game.state != PartyGame.State.ENDED
 		_shot_btn.disabled = not game.can_shoot(me)
 		_shot_btn.position = Vector2(scr.x - _shot_btn.size.x - 40.0, scr.y - _shot_btn.size.y - 40.0)
+		var can: bool = me >= 0 and game.can_shoot(me) and not game.charging
+		for b in [_up_btn, _down_btn]:
+			b.visible = _shot_btn.visible
+			b.disabled = not can
+		_up_btn.position = Vector2(_shot_btn.position.x - _up_btn.size.x - 26.0, _shot_btn.position.y)
+		_down_btn.position = Vector2(_up_btn.position.x, _shot_btn.position.y + _shot_btn.size.y - _down_btn.size.y)
+		# 누르고 있는 동안 각도가 계속 바뀜
+		if _up_btn.button_pressed:
+			game.nudge_loft(delta)
+		elif _down_btn.button_pressed:
+			game.nudge_loft(-delta)
 	queue_redraw()
 
 
@@ -183,6 +207,7 @@ func _draw() -> void:
 	else:
 		_draw_standings(scr)
 	_draw_power(scr)
+	_draw_loft(scr)
 
 
 ## 아래 가운데 힘 막대 (칠 수 있을 때)
@@ -206,6 +231,35 @@ func _draw_power(scr: Vector2) -> void:
 	var font := get_theme_default_font()
 	var txt := "힘 %d%%" % int(c * 100.0) if game.charging else ("누르고 있다 떼면 쳐요" if not _touch else "")
 	draw_string(font, rect.position + Vector2(0, -16), txt, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 18, UI.CREAM)
+
+
+## 힘 막대 왼쪽: 띄우는 각도 막대 (0~60°) + 옆에서 본 각도 그림
+func _draw_loft(scr: Vector2) -> void:
+	var me: int = game.me
+	if me < 0 or not game.can_shoot(me):
+		return
+	var w := minf(scr.x * 0.4, 420.0)
+	var bottom := scr.y - (230.0 if _touch else 90.0) + 26.0
+	var x := (scr.x - w) * 0.5 - 70.0
+	var h := 120.0
+	var rect := Rect2(Vector2(x, bottom - h), Vector2(22, h))
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Color(0.08, 0.1, 0.18, 0.55)
+	frame.border_color = UI.INK
+	frame.set_border_width_all(3)
+	frame.set_corner_radius_all(11)
+	draw_style_box(frame, rect.grow(4))
+	var u: float = float(game.loft) / float(game.MAX_LOFT)
+	if u > 0.0:
+		draw_rect(Rect2(Vector2(rect.position.x, rect.end.y - h * u), Vector2(rect.size.x, h * u)), UI.BLUE.lightened(0.2))
+	# 옆에서 본 각도: 바닥 선 + 띄우는 방향 선
+	var o := Vector2(x - 58.0, bottom - 8.0)
+	var a := deg_to_rad(float(game.loft))
+	draw_line(o, o + Vector2(46, 0), Color(UI.CREAM, 0.8), 3.0)
+	draw_line(o, o + Vector2(cos(a), -sin(a)) * 46.0, UI.YELLOW, 5.0)
+	draw_circle(o, 6.0, Color(1, 1, 1))
+	var font := get_theme_default_font()
+	draw_string(font, Vector2(x - 44.0, bottom - h - 16.0), "각도 %d°" % int(round(float(game.loft))), HORIZONTAL_ALIGNMENT_CENTER, 110, 18, UI.CREAM)
 
 
 ## 왼쪽: 지금 순위 (총 타수)

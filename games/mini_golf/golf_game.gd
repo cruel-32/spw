@@ -1,14 +1,15 @@
 extends PartyGame
 ## [게임 모듈] 또르르 골프 — 미니골프
-## - 홀 HOLES 개(holes.gd 의 12가지 중 판마다 무작위, 방 시드로 모든 기기 같음). 모두 동시에 각자 공을 침 (공끼리는 안 부딪힘)
-## - 방향을 정하고 누르고 있으면 힘이 차고, 떼면 침. 방향 화살표만 보여 줌 (얼마나 갈지는 직접 가늠)
+## - 홀 HOLES 개(holes.gd 의 16가지 중 판마다 무작위, 방 시드로 모든 기기 같음). 모두 동시에 각자 공을 침 (공끼리는 안 부딪힘)
+## - 방향(= 카메라가 보는 쪽, 자유롭게 돌림)과 띄우는 각도(0~60°, W/S·▲▼)를 정하고, 누르고 있으면 힘이 차고 떼면 침
+##   방향 화살표만 보여 줌 (얼마나 갈지는 직접 가늠)
 ## - 홀마다 제한 시간 HOLE_TIME, 최대 타수 파+MAX_OVER. 모두 넣거나 시간이 끝나면 다음 홀
 ##   시간 안에 못 넣으면 그때 타수+2 (최대 파+MAX_OVER)
 ## - 물·낭떠러지에 빠지면 1타 더하고 친 자리로
 ## - 순위: 총 타수가 적은 순. 팀전은 팀원 타수 합
 ##
 ## 온라인: 공 물리는 서버가 계산(기기마다 계산이 조금씩 달라 "내 화면에선 들어갔는데…"가 생기지 않게)
-##   클라이언트 → ["shot", 홀, 방향, 힘]  /  서버 → ["bs", 시각, 공 위치들] 초당 20번 + 사건(shot·in·ob·hole…)
+##   클라이언트 → ["shot", 홀, 방향, 힘, 각도]  /  서버 → ["bs", 시각, 공 위치들] 초당 20번 + 사건(shot·in·ob·hole…)
 ##   움직이는 장애물은 서버 시계로 자세가 정해져 주고받지 않음
 
 const Holes := preload("res://games/mini_golf/holes.gd")
@@ -25,7 +26,10 @@ const BREAK_TIME := 5.0             ## 홀 사이 점수표
 const MAX_OVER := 4
 const BALL_R := 0.25
 const MIN_SPEED := 1.2
-const MAX_SPEED := 22.0
+const MAX_SPEED := 21.0
+const MAX_LOFT := 60.0
+const LOFT_RATE := 40.0             ## 각도 바꾸는 빠르기 (도/초)
+const GRAV := 9.8 * 1.3             ## 공 중력 (gravity_scale 1.3)
 const CHARGE_TIME := 1.6            ## 힘이 끝까지 차는 시간
 const CUP_R := 0.42
 const CUP_MAX_SPEED := 5.5
@@ -54,7 +58,9 @@ var winner_text := ""
 var human_result := ""
 var feed: Array = []
 var me := -1                        ## 내 slot (-1: 없음)
-var aim_yaw := 0.0                  ## 내 조준 방향
+var aim_yaw := 0.0                  ## 내 조준 방향 (= 카메라가 보는 방향)
+var cam_pitch := 0.45               ## 카메라가 내려다보는 각도 (라디안)
+var loft := 0.0                     ## 띄우는 각도 (도)
 var charging := false
 var charge := 0.0
 var overview := false
@@ -381,6 +387,8 @@ func _start_hole_local(i: int) -> void:
 	var mine: Vector3 = h.world(h.tee)
 	aim_yaw = _yaw_to(mine, first)
 	overview = false
+	loft = 0.0
+	cam_pitch = 0.45
 	charging = false
 	charge = 0.0
 	_cam_pos = Vector3.ZERO
@@ -427,21 +435,26 @@ func _speed_of(power: float) -> float:
 	return lerpf(MIN_SPEED, MAX_SPEED, clampf(power, 0.0, 1.0))
 
 
+static func shot_velocity(yaw: float, loft_deg: float, speed: float) -> Vector3:
+	var a := deg_to_rad(clampf(loft_deg, 0.0, MAX_LOFT))
+	return yaw_dir(yaw) * cos(a) * speed + Vector3.UP * sin(a) * speed
+
+
 ## 서버·오프라인: 실제로 치기
-func _shoot(slot: int, yaw: float, power: float) -> void:
+func _shoot(slot: int, yaw: float, power: float, loft_deg: float = 0.0) -> void:
 	if not can_shoot(slot):
 		return
 	var b: Ball = balls[slot]
 	strokes[slot] = int(strokes[slot]) + 1
 	b.last = b.body.global_position
 	b.body.freeze = false
-	b.body.linear_velocity = yaw_dir(yaw) * _speed_of(power)
+	b.body.linear_velocity = shot_velocity(yaw, loft_deg, _speed_of(power))
 	b.body.angular_velocity = Vector3.ZERO
 	b.moving = true
 	b.rest_t = 0.0
 	b.roll_t = 0.0
 	if is_server():
-		broadcast(["shot", slot, yaw, power, strokes[slot]])
+		broadcast(["shot", slot, yaw, power, strokes[slot], loft_deg])
 	_on_shot(slot, yaw, power)
 
 
@@ -798,11 +811,13 @@ func _bots_think(dt: float) -> void:
 		bt.aim_i = ai
 		var tgt: Vector3 = h.aims[ai][0]
 		var spd := float(h.aims[ai][1])
+		var lf := float(h.aims[ai][2]) if (h.aims[ai] as Array).size() > 2 else 0.0
 		var d := Vector2(tgt.x - p.x, tgt.z - p.z).length()
+		if lf > 0.0 and d < 4.0 and absf(tgt.y - p.y) < 0.5:
+			lf = 0.0                          # 가까우면 굴려서
 		if spd <= 0.0 or d < 12.0:          # 정해 둔 힘(점프대 등)은 멀리서 칠 때만
-			# 잔디에서 굴러가는 거리 ≈ 처음 속도 × K (테스트로 맞춘 값). 컵이면 조금 더 세게
-			var extra := 0.6 if ai == h.aims.size() - 1 else 0.0
-			spd = (d + extra) / ROLL_K
+			var extra := 0.6 if ai == h.aims.size() - 1 and lf <= 0.0 else 0.0
+			spd = solve_speed(d + extra, tgt.y - p.y, lf)
 		spd *= 1.0 + randf_range(-1.0, 1.0) * float(bt.pow)
 		var yaw := _yaw_to(h.world(p), h.world(tgt)) + deg_to_rad(randf_range(-1.0, 1.0) * float(bt.deg))
 		var power := clampf((spd - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 0.0, 1.0)
@@ -812,7 +827,34 @@ func _bots_think(dt: float) -> void:
 			bt.think = 0.1
 			continue
 		bt.waited = 0.0
-		_shoot(int(slot), yaw, power)
+		_shoot(int(slot), yaw, power, lf)
+
+
+## 봇: 띄우는 각도 lf 로 가로 거리 d(높이 차 dh) 를 가려면 처음 속도가 얼마인가
+## 굴릴 땐 굴러가는 거리, 띄울 땐 떨어지는 곳까지의 거리 (노림점을 떨어질 곳으로 찍어 둠)
+static func predict_dist(v: float, dh: float, lf: float) -> float:
+	var a := deg_to_rad(lf)
+	var vh := v * cos(a)
+	var vv := v * sin(a)
+	if lf <= 0.5:
+		return vh * ROLL_K
+	var disc := vv * vv - 2.0 * GRAV * dh
+	if disc < 0.0:
+		return 0.0
+	var tt := (vv + sqrt(disc)) / GRAV
+	return vh * tt                        # 띄울 땐 노림점 = 떨어질 곳 (그 뒤 조금 굴러감)
+
+
+static func solve_speed(d: float, dh: float, lf: float) -> float:
+	var lo := MIN_SPEED
+	var hi := MAX_SPEED
+	for i in 24:
+		var mid := (lo + hi) * 0.5
+		if predict_dist(mid, dh, lf) < d:
+			lo = mid
+		else:
+			hi = mid
+	return (lo + hi) * 0.5
 
 
 const ROLL_K := 1.28                ## 잔디에서 굴러간 거리 / 처음 속도 (헤드리스 테스트로 맞춤)
@@ -825,7 +867,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var mm := event as InputEventMouseMotion
 	if mm and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)):
-		aim_yaw -= mm.relative.x * Settings.mouse_sensitivity() * 1.4
+		_orbit(mm.relative * Settings.mouse_sensitivity() * 1.4)
 	var mb := event as InputEventMouseButton
 	if mb and mb.device != InputEvent.DEVICE_ID_EMULATION:      # 터치로 흉내 낸 마우스 누름은 무시 (치기는 화면 버튼으로)
 		if mb.button_index == MOUSE_BUTTON_LEFT:
@@ -839,7 +881,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom = clampf(_zoom + 0.6, 3.5, 14.0)
 	var st := event as InputEventScreenDrag
 	if st and not Settings.popup_open:
-		aim_yaw -= st.relative.x * Settings.touch_sensitivity() * 1.4
+		_orbit(st.relative * Settings.touch_sensitivity() * 1.4)
 	var k := event as InputEventKey
 	if k and not k.echo:
 		if k.keycode == KEY_SPACE:
@@ -855,6 +897,19 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 var _zoom := 6.5
+
+
+## 카메라 돌리기 (가로 = 방향, 세로 = 내려다보는 각도). 칠 방향은 카메라가 보는 쪽
+func _orbit(rel: Vector2) -> void:
+	aim_yaw -= rel.x
+	var inv := -1.0 if Settings.get_b("invert_y") else 1.0
+	cam_pitch = clampf(cam_pitch + rel.y * inv, 0.05, 1.35)
+
+
+## 띄우는 각도 바꾸기 (dir_dt: +1 이면 1초에 LOFT_RATE 도)
+func nudge_loft(dir_dt: float) -> void:
+	if dir_dt != 0.0 and not charging:
+		loft = clampf(loft + dir_dt * LOFT_RATE, 0.0, MAX_LOFT)
 
 
 func begin_charge() -> void:
@@ -873,11 +928,11 @@ func release_charge() -> void:
 	var p := charge
 	charge = 0.0
 	if is_client():
-		send_to_server(["shot", hole_i, aim_yaw, p])
+		send_to_server(["shot", hole_i, aim_yaw, p, loft])
 		_on_shot(me, aim_yaw, p)            # 휘두르는 건 바로 (공은 서버가 굴림)
 		(balls[me] as Ball).moving = true   # 서버 답이 올 때까지 다시 못 치게
 	else:
-		_shoot(me, aim_yaw, p)
+		_shoot(me, aim_yaw, p, loft)
 
 
 # ================================================================ 진행
@@ -928,6 +983,12 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			turn -= 1.0
 		aim_yaw += turn * delta * (0.6 if charging else 1.4)
+		var up := 0.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			up += 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			up -= 1.0
+		nudge_loft(up * delta)
 	if charging:
 		charge = minf(charge + delta / CHARGE_TIME, 1.0)
 		if me >= 0:
@@ -971,43 +1032,39 @@ func _update_arrow() -> void:
 	if show:
 		var b: Ball = balls[me]
 		_arrow.global_position = b.pos + Vector3(0, -BALL_R + 0.04, 0)
-		_arrow.rotation = Vector3(0, aim_yaw, 0)
+		_arrow.rotation = Vector3(deg_to_rad(loft), aim_yaw, 0)
 		var s := 1.0 + charge * 0.35
 		_arrow.scale = Vector3(1, 1, s)
 
 
+## 카메라: 공(또는 홀 가운데)을 중심으로 자유롭게 도는 궤도 카메라. 가로 각도 = 칠 방향, 세로 각도 = cam_pitch, 휠 = 거리
 func _update_camera(delta: float) -> void:
 	if _cam == null:
 		return
 	var h := hole()
-	var want_pos: Vector3
-	var want_look: Vector3
+	var target: Vector3
+	var dist := _zoom
 	var my_ball: Ball = balls.get(me)
 	if overview or my_ball == null or my_ball.holed or done.has(me) or in_break() or state == State.ENDED:
-		# 홀 전체를 내려다봄
-		var mid := h.world((h.tee + h.cup) * 0.5)
-		var span := maxf(h.tee.distance_to(h.cup), 14.0)
-		want_look = mid
-		want_pos = mid + h.global_transform.basis * Vector3(span * 0.35, span * 0.95, span * 0.55)
+		target = h.world((h.tee + h.cup) * 0.5)
+		dist = maxf(h.tee.distance_to(h.cup), 14.0) * 1.15 * (_zoom / 6.5)
 	elif my_ball.moving:
-		var v := my_ball.pos
-		var back := yaw_dir(aim_yaw)
-		want_look = v
-		want_pos = v - back * (_zoom + 1.5) + Vector3(0, 3.2 + _zoom * 0.25, 0)
+		target = my_ball.pos + Vector3(0, 0.5, 0)
+		dist = _zoom + 1.5
 	else:
-		var d := yaw_dir(aim_yaw)
-		var side := Vector3(-d.z, 0, d.x)
-		want_look = my_ball.pos + d * 5.0
-		want_pos = my_ball.pos - d * _zoom - side * 0.8 + Vector3(0, 2.6 + _zoom * 0.45, 0)
+		target = my_ball.pos + Vector3(0, 0.6, 0)
 	if _cam_pos == Vector3.ZERO:
-		_cam_pos = want_pos
-		_cam_look = want_look
-	var k := clampf(delta * 5.0, 0.0, 1.0)
-	_cam_pos = _cam_pos.lerp(want_pos, k)
-	_cam_look = _cam_look.lerp(want_look, k)
+		_cam_look = target
+	_cam_look = _cam_look.lerp(target, clampf(delta * 6.0, 0.0, 1.0))
+	_cam_dist = lerpf(_cam_dist if _cam_dist > 0.0 else dist, dist, clampf(delta * 4.0, 0.0, 1.0))
+	var pitch := clampf(cam_pitch, 0.05, 1.35)
+	var back := -yaw_dir(aim_yaw)
+	_cam_pos = _cam_look + back * cos(pitch) * _cam_dist + Vector3.UP * sin(pitch) * _cam_dist
 	_cam.global_position = _cam_pos
-	if _cam_pos.distance_to(_cam_look) > 0.1:
-		_cam.look_at(_cam_look, Vector3.UP)
+	_cam.look_at(_cam_look, Vector3.UP)
+
+
+var _cam_dist := 0.0
 
 
 # ================================================================ 연출
@@ -1114,7 +1171,8 @@ func on_client_message(pid: int, msg: Array) -> void:
 			_loaded[pid] = true
 		"shot":
 			if slot >= 0 and msg.size() >= 4 and int(msg[1]) == hole_i:
-				_shoot(slot, float(msg[2]), clampf(float(msg[3]), 0.0, 1.0))
+				var lf := float(msg[4]) if msg.size() >= 5 else 0.0
+				_shoot(slot, float(msg[2]), clampf(float(msg[3]), 0.0, 1.0), lf)
 
 
 func on_player_left(pid: int) -> void:
