@@ -278,7 +278,7 @@ func _series_view(r: Dictionary) -> Dictionary:
     return {
         "round": s.round, "total": s.total, "phase": s.phase, "game": s.game, "games": s.games,
         "participants": s.participants, "standings": Series.standings(s), "last": s.last,
-        "ready": s.ready.keys(), "next_at": s.next_at,
+        "ready": s.ready.keys(), "next_at": s.next_at, "awards": s.get("awards", []),
     }
 
 
@@ -1251,14 +1251,14 @@ func _start_round(rid: int) -> void:
 
 
 ## 게임 모듈이 경기 결과를 알림 (PartyGame.report_result)
-func on_match_result(rid: int, placements: Array, players: Array = []) -> void:
+func on_match_result(rid: int, placements: Array, players: Array = [], looks: Dictionary = {}) -> void:
     if not _rooms.has(rid):
         return
     var r: Dictionary = _rooms[rid]
     var s: Dictionary = r.series
     if s.is_empty() or s.phase != "playing":
         return
-    Series.apply_result(s, placements, players)
+    Series.apply_result(s, placements, players, looks)
     if s.phase == "between":
         s.next_at = server_now() + Series.BETWEEN_SEC
     var top: Array = s.last.rows.filter(func(row): return row.rank == 1)

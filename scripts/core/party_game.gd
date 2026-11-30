@@ -217,7 +217,15 @@ func report_result(placements: Array, players: Array = []) -> void:
     if is_server():
         if players.is_empty():
             players = individual_rows()
-        Net.on_match_result(room_id(), placements, players)
+        Net.on_match_result(room_id(), placements, players, looks())
+
+
+## 참가자 겉모습 (시상식 단상에 같은 모습으로 세움): key -> [외형 번호, 몸 색, 팀 번호]
+func looks() -> Dictionary:
+    var out := {}
+    for f in fighters:
+        out[participant(f).key] = [f._look_index(), f.body_color.to_html(false), f.team]
+    return out
 
 
 ## 팀전이어도 개인 순위·기록을 보여 준다: [{rank, name, team, detail}] (개인전이면 빈 배열 — 순위표가 곧 개인 순위)
@@ -229,7 +237,7 @@ func individual_rows() -> Array:
     for p in call(&"_solo_placements"):
         for m in p.members:
             var f := _fighter_by_key(String(m.key))
-            out.append({"rank": int(p.rank), "name": String(m.name),
+            out.append({"rank": int(p.rank), "name": String(m.name), "key": String(m.key),
                     "team": TEAMS_LIB.team_name(f.team) if f and f.team >= 0 else "",
                     "detail": individual_detail(f) if f else ""})
     return out

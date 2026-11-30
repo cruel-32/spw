@@ -39,7 +39,8 @@ static func create(total: int, participants: Array) -> Dictionary:
 
 
 ## 라운드 결과 반영 → 마지막 라운드면 phase = final
-static func apply_result(s: Dictionary, placements: Array, players: Array = []) -> void:
+static func apply_result(s: Dictionary, placements: Array, players: Array = [], looks: Dictionary = {}) -> void:
+    _track_merit(s, placements, players, looks)
     var rows := []
     for p in placements:
         var rank := int(p.get("rank", 99))
@@ -59,6 +60,102 @@ static func apply_result(s: Dictionary, placements: Array, players: Array = []) 
     s.last = {"round": s.round, "game": s.game, "rows": rows, "players": players}     # players: 팀전 개인 순위 [{rank, name, team, detail}]
     s.phase = "final" if int(s.round) >= int(s.total) else "between"
     s.ready = {}
+    if s.phase == "final":
+        s.awards = awards(s)
+
+
+## 시상식용 기록 (서버): 개인 활약(merit), 팀, 겉모습
+##   merit = 라운드마다 개인 순위로 1.0(1등) ~ 0.0(꼴찌). 팀전은 개인 순위(players), 개인전은 순위표 그대로
+static func _track_merit(s: Dictionary, placements: Array, players: Array, looks: Dictionary) -> void:
+    if not s.has("merit"):
+        s.merit = {}
+        s.team_of = {}
+        s.looks = {}
+        s.firsts = {}
+    for key in looks:
+        s.looks[key] = looks[key]
+    var ranked := []                           # [key, rank]
+    if not players.is_empty():
+        for pl in players:
+            if String(pl.get("key", "")) != "":
+                ranked.append([String(pl.key), int(pl.rank)])
+    else:
+        for p in placements:
+            for m in p.get("members", []):
+                ranked.append([String(m.get("key", "")), int(p.get("rank", 99))])
+    var n := ranked.size()
+    for e in ranked:
+        var key: String = e[0]
+        if key == "":
+            continue
+        var v := 1.0 if n <= 1 else 1.0 - float(int(e[1]) - 1) / float(n - 1)
+        s.merit[key] = float(s.merit.get(key, 0.0)) + clampf(v, 0.0, 1.0)
+        if int(e[1]) == 1:
+            s.firsts[key] = int(s.firsts.get(key, 0)) + 1
+    for p in placements:
+        var team := String(p.get("team", ""))
+        if team == "":
+            continue
+        for m in p.get("members", []):
+            s.team_of[String(m.get("key", ""))] = team
+
+
+## 시상대에 오를 사람 [{place 1~3, name, key, team, points, look: [외형, 색, 팀 번호], mvp, mates: [이름]}]
+##   팀전: 팀 합계 순위 1~3위 팀마다 MVP(개인 활약 merit 가 가장 큰 사람) 한 명씩
+##   개인전: 합계 순위 1~3위 (공동 순위면 같은 단에 함께)
+static func awards(s: Dictionary) -> Array:
+    var st := standings(s)
+    var team_of: Dictionary = s.get("team_of", {})
+    var merit: Dictionary = s.get("merit", {})
+    var looks: Dictionary = s.get("looks", {})
+    var firsts: Dictionary = s.get("firsts", {})
+    var out := []
+    if not team_of.is_empty():
+        var teams := {}                        # 팀 -> {points, members: [standings 줄]}
+        for e in st:
+            var tm := String(team_of.get(e.key, ""))
+            if tm == "":
+                continue
+            if not teams.has(tm):
+                teams[tm] = {"team": tm, "points": 0, "members": []}
+            teams[tm].points = maxi(int(teams[tm].points), int(e.points))
+            teams[tm].members.append(e)
+        var order: Array = teams.values()
+        order.sort_custom(func(a, b): return int(a.points) > int(b.points) if int(a.points) != int(b.points) else String(a.team) < String(b.team))
+        var rank := 0
+        var prev := -1
+        for i in order.size():
+            var t: Dictionary = order[i]
+            if int(t.points) != prev:
+                rank = i + 1
+                prev = int(t.points)
+            if rank > 3:
+                break
+            var mem: Array = t.members
+            mem.sort_custom(func(a, b):
+                var ma := float(merit.get(a.key, 0.0))
+                var mb := float(merit.get(b.key, 0.0))
+                if not is_equal_approx(ma, mb):
+                    return ma > mb
+                if int(firsts.get(a.key, 0)) != int(firsts.get(b.key, 0)):
+                    return int(firsts.get(a.key, 0)) > int(firsts.get(b.key, 0))
+                return String(a.name) < String(b.name))
+            var mvp: Dictionary = mem[0]
+            var mates := PackedStringArray()
+            for k in range(1, mem.size()):
+                mates.append(String(mem[k].name))
+            out.append({"place": rank, "name": String(mvp.name), "key": String(mvp.key), "team": String(t.team),
+                    "points": int(t.points), "look": looks.get(mvp.key, []), "mvp": true, "mates": mates,
+                    "mate_looks": mem.slice(1).map(func(m): return looks.get(m.key, []))})
+        return out
+    for e in st:
+        if int(e.rank) > 3 or int(e.points) <= 0:
+            continue
+        if out.size() >= 6:
+            break
+        out.append({"place": int(e.rank), "name": String(e.name), "key": String(e.key), "team": "",
+                "points": int(e.points), "look": looks.get(e.key, []), "mvp": false, "mates": [], "mate_looks": []})
+    return out
 
 
 ## 합계 순위표 [{key, name, points, bot, rank}] (동점은 같은 순위)

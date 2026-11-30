@@ -113,6 +113,7 @@ var control_vel := Vector3.ZERO
 var knock := Vector3.ZERO
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
+var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
 const WAIST := 0.45                    # 허리 관절 높이
@@ -1709,6 +1710,28 @@ func _animate(delta: float) -> void:
         crouch = -0.09 * hit
         lean = 0.08 + 0.12 * hit
         k = 1.0 if hit > 0.6 else maxf(k, clampf(delta * 20.0, 0.0, 1.0))
+    elif cheer_pose > 0.0:
+        # 시상식 환호: 두 팔을 머리 위로 번쩍 들고 번갈아 흔듦 (작게면 가슴 앞에서 박수)
+        var w := sin(_t * 9.0)
+        if cheer_pose >= 0.75:
+            la = 2.95 + w * 0.15
+            ra = 2.95 - w * 0.15
+            arm_spread = 0.8 + w * 0.2
+            el = 0.15
+            er = 0.15
+            head_x = -0.25
+        else:
+            var clap := absf(sin(_t * 7.0))
+            la = 1.3
+            ra = 1.3
+            arm_spread = -0.25 + clap * 0.45
+            el = 0.9
+            er = 0.9
+            head_x = -0.1
+        lean = -0.05
+        bend = 0.05
+        twist = sin(_t * 3.0) * 0.15
+        k = maxf(k, clampf(delta * 16.0, 0.0, 1.0))
     elif golf_mode:
         # 골프 자세: 공을 앞에 두고 옆으로 서서(칠 쪽 = 왼쪽) 허리를 숙이고 두 손 모아 채를 쥠
         # golf_swing < 0 백스윙(허리·어깨를 오른쪽으로 비틀며 채를 듦), > 0 휘두른 뒤(왼쪽으로 돌아 마무리)

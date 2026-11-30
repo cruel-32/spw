@@ -1437,7 +1437,7 @@ func individual_scores() -> Array:
             r = idx + 1
             prev = sc
         var dn := diff_of(f.slot)
-        out.append({"rank": r, "name": f.display_name, "team": Teams.team_name(f.team) if f.team >= 0 else "",
+        out.append({"rank": r, "name": f.display_name, "key": participant(f).key, "team": Teams.team_name(f.team) if f.team >= 0 else "",
                 "detail": "%d점%s" % [sc, "" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]], "slot": f.slot})
     return out
 

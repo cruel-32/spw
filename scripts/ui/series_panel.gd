@@ -7,6 +7,7 @@ extends PanelContainer
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const Series := preload("res://scripts/core/series.gd")
+const Ceremony := preload("res://scripts/ui/award_ceremony.gd")
 
 var game: PartyGame
 
@@ -20,6 +21,9 @@ var _status: Label
 var _ready_btn: Button
 var _leave_btn: Button
 var _shown_key := ""
+var _ceremony: Control          ## 마지막 라운드가 끝나면 시상식 (닫으면 이 결과표)
+var _ceremony_done := false
+var _final_at := -1.0
 
 
 func _ready() -> void:
@@ -90,6 +94,16 @@ func _process(_delta: float) -> void:
         return
     var phase := String(s.phase)
     var final := phase == "final"
+    # 시상식: 마지막 라운드 결과를 2.5초 보여 준 뒤 띄우고, 닫으면 결과표
+    if final and not _ceremony_done and not (s.get("awards", []) as Array).is_empty():
+        _final_at = maxf(_final_at, 0.0) + _delta
+        if _final_at >= 2.5:
+            _open_ceremony(s.awards)
+        visible = false
+        return
+    if is_instance_valid(_ceremony):
+        visible = false
+        return
     var key := "%s|%d|%d" % [phase, int(s.round), (s.get("standings", []) as Array).size()]
     if key != _shown_key:
         _shown_key = key
@@ -179,3 +193,19 @@ func _on_ready_pressed() -> void:
     var me_ready: bool = (s.get("ready", []) as Array).has(Net.my_id)
     Net.round_ready(not me_ready)
     Sfx.play("ready_off" if me_ready else "ready_on")
+
+
+func _open_ceremony(awards: Array) -> void:
+    _ceremony_done = true
+    var layer := CanvasLayer.new()
+    layer.layer = 90
+    var host: Node = get_tree().current_scene if get_tree().current_scene else get_tree().root
+    host.add_child(layer)
+    _ceremony = Ceremony.new()
+    _ceremony.awards = awards
+    _ceremony.my_name = Net.nickname
+    _ceremony.theme = UI.make_theme()
+    layer.add_child(_ceremony)
+    _ceremony.closed.connect(func():
+        layer.queue_free()
+        Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
