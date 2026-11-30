@@ -17,7 +17,9 @@ const DEFAULTS := {
 	"invert_y": false,
 	"shake": true,
 	"volume": 0.8,
+	"quality": 0,                  # 그래픽 품질: 0 자동, 1 낮음, 2 보통, 3 높음
 }
+const QUALITY_NAMES := ["자동", "낮음", "보통", "높음"]
 
 ## [동작, 이름, 기본 키, 무리] — 무리가 같은 동작끼리만 키가 겹치지 않게 맞바꿈 (게임 조작 / 뒷북의 달인)
 const ACTIONS := [
@@ -101,6 +103,23 @@ static func default_keys() -> Dictionary:
 static func get_f(key: String) -> float:
 	ensure()
 	return float(values.get(key, DEFAULTS.get(key, 0.0)))
+
+
+static func get_i(key: String) -> int:
+	ensure()
+	return int(values.get(key, DEFAULTS.get(key, 0)))
+
+
+## 실제로 쓸 그래픽 품질 1 낮음 · 2 보통 · 3 높음 (자동이면 웹·모바일은 보통, PC는 높음)
+static func quality() -> int:
+	if OS.get_environment("SPW_QUALITY") != "":          # 개발용: 품질 강제
+		return clampi(int(OS.get_environment("SPW_QUALITY")), 1, 3)
+	var q := get_i("quality")
+	if q >= 1 and q <= 3:
+		return q
+	if OS.has_feature("web") or OS.has_feature("mobile") or OS.get_environment("SPW_LOW_SPEC") != "":
+		return 2
+	return 3
 
 
 static func get_b(key: String) -> bool:

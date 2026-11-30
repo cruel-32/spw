@@ -151,6 +151,8 @@ func _show_tab(i: int) -> void:
 			_body.add_child(srow)
 			_slider_row("소리 크기", "volume", 0.0, 1.0, true)
 			_check_row("화면 흔들림", "shake", "폭발·부딪힘 때 화면이 흔들려요")
+			_choice_row("그래픽 품질", "quality", Settings.QUALITY_NAMES,
+					"다음 판부터 적용 · 자동 = PC 높음, 웹·모바일 보통 · 낮음은 외곽선·먼지를 끄고 화면을 조금 흐리게 그려요")
 	_fit()
 
 
@@ -205,6 +207,34 @@ func _check_row(text: String, key: String, hint: String = "") -> void:
 		paint.call())
 	row.add_child(b)
 	_body.add_child(row)
+
+
+## 여러 개 중 하나 고르는 줄 (값 = 고른 번호)
+func _choice_row(text: String, key: String, names: Array, hint: String = "") -> void:
+	var box := UI.vbox(6)
+	box.add_child(UI.label(text, 18))
+	if hint != "":
+		var h := UI.label(hint, 14, UI.MUTED)
+		h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(h)
+	var row := UI.hbox(8)
+	var buttons: Array[Button] = []
+	var paint := func():
+		for i in buttons.size():
+			var on := Settings.get_i(key) == i
+			buttons[i].self_modulate = Color.WHITE if on else Color(0.62, 0.62, 0.62)
+	for i in names.size():
+		var b := UI.pill_button(String(names[i]), UI.TEAL)
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size.x = 80
+		b.pressed.connect(func():
+			Settings.values[key] = i
+			paint.call())
+		buttons.append(b)
+		row.add_child(b)
+	paint.call()
+	box.add_child(row)
+	_body.add_child(box)
 
 
 # ---- 키 설정

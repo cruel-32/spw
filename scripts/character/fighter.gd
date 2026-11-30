@@ -178,6 +178,7 @@ var _step_sign := 1.0
 var _dust: CPUParticles3D           # 착지·점프 먼지 (한 번에 터짐)
 var _dust_step: CPUParticles3D      # 달릴 때 발밑 작은 먼지
 static var _dust_mat: Material
+static var fx_level := 3            ## 그래픽 품질 (world 가 정함): 3 먼지 모두, 2 착지·점프 먼지만, 1 먼지 없음
 var _hit_fx: CPUParticles3D         # 맞았을 때 노란 별 튀김
 var _dizzy: Node3D                  # 경직 중 머리 위를 도는 별
 static var _star_mat: Material
@@ -1791,6 +1792,8 @@ func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
 ## 먼지 한 번 (step = 발걸음 작은 먼지)
 func _puff(step: bool, strength: float) -> void:
     if DisplayServer.get_name() == "headless" or not is_inside_tree() or not visible:
+        return
+    if fx_level < (3 if step else 2):
         return
     var p := _dust_step if step else _dust
     if p == null:

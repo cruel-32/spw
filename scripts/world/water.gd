@@ -3,6 +3,7 @@ extends RefCounted
 const SHADER := preload("res://shaders/water.gdshader")
 
 static var _noise: NoiseTexture2D
+static var quality := 3              ## 그래픽 품질 (world 가 정함): 3 촘촘한 물결, 2 성긴 물결, 1 물결 없는 판
 
 
 static func noise() -> NoiseTexture2D:
@@ -35,9 +36,12 @@ static func make_plane(size: float, deep: Color, far: Color = Color(0.45, 0.72, 
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(size, size)
-	pm.subdivide_width = 120
-	pm.subdivide_depth = 120
+	var sub: int = [0, 0, 48, 120][clampi(quality, 1, 3)]
+	pm.subdivide_width = sub
+	pm.subdivide_depth = sub
 	mi.mesh = pm
 	mi.material_override = material(deep, far)
+	if quality <= 1:
+		mi.material_override.set_shader_parameter("wave_height", 0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi

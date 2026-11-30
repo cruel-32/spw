@@ -8,6 +8,9 @@ const Procedural := preload("res://scripts/world/procedural.gd")
 const TERRAIN_SCRIPT := preload("res://scripts/world/terrain.gd")
 const GRASS_SCRIPT := preload("res://scripts/world/grass.gd")
 const Toon := preload("res://scripts/world/toon.gd")
+const Settings := preload("res://scripts/core/settings.gd")
+const Water := preload("res://scripts/world/water.gd")
+const FighterScript := preload("res://scripts/character/fighter.gd")
 const SKY_SHADER := preload("res://shaders/sky.gdshader")
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
@@ -48,10 +51,15 @@ func _ready() -> void:
 		_build_terrain()
 		_start_game()
 		return
-	# 웹(WebGL)·모바일은 GPU 부담을 줄이기 위해 풀 밀도를 낮춘다
+	# 그래픽 품질 (옵션, 자동이면 웹·모바일 보통 / PC 높음) — 머티리얼·물·효과를 만들기 전에 정해 둔다
+	var q := Settings.quality()
+	Toon.outline_enabled = q >= 2
+	Water.quality = q
+	FighterScript.fx_level = q
+	# 보통 이하: GPU 부담을 줄이기 위해 풀 밀도를 낮춘다
 	if _low_spec():
-		grass_density = minf(grass_density, 1.0)
-		grass_radius = minf(grass_radius, 60.0)
+		grass_density = minf(grass_density, 1.0 if q >= 2 else 0.5)
+		grass_radius = minf(grass_radius, 60.0 if q >= 2 else 40.0)
 	rng.seed = 20261124
 	_setup_input()
 	noise_tex = _make_noise_texture(512, 0.012, 3, 7)
@@ -364,7 +372,7 @@ func _build_ruins() -> void:
 # ---------------------------------------------------------------- 성능
 ## 웹(WebGL)·모바일: 그리기 부담을 줄인다
 func _low_spec() -> bool:
-	return OS.has_feature("web") or OS.has_feature("mobile") or OS.get_environment("SPW_LOW_SPEC") != ""
+	return Settings.quality() <= 2
 
 
 func _apply_low_spec() -> void:
@@ -376,6 +384,13 @@ func _apply_low_spec() -> void:
 	if sun:
 		sun.directional_shadow_max_distance = 60.0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	if Settings.quality() <= 1:
+		# 낮음: 3D 화면을 75% 해상도로 그려 늘림(글자·버튼은 그대로 선명), 계단 현상 보정 끔, 그림자는 가까이만
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().scaling_3d_scale = 0.75
+		if sun:
+			sun.directional_shadow_max_distance = 35.0
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 
 
 ## 배경 소품(나무·바위·유적)의 메쉬 수백 개를 재질·구역별로 합쳐 그리기 호출 수를 크게 줄인다
