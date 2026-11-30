@@ -700,6 +700,23 @@ static func _team_key(k: Array) -> float:
 
 
 # ================================================================ 진행
+## 화면 주사율이 물리(60)보다 높으면 장애물이 뚝뚝 끊겨 보임 → 그리는 프레임마다도 위치를 다시 정함 (서버는 안 그림)
+func _process(_delta: float) -> void:
+	if net_role == NetRole.SERVER or sections.is_empty():
+		return
+	var now := net_now()
+	for s: Course.Section in sections:
+		s.update(now)
+
+
+## 점프대로 날아가는 동안은 조작으로 방향을 못 틀게 (화살표 쪽으로 정확히 날아감)
+func adjust_move(f: Fighter, mv: Vector3) -> Vector3:
+	var s := section_at(f.global_position.z)
+	if s and s.has_method(&"lock_move") and s.call(&"lock_move", f):
+		return Vector3.ZERO
+	return mv
+
+
 func _physics_process(delta: float) -> void:
 	var now := net_now()
 	for s: Course.Section in sections:

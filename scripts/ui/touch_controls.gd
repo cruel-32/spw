@@ -168,16 +168,19 @@ func _draw() -> void:
     # 이동 스틱 (누르지 않을 땐 기본 위치에 흐리게)
     var origin := _stick_origin if _stick_index != -1 else Vector2(150, s.y - 150)
     var knob := origin + fighter.touch_move * STICK_RADIUS if _stick_index != -1 else origin
-    draw_circle(origin, STICK_RADIUS, Color(1, 1, 1, 0.18 if _stick_index != -1 else 0.1))
-    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.45), 3.0, true)
-    draw_circle(knob, KNOB_RADIUS, Color(1, 1, 1, 0.55 if _stick_index != -1 else 0.3))
+    # 밝은 배경(하늘·바다·흰 바닥)에서도 보이게 어두운 바탕 + 흰 테두리 + 진한 손잡이
+    draw_circle(origin, STICK_RADIUS, Color(0.08, 0.1, 0.18, 0.42 if _stick_index != -1 else 0.3))
+    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(0.08, 0.1, 0.18, 0.7), 7.0, true)
+    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.85), 3.0, true)
+    draw_circle(knob, KNOB_RADIUS + 3.0, Color(0.08, 0.1, 0.18, 0.75))
+    draw_circle(knob, KNOB_RADIUS, Color(1, 1, 1, 0.95 if _stick_index != -1 else 0.75))
 
     # 밀치기 버튼 (차징 게이지 링 포함)
     var pc := _push_center()
     var pushing := _push_index != -1
     var cd_ready := fighter.cooldown_timer <= 0.0
     var push_col := UI.PRIMARY if cd_ready else Color(0.55, 0.58, 0.65)
-    push_col.a = 0.85 if pushing else 0.6
+    push_col.a = 0.95 if pushing else 0.82
     draw_circle(pc, _push_radius(), push_col)
     draw_arc(pc, _push_radius(), 0, TAU, 48, Color(UI.INK, 0.8), 4.0, true)
     if fighter.charging:
@@ -191,7 +194,7 @@ func _draw() -> void:
     # 점프 버튼
     var jc := _jump_center()
     var jcol := UI.TEAL
-    jcol.a = 0.85 if _jump_index != -1 else 0.6
+    jcol.a = 0.95 if _jump_index != -1 else 0.82
     draw_circle(jc, _jump_radius(), jcol)
     draw_arc(jc, _jump_radius(), 0, TAU, 48, Color(UI.INK, 0.8), 4.0, true)
     _draw_label(jc, String(game.get("touch_jump_label")) if game.get("touch_jump_label") != null else "점프", 20)

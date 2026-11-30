@@ -20,12 +20,12 @@ const NAMES := {
 	"windmill": "누운 풍차", "hop": "징검다리 기둥", "logs": "통나무 굴리기", "drum": "회전 통 탈출", "holes": "구멍 벽",
 }
 
-const C_FLOOR := Color(0.98, 0.78, 0.36)
-const C_FLOOR2 := Color(0.5, 0.86, 0.52)
-const C_EDGE := Color(0.95, 0.45, 0.6)
-const C_HAZ := Color(0.95, 0.3, 0.35)
-const C_HAZ2 := Color(0.62, 0.42, 0.95)
-const C_METAL := Color(0.62, 0.66, 0.74)
+const C_FLOOR := Color(0.97, 0.7, 0.24)
+const C_FLOOR2 := Color(0.32, 0.76, 0.4)
+const C_EDGE := Color(0.93, 0.22, 0.52)
+const C_HAZ := Color(0.88, 0.1, 0.14)          ## 장애물 — 바닥(노랑·초록)과 확 구분되는 진한 빨강
+const C_HAZ2 := Color(0.42, 0.16, 0.86)        ## 장애물 2 — 진한 보라
+const C_METAL := Color(0.3, 0.34, 0.44)
 
 
 static func make(kind: String) -> Section:
@@ -99,7 +99,9 @@ class Section extends Node3D:
 	func mat(c: Color) -> Material:
 		var key := c.to_html()
 		if not _mats.has(key):
-			_mats[key] = Toon.make(c, {"rim_strength": 0.25})
+			# 하늘 위 밝은 조명에서 색이 바래 보여서, 채도는 올리고 밝기는 낮춰 진하게
+			var hc := Color.from_hsv(c.h, clampf(c.s * 1.3 + 0.05, 0.0, 1.0), c.v * 0.8, c.a)
+			_mats[key] = Toon.make(hc, {"rim_strength": 0.15})
 		return _mats[key]
 
 	## 고정 상자 (윗면 높이 top, 가운데 x·z, 크기)
@@ -895,7 +897,16 @@ class Pads extends Section:
 	var pads: Array = []           ## [점프대 위치, 날아갈 곳, 날아갈 섬 번호(-1 출구)]
 	var dist := {}                 ## 섬 번호 -> 출구까지 점프대 몇 번 (봇)
 	var aim := {}
+	var flying := {}               ## 점프대로 날아가는 중 (조작으로 방향을 못 틀게 — 화살표 쪽으로 정확히)
 	var exit_z := 0.0
+
+	func lock_move(f: Fighter) -> bool:
+		if not flying.has(f.slot):
+			return false
+		if f.is_on_floor() and Time.get_ticks_msec() - int(flying[f.slot]) > 250:
+			flying.erase(f.slot)
+			return false
+		return true
 
 	func build() -> void:
 		width = 30.0
@@ -923,7 +934,7 @@ class Pads extends Section:
 		if not ok:                     # 그래도 안 되면 앞으로 가는 점프대를 하나씩 보탬
 			for key in plan.keys():
 				var r := int(key) / 2
-				var fw: int = -1 if r == ROWS - 1 else int(key) + 2
+				var fw: int = -1 if r == ROWS - 1 else int(key) + 2   # 바로 앞 섬
 				if not (plan[key] as Array).has(fw):
 					(plan[key] as Array).append(fw)
 			_solve(plan)
@@ -953,16 +964,24 @@ class Pads extends Section:
 						cand.append(rr * 2 + cc)
 			if r == ROWS - 1:
 				cand.append(-1)
-			var n: int = [0, 1, 1, 2, 2][rng.randi_range(0, 4)]
+			# 대각선은 자주 나오게 (무게 3), 출구 2, 나머지 1
+			var bag: Array = []
+			for tk in cand:
+				var w := 2 if int(tk) < 0 else (3 if int(tk) >= 0 and (int(tk) / 2) != r and (int(tk) % 2) != c else 1)
+				for i in w:
+					bag.append(tk)
+			var n: int = [1, 1, 2, 2, 2][rng.randi_range(0, 4)]
 			var picks: Array = []
-			for i in n:
-				var tk = cand[rng.randi_range(0, cand.size() - 1)]
+			for i in 6:
+				if picks.size() >= n:
+					break
+				var tk = bag[rng.randi_range(0, bag.size() - 1)]
 				if not picks.has(tk):
 					picks.append(tk)
 			plan[key] = picks
 		return plan
 
-	## 출구까지 거리 (점프대 + 같은 줄 옆 섬 걷기). 첫 줄 어느 섬에서든 닿으면 true
+	## 출구까지 점프대 몇 번 (섬 사이는 걸어서 못 건넘). 첫 줄 섬 둘 다 닿아야 true
 	func _solve(plan: Dictionary) -> bool:
 		dist.clear()
 		var changed := true
@@ -973,14 +992,10 @@ class Pads extends Section:
 				for tk in plan[key]:
 					var dd: float = 0.0 if int(tk) < 0 else float(dist.get(int(tk), INF))
 					best = minf(best, dd + 1.0)
-				# 같은 줄 옆 섬으로 걸어서(높이 차가 1.7 이하면 점프로) 건너감
-				var other := int(key) ^ 1
-				if absf((isl[key] as Vector3).y - (isl[other] as Vector3).y) < 1.8:
-					best = minf(best, float(dist.get(other, INF)) + 1.5)
 				if best < float(dist.get(key, INF)):
 					dist[key] = best
 					changed = true
-		return dist.has(0) or dist.has(1)
+		return dist.has(0) and dist.has(1)
 
 	func _pad(p: Vector3, tgt: Vector3, tk: int) -> void:
 		pads.append([p, tgt, tk])
@@ -999,14 +1014,14 @@ class Pads extends Section:
 		mi.position = p + Vector3(0, 0.1, 0)
 		var yaw := Node3D.new()
 		add_child(yaw)
-		yaw.position = p + Vector3(0, 0.25, 0)
+		yaw.position = p + Vector3(0, 0.32, 0)
 		var d := Vector3(tgt.x - p.x, 0, tgt.z - p.z)
 		yaw.rotation.y = atan2(-d.x, -d.z)
 		var ar := MeshInstance3D.new()
 		var pm := PrismMesh.new()
-		pm.size = Vector3(1.1, 0.9, 0.1)
+		pm.size = Vector3(1.6, 1.4, 0.18)
 		ar.mesh = pm
-		ar.material_override = mat(C_EDGE)
+		ar.material_override = mat(Color(0.12, 0.12, 0.2))
 		ar.rotation.x = -PI * 0.5
 		yaw.add_child(ar)
 
@@ -1027,6 +1042,7 @@ class Pads extends Section:
 				f.knock = Vector3(tgt.x - l.x, 0, tgt.z - l.z).normalized() * k
 				f.control_vel = Vector3.ZERO
 				aim[f.slot] = tgt
+				flying[f.slot] = Time.get_ticks_msec()
 				if not srv():
 					Sfx.play_at("race_boing", f.global_position, f, 2.0)
 				return
@@ -1061,15 +1077,6 @@ class Pads extends Section:
 			var score := (0.0 if tk < 0 else float(dist.get(tk, 99.0))) + absf(p.x - l.x) * 0.02
 			if best.is_empty() or score < float(best[1]):
 				best = [p, score]
-		var walk := INF
-		if here >= 0:
-			var other := here ^ 1
-			if absf((isl[here] as Vector3).y - (isl[other] as Vector3).y) < 1.8:
-				walk = float(dist.get(other, INF)) + 0.5
-		if here >= 0 and (best.is_empty() or walk < float(best[1])) and walk < INF:
-			var o: Vector3 = isl[here ^ 1]
-			var gap := not solid_at(f, Vector3(o.x - l.x, 0, o.z - l.z), 1.0, 1.0, 2.0)
-			return {"x": o.x, "tz": o.z, "jump": gap or o.y - l.y > 0.4}
 		if best.is_empty():
 			return {"x": l.x}
 		var bp: Vector3 = best[0]
@@ -1360,19 +1367,22 @@ class Windmill extends Section:
 			add_child(b)
 			# 가운데 둥근 판 + 날개 네 장 (윗면 = 높이 0)
 			var hub := CollisionShape3D.new()
-			hub.shape = disc_shape(HUB, 0.7)
-			hub.position.y = -0.35
+			hub.shape = disc_shape(HUB, 0.74)
+			hub.position.y = -0.33
 			b.add_child(hub)
 			for w in BLADES:
 				var a := w * TAU / BLADES
 				var bl := CollisionShape3D.new()
-				bl.shape = box_shape(Vector3(R - 1.5, 0.7, BW))
-				bl.position = Vector3(cos(a) * (R * 0.5 + 0.75), -0.35, -sin(a) * (R * 0.5 + 0.75))
+				# 날개끼리·가운데 판과 겹치는 면이 같은 높이면 깜빡거림 → 날개마다 살짝 다른 높이, 가운데 판이 제일 위
+				var bl_len := R - HUB * 0.7
+				var bl_mid := HUB * 0.7 + bl_len * 0.5
+				bl.shape = box_shape(Vector3(bl_len, 0.7, BW))
+				bl.position = Vector3(cos(a) * bl_mid, -0.36 - w * 0.006, -sin(a) * bl_mid)
 				bl.rotation.y = a
 				b.add_child(bl)
 				if not srv():
 					var mi := MeshInstance3D.new()
-					mi.mesh = box_mesh(Vector3(R - 1.5, 0.7, BW))
+					mi.mesh = box_mesh(Vector3(bl_len, 0.7, BW))
 					mi.material_override = mat(C_FLOOR2 if w % 2 == 0 else C_FLOOR)
 					mi.position = bl.position
 					mi.rotation.y = a
@@ -1382,10 +1392,10 @@ class Windmill extends Section:
 				var cm := CylinderMesh.new()
 				cm.top_radius = HUB
 				cm.bottom_radius = HUB
-				cm.height = 0.7
+				cm.height = 0.74
 				hm.mesh = cm
 				hm.material_override = mat(C_EDGE)
-				hm.position.y = -0.35
+				hm.position.y = -0.33
 				b.add_child(hm)
 				# 아래로 내려가는 기둥 (보이기만)
 				box(c + Vector3(0, -12.0, 0), Vector3(1.6, 22.0, 1.6), C_METAL, false)
@@ -1698,15 +1708,20 @@ class Drum extends Section:
 			cm.cap_top = false
 			cm.cap_bottom = false
 			mi.mesh = cm
-			var m := StandardMaterial3D.new()
-			m.albedo_color = Color(0.55, 0.75, 1.0, 0.28)
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.cull_mode = BaseMaterial3D.CULL_DISABLED
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mi.material_override = m
-			mi.rotation.x = PI * 0.5
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			tube.add_child(mi)
+			# 반투명 통: 안쪽 면(뒤)을 먼저, 바깥 면(앞)을 나중에 그려 돌 때 깨져 보이지 않게
+			for pass_i in 2:
+				var m := StandardMaterial3D.new()
+				m.albedo_color = Color(0.3, 0.5, 0.95, 0.3)
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				m.cull_mode = BaseMaterial3D.CULL_FRONT if pass_i == 0 else BaseMaterial3D.CULL_BACK
+				m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				m.render_priority = pass_i
+				var mm := mi if pass_i == 0 else MeshInstance3D.new()
+				mm.mesh = cm
+				mm.material_override = m
+				mm.rotation.x = PI * 0.5
+				mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				tube.add_child(mm)
 			for i in 8:                     # 도는 게 보이게 띠
 				var a := i * TAU / 8.0
 				var st := MeshInstance3D.new()
@@ -1862,8 +1877,6 @@ class HoleWalls extends Section:
 					mi3.position = cs3.position
 					b.add_child(mi3)
 			walls.append([b, z, amp, rng.randf_range(0.7, 1.3), rng.randf() * TAU, hb])
-			box(Vector3(-width * 0.5 - 0.6, WH * 0.5, z), Vector3(0.6, WH + 0.6, 1.6), C_METAL, false)
-			box(Vector3(width * 0.5 + 0.6, WH * 0.5, z), Vector3(0.6, WH + 0.6, 1.6), C_METAL, false)
 
 	func hole_x(k: int, t: float) -> float:
 		var e: Array = walls[k]
