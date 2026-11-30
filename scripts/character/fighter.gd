@@ -167,6 +167,17 @@ var _t := 0.0
 var _anim_time := 0.0
 var _anim_amp := 0.0
 var _air_blend := 0.0
+# 움직임 연출 (보이기만, 조작엔 영향 없음): 착지 찌그러짐·점프 늘어남·방향 틀 때 기울기·먼지
+var _was_grounded := true
+var _fall_v := 0.0                  # 공중에 있는 동안 가장 빠른 낙하 속도 (착지 세기)
+var _squash := 0.0                  # 1 = 막 세게 착지
+var _stretch := 0.0                 # 1 = 막 점프
+var _bank := 0.0
+var _prev_yaw := 0.0
+var _step_sign := 1.0
+var _dust: CPUParticles3D           # 착지·점프 먼지 (한 번에 터짐)
+var _dust_step: CPUParticles3D      # 달릴 때 발밑 작은 먼지
+static var _dust_mat: Material
 
 # 노드
 var visual: Node3D
@@ -1718,7 +1729,7 @@ func _animate(delta: float) -> void:
     left_arm.rotation.z = lerpf(left_arm.rotation.z, -arm_spread, k)
     right_arm.rotation.z = lerpf(right_arm.rotation.z, arm_spread, k)
     visual.rotation.x = lerpf(visual.rotation.x, lean, k)
-    visual.rotation.z = lerpf(visual.rotation.z, wobble, k)
+    visual.rotation.z = lerpf(visual.rotation.z - _bank, wobble, k)     # _bank 는 _animate_motion 이 따로 더함
     visual.position = Vector3(jitter, crouch, 0.0)
     torso.rotation.x = lerpf(torso.rotation.x, bend, k)
     torso.rotation.y = lerpf(torso.rotation.y, twist, k)
@@ -1727,3 +1738,120 @@ func _animate(delta: float) -> void:
     right_fore.rotation.x = lerpf(right_fore.rotation.x, er, k)
     head.rotation.x = lerpf(head.rotation.x, head_x - bend * 0.5, k)
     head.rotation.z = lerpf(head.rotation.z, sin(_anim_time * 0.5) * 0.08 * _anim_amp + wobble * 0.6, k)
+    _animate_motion(delta, grounded, hspeed)
+
+
+## 움직임 연출: 착지하면 위아래로 눌렸다 펴지고, 뛰어오르면 살짝 늘어나고, 달리며 방향을 틀면 안쪽으로 기울고, 먼지가 인다
+## 모두 visual(겉모습)만 바꾼다 — 위치·속도·충돌·조작은 그대로
+func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
+    var still := golf_mode or drum_mode
+    if not grounded:
+        _fall_v = minf(_fall_v, velocity.y)
+        if _was_grounded and velocity.y > 2.0 and not still:
+            _stretch = 1.0
+            _puff(false, 0.6)
+    elif not _was_grounded:
+        var hit := clampf((-_fall_v - 3.0) / 12.0, 0.0, 1.0)      # 낙하 3m/s 이하는 거의 없음, 15m/s 이상이면 최대
+        if hit > 0.05 and not still:
+            _squash = maxf(_squash, 0.35 + 0.65 * hit)
+            _puff(false, 0.4 + 0.6 * hit)
+        _fall_v = 0.0
+    _was_grounded = grounded
+    # 찌그러짐은 빠르게 되돌아오며 살짝 튕김 (감쇠 진동)
+    _squash = maxf(_squash - delta * 4.5, 0.0)
+    _stretch = maxf(_stretch - delta * 3.0, 0.0)
+    var sq := sin(_squash * PI * 0.5) * 0.24 - sin(_squash * PI * 2.0) * 0.03 * _squash
+    var st := _stretch * 0.12
+    var sy := 1.0 - sq + st
+    var sxz := 1.0 + sq * 0.6 - st * 0.45
+    visual.scale = Vector3(sxz, sy, sxz) * body_scale
+    # 방향 틀 때 안쪽으로 기울기 (빨리 달릴수록 크게)
+    var yaw_rate := wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.001)
+    _prev_yaw = rotation.y
+    var bank_goal := 0.0
+    if grounded and not still:
+        bank_goal = clampf(yaw_rate * 0.035 * clampf(hspeed / move_speed, 0.0, 1.2), -0.22, 0.22)
+    _bank = lerpf(_bank, bank_goal, clampf(delta * 10.0, 0.0, 1.0))
+    visual.rotation.z += _bank
+    # 달릴 때 발이 땅에 닿는 순간마다 작은 먼지
+    if grounded and hspeed > move_speed * 0.7 and not still:
+        var sg := signf(sin(_anim_time))
+        if sg != _step_sign:
+            _step_sign = sg
+            _puff(true, 1.0)
+
+
+## 먼지 한 번 (step = 발걸음 작은 먼지)
+func _puff(step: bool, strength: float) -> void:
+    if DisplayServer.get_name() == "headless" or not is_inside_tree() or not visible:
+        return
+    var p := _dust_step if step else _dust
+    if p == null:
+        p = _make_dust(step)
+        if step:
+            _dust_step = p
+        else:
+            _dust = p
+    p.global_position = global_position + Vector3(0, 0.05, 0)
+    p.scale_amount_min = (0.5 if step else 0.7) * strength
+    p.scale_amount_max = (0.8 if step else 1.2) * strength
+    p.restart()
+
+
+func _make_dust(step: bool) -> CPUParticles3D:
+    if _dust_mat == null:
+        var m := StandardMaterial3D.new()
+        m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        m.vertex_color_use_as_albedo = true
+        m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+        m.albedo_color = Color(1, 1, 1)
+        # 가운데가 진하고 가장자리로 흐려지는 동그란 점
+        var gt := GradientTexture2D.new()
+        gt.width = 32
+        gt.height = 32
+        gt.fill = GradientTexture2D.FILL_RADIAL
+        gt.fill_from = Vector2(0.5, 0.5)
+        gt.fill_to = Vector2(0.5, 0.0)
+        var gg := Gradient.new()
+        gg.set_color(0, Color(1, 1, 1, 1))
+        gg.set_color(1, Color(1, 1, 1, 0))
+        gg.add_point(0.55, Color(1, 1, 1, 0.8))
+        gt.gradient = gg
+        m.albedo_texture = gt
+        _dust_mat = m
+    var p := CPUParticles3D.new()
+    p.top_level = true
+    p.emitting = false
+    p.one_shot = true
+    p.explosiveness = 1.0
+    p.amount = 4 if step else 10
+    p.lifetime = 0.35 if step else 0.5
+    var q := QuadMesh.new()
+    q.size = Vector2(0.3, 0.3)
+    q.material = _dust_mat
+    p.mesh = q
+    p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+    p.emission_ring_axis = Vector3.UP
+    p.emission_ring_radius = 0.25
+    p.emission_ring_inner_radius = 0.1
+    p.emission_ring_height = 0.0
+    p.direction = Vector3(0, 0.4, 0)
+    p.spread = 90.0
+    p.flatness = 0.7
+    p.initial_velocity_min = 0.6 if step else 1.2
+    p.initial_velocity_max = 1.2 if step else 2.4
+    p.gravity = Vector3(0, 0.6, 0)
+    p.damping_min = 3.0
+    p.damping_max = 4.0
+    var c := Curve.new()
+    c.add_point(Vector2(0.0, 0.6))
+    c.add_point(Vector2(0.3, 1.0))
+    c.add_point(Vector2(1.0, 0.0))
+    p.scale_amount_curve = c
+    var g := Gradient.new()
+    g.set_color(0, Color(0.97, 0.95, 0.9, 0.85))
+    g.set_color(1, Color(0.97, 0.95, 0.9, 0.0))
+    p.color_ramp = g
+    add_child(p)
+    return p

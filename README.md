@@ -346,6 +346,7 @@ DNS에 `spwsv.cloudish.cloud` 레코드가 없다면(와일드카드 미사용) 
 - 툰 재질: `scripts/world/toon.gd` (`Toon.make(색, 옵션)`). 기본으로 외곽선(`shaders/outline.gdshader`, 뒤집은 껍질을 화면 픽셀 기준 2.2px 두께, 720p 기준으로 해상도에 맞춰 늘어남)이 붙는다. 외곽선 색은 본래 색을 어둡게 한 같은 색 계열. 끄려면 옵션 `"outline": 0`
 - 둥근 상자: `scripts/world/shapes.gd` `Shapes.rounded_box(크기, 반경)` — 모서리를 둥글린 상자 메시(같은 크기는 캐시). 충돌 모양은 그대로 상자
 - 캐릭터(`scripts/character/fighter.gd`): 허리(`torso`, 높이 0.45) 위에 윗몸·머리·팔이 붙어 숙이기·비틀기, 팔꿈치(`left_fore`/`right_fore`)에서 아래팔이 한 번 더 굽는다. 눈·단추 같은 작은 부품은 외곽선 없음
+- 움직임 연출(`fighter.gd` `_animate_motion`, 겉모습만): 착지 세기에 따라 눌렸다 펴짐, 점프 순간 늘어남, 방향 틀 때 안쪽 기울기, 착지·점프·발걸음 먼지(CPUParticles3D). 조작은 원래 있던 지면 가속 14·공중 4, 코요테 0.1초, 점프 버퍼 0.12초 그대로
 - 화면 보정(`scripts/world/world.gd`): 주변광 0.34, 채도 1.14, 대비 1.09
 
 # 돌피하기 (`games/rock_dodge`)
