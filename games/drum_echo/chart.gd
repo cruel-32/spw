@@ -140,7 +140,7 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
 
 # ================================================================ 난이도 (사람마다 따로 고름, 곡은 같이 들음)
 ## 0 쉬움: 북 파트에서 박(4분음표) 자리 노트와 피버만, 서로 거의 한 박 이상 떨어지게
-## 1 보통: 북 파트 그대로 (+ 멜로디 따라 치기는 이후 단계)
+## 1 보통: 북 파트 + 곡을 따라 치는 노트(멜로디 음 시작·반주 리듬, 차례의 mel) 중 8분음표 자리 (양옆과 8분 이상 떨어진 것만)
 ## 2 어려움: 북 파트 + 멜로디(리드 리프) 자리 + 8분음표 빈칸 채우기 (하이햇·셰이커 자리)
 ## 점수: 노트 하나의 점수 = 기본 점수 × (보통 노트 수 / 내 노트 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%
 const DIFF_NAMES := ["쉬움", "보통", "어려움"]
@@ -167,6 +167,15 @@ static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
         return out
     for n in base:
         out.append(n.duplicate())
+    if diff == 1:
+        # 보통: 곡을 따라 치는 노트 중 8분음표 자리만 더한다 (멜로디·반주 리듬 — 북 파트만 치는 것보다 곡이 느껴지게)
+        var half := beat_ms * 0.5
+        var on8 := []
+        for m in turn.get("mel", []):
+            var ph := fposmod(float(m[0]), half)
+            if ph < 25.0 or ph > half - 25.0:
+                on8.append(m)
+        _add_free(out, on8, maxf(half * 0.95, 90.0), int(turn.bars) * 2)     # 한 마디에 평균 2개까지 (너무 어려워지지 않게)
     if diff >= 2:
         _add_free(out, turn.get("mel", []), 90.0)
         # 8분음표 빈칸: 양옆 노트와 한 칸(8분) 이상 떨어진 8분 자리에 하나씩 (앞 노트와 반대 북)
@@ -182,8 +191,11 @@ static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
 
 
 ## cand 의 [ms, 북] 중 기존 노트(피버 누르는 구간 포함)와 gap ms 이상 떨어진 것만 더한다. 북 -1 = 앞 노트와 반대
-static func _add_free(out: Array, cand: Array, gap: float) -> void:
+static func _add_free(out: Array, cand: Array, gap: float, limit: int = 1 << 30) -> void:
+    var added := 0
     for c in cand:
+        if added >= limit:
+            return
         var ms := float(c[0])
         var ok := true
         var prev_lane := 0
@@ -200,6 +212,7 @@ static func _add_free(out: Array, cand: Array, gap: float) -> void:
         if ok:
             var lane := int(c[1]) if int(c[1]) >= 0 else 1 - prev_lane
             out.append([int(ms), lane, -1])
+            added += 1
 
 
 ## 이 난이도의 점수 배율 (노트 하나당)

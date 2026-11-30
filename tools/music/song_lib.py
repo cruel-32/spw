@@ -341,18 +341,24 @@ def funk_arrange(b, bar, ctx, add):
 
 
 def melody_notes(song, bars, c0, n, bar_len, step, base):
-    """차례 안 멜로디(리드·색소폰 리프)의 음 시작 자리 → 덧칠 노트 [[ms, 북]] (어려운 악보·멜로디 따라 치기용)
-    북: 리프 안에서 높은 음 = 딱, 낮은 음 = 둥. 북 파트 노트와 90ms 안으로 붙거나 피버 누르는 중인 자리는 뺀다"""
+    """차례 안 '곡을 따라 치는' 노트 후보 [[ms, 북, 출처]] (보통·어려움 악보에 덧칠)
+    출처 0 = 멜로디(리드·색소폰 리프 음 시작): 리프 안에서 높은 음 = 딱, 낮은 음 = 둥
+    출처 1 = 반주 리듬(코드·파워코드 찍는 자리, 리프가 없는 마디): 박 위 = 둥, 엇박 = 딱
+    북 파트 노트와 90ms 안으로 붙거나 피버·연타 구간 안은 뺀다"""
     riffs = song.get("riffs", {})
     keys = ["sax"]
+    rhythm_layers = []
     for L in song.get("layers", []):
         if L.get("type") == "lead":
             k = L.get("key", "lead")
             if k not in keys:
                 keys.append(k)
+        elif L.get("type") in ("chord", "power") and "steps" in L:
+            rhythm_layers.append(L)
     cand = []
     for k in range(n):
         bar = bars[c0 + k]
+        got = False
         for key in keys:
             name = bar.get(key)
             if not name or name not in riffs:
@@ -365,18 +371,33 @@ def melody_notes(song, bars, c0, n, bar_len, step, base):
             prev = None
             for (st, d, pitch) in r:
                 lane = 1 if (pitch > mid or (pitch == mid and prev is not None and pitch > prev)) else 0
-                cand.append([int(round((k * bar_len + st * step) * 1000)), lane])
+                cand.append([int(round((k * bar_len + st * step) * 1000)), lane, 0])
                 prev = pitch
+            got = True
             break                                   # 마디마다 리프 하나만
-    holds = [(b[0], b[2]) for b in base if b[2] >= 0]
+        if got:
+            continue
+        sec = bar.get("sec", bar.get("role"))
+        for L in rhythm_layers:
+            if not _active(L, bar):
+                continue
+            steps = _by_sec(L["steps"], sec)
+            if not steps or len(steps) > 8:          # 너무 촘촘한(8분 이상 깔리는) 반주는 리듬으로 안 씀
+                continue
+            for x in steps:
+                st = x[0]
+                if 0 <= st < 16:
+                    cand.append([int(round((k * bar_len + st * step) * 1000)), 0 if st % 4 == 0 else 1, 1])
+            break
+    spans = [(b[0], b[2]) for b in base if b[2] >= 0]
     taken = sorted(b[0] for b in base)
     out = []
-    for ms, lane in sorted(cand):
+    for ms, lane, src in sorted(cand):
         if any(abs(ms - t) < 90 for t in taken):
             continue
-        if any(h0 - 90 < ms < h1 + 90 for h0, h1 in holds):
+        if any(h0 - 90 < ms < h1 + 90 for h0, h1 in spans):
             continue
-        out.append([ms, lane])
+        out.append([ms, lane, src])
         taken.append(ms)
     return out
 
