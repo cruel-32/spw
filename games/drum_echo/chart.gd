@@ -125,7 +125,10 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
         var n := int(td.bars)
         var notes := []
         for nn in td.notes:
-            notes.append([int(nn[0]), int(nn[1]), int(nn[2])])
+            var e := [int(nn[0]), int(nn[1]), int(nn[2])]
+            if nn.size() > 3 and int(nn[3]) == 1:
+                e.append(1)                 # 연타
+            notes.append(e)
         var mel := []
         for m in td.get("mel", []):
             mel.append([int(m[0]), int(m[1])])
@@ -156,14 +159,14 @@ static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
             var ms := float(n[0])
             var ph := fposmod(ms, beat_ms)
             var on_beat := ph < 25.0 or ph > beat_ms - 25.0
-            if (on_beat or is_fever(n)) and ms - last >= beat_ms * 0.9:
-                out.append([int(n[0]), int(n[1]), int(n[2])])
-                last = float(n[2]) if is_fever(n) else ms
+            if is_roll(n) or ((on_beat or is_fever(n)) and ms - last >= beat_ms * 0.9):
+                out.append(n.duplicate())
+                last = float(n[2]) if has_span(n) else ms
         if out.is_empty() and not base.is_empty():
-            out.append([int(base[0][0]), int(base[0][1]), int(base[0][2])])
+            out.append(base[0].duplicate())
         return out
     for n in base:
-        out.append([int(n[0]), int(n[1]), int(n[2])])
+        out.append(n.duplicate())
     if diff >= 2:
         _add_free(out, turn.get("mel", []), 90.0)
         # 8분음표 빈칸: 양옆 노트와 한 칸(8분) 이상 떨어진 8분 자리에 하나씩 (앞 노트와 반대 북)
@@ -187,7 +190,7 @@ static func _add_free(out: Array, cand: Array, gap: float) -> void:
         var prev_ms := -1e9
         for n in out:
             var a := float(n[0])
-            var e := float(n[2]) if is_fever(n) else a
+            var e := float(n[2]) if has_span(n) else a
             if ms > a - gap and ms < e + gap:
                 ok = false
                 break
@@ -232,13 +235,46 @@ static func note_end_time(turn: Dictionary, n: Array) -> float:
 
 
 static func is_fever(n: Array) -> bool:
+    return n.size() > 2 and int(n[2]) >= 0 and not is_roll(n)
+
+
+## 연타 노트 [시작, 0, 끝, 1]: 그 동안 둥·딱 아무거나 많이 칠수록 점수 (판정 없음)
+static func is_roll(n: Array) -> bool:
+    return n.size() > 3 and int(n[3]) == 1
+
+
+## 시작~끝 구간을 차지하는 노트 (피버·연타)
+static func has_span(n: Array) -> bool:
     return n.size() > 2 and int(n[2]) >= 0
+
+
+const ROLL_POINTS := 12             ## 연타 한 번
+const ROLL_RATE_CAP := 18.0         ## 1초에 이보다 많이 친 것은 안 셈 (서버가 자름)
+const GOGO_MULT := 1.2              ## 고고타임(신나는 구간, 차례 kit 1): 점수 1.2배
+
+
+static func roll_cap(turn: Dictionary, n: Array) -> int:
+    return int(ceil((note_end_time(turn, n) - note_time(turn, n)) * ROLL_RATE_CAP)) + 1
+
+
+static func is_gogo(turn: Dictionary) -> bool:
+    return int(turn.get("kit", 0)) == 1
+
+
+## 봇 연타 횟수 (서버·화면이 같은 씨앗)
+static func bot_roll(turn: Dictionary, n: Array, skill: float, seed_value: int) -> int:
+    var rng := RandomNumberGenerator.new()
+    rng.seed = seed_value
+    var dur := note_end_time(turn, n) - note_time(turn, n)
+    return int(dur * rng.randf_range(6.0, 9.0 + skill * 5.0))
 
 
 ## 판정할 노트 수 (피버 = 누름·뗌 2개)
 static func units(notes: Array) -> int:
     var u := 0
     for n in notes:
+        if is_roll(n):
+            continue
         u += 2 if is_fever(n) else 1
     return u
 
@@ -249,7 +285,7 @@ static func judge_response(turn: Dictionary, notes: Array, taken: Dictionary, la
     var best := -1
     var best_off := 1e9
     for i in notes.size():
-        if taken.has(i) or int(notes[i][1]) != lane:
+        if taken.has(i) or int(notes[i][1]) != lane or is_roll(notes[i]):
             continue
         var off := t - note_time(turn, notes[i])
         if absf(off) < absf(best_off):

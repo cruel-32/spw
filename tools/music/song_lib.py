@@ -23,6 +23,8 @@ import sfrender as R
 CH_BASS, CH_CLAV, CH_EP, CH_SAX, CH_BRASS, CH_DRUM = 0, 1, 2, 3, 4, 9
 PROGRAMS = {CH_BASS: (0, 33), CH_CLAV: (0, 7), CH_EP: (0, 4), CH_SAX: (0, 65), CH_BRASS: (0, 61), CH_DRUM: (128, 0)}
 DRUM_GAIN = 0.75
+ROLL_FROM = 8                        # 연타: 신나는 블록 마지막 마디의 몇 번째 16분 칸부터 (끝까지)
+ROLL_TAIL_MS = 40                    # 연타 끝을 마디 끝보다 살짝 앞에 (다음 노트와 붙지 않게)
 MAX_TURN_BARS = 4                    # 차례 하나 = 북 마디 최대 4개 (점수 정산·노트 발표 단위)
 ROLL_STEP_16 = 1                     # 피버 '드르륵' 간격 = 16분음표 (게임의 ROLL_STEP 0.125초와 같음, 120 BPM)
 
@@ -442,11 +444,28 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
                     e = -1 if h <= 0 else int(round((k * bar_len + (s + h) * step) * 1000))
                     tnotes.append([ms, lane, e])
         tnotes.sort()
+        # 연타(0.30.1~): 신나는 블록의 마지막 마디 뒤 절반(8~16칸) = 연타 구간 — 그 자리 북 노트는 빼고 [시작, 0, 끝, 1]
+        for k in range(n):
+            bi = blocks[c0 + k]
+            if bi is not None and bi[1] and bi[3] and song.get("rolls", True):
+                r0 = int(round((k * bar_len + ROLL_FROM * step) * 1000))
+                r1 = int(round((k * bar_len + 16 * step) * 1000)) - ROLL_TAIL_MS
+                tnotes = [x for x in tnotes if not (r0 - 90 < x[0] < r1 + 90) and not (x[2] >= 0 and x[2] > r0 - 90 and x[0] < r1)]
+                tnotes.append([r0, 0, r1, 1])
+        tnotes.sort()
         mel = melody_notes(song, bars, c0, n, bar_len, step, tnotes)
         a = c0 * bar_len
         kv = blocks[c0][4] if blocks[c0] is not None else 0          # 이 차례의 북 소리 (구간마다 다름)
-        for (ms, lane, e) in tnotes:
+        for nt in tnotes:
+            ms, lane, e = nt[0], nt[1], nt[2]
             smp = kits[kv][0] if lane == 0 else kits[kv][1]
+            if len(nt) > 3 and nt[3] == 1:              # 연타: 16분음표마다 둥·딱 번갈아 (점점 세게)
+                t, k2 = ms, 0
+                while t < e:
+                    place(host, kits[kv][k2 % 2], a + t / 1000.0, 0.55 + 0.45 * (t - ms) / max(e - ms, 1))
+                    t += step * 1000
+                    k2 += 1
+                continue
             place(host, smp, a + ms / 1000.0)
             if e >= 0:                                   # 피버: 누르는 동안 16분음표마다 작게
                 t = ms + step * 1000 * ROLL_STEP_16

@@ -192,10 +192,15 @@ func _process(delta: float) -> void:
     _place(_sub, hr.position.y - 16.0)
     # 판정 문구 (노트 길 위, 0.6초 동안)
     var age: float = Time.get_ticks_msec() / 1000.0 - game.last_judge_time
-    _judge.visible = age < 0.6 and game.last_judge != ""
+    _judge.visible = (age < 0.6 and game.last_judge != "") or game.my_roll_count > 0
     if _judge.visible:
-        _judge.text = Chart.JUDGE_NAMES.get(game.last_judge, game.last_judge)
-        _judge.add_theme_color_override("font_color", game._judge_color(game.last_judge))
+        if game.my_roll_count > 0:
+            _judge.text = "연타 %d!" % game.my_roll_count
+            _judge.add_theme_color_override("font_color", FEVER)
+            age = clampf(t - game.my_roll_t, 0.0, 0.15)
+        else:
+            _judge.text = Chart.JUDGE_NAMES.get(game.last_judge, game.last_judge)
+            _judge.add_theme_color_override("font_color", game._judge_color(game.last_judge))
         _judge.scale = Vector2.ONE * (1.0 + maxf(0.15 - age, 0.0) * 2.0)
         _judge.pivot_offset = _judge.size * 0.5
         var r := _highway_rect()
@@ -244,9 +249,15 @@ func _update_banner(t: float) -> void:
             _banner.text = "준비!"
             _sub.text = "진행자와 같이 쳐요 · 노트가 동그라미에 닿을 때"
         "play":
-            _banner.add_theme_color_override("font_color", UI.YELLOW)
-            _banner.text = "다 같이 쳐요!"
-            _sub.text = "진행자가 치는 그 자리에서 · 피버는 끝 박자에 떼요"
+            var ti := int(ph[0])
+            if ti >= 0 and ti < game.turns.size() and Chart.is_gogo(game.turns[ti]):
+                _banner.add_theme_color_override("font_color", Color(1.0, 0.45, 0.2))
+                _banner.text = "🔥 고고타임! 🔥"
+                _sub.text = "점수 1.2배 · 노란 연타 구간은 둥·딱 마구 두드리기!"
+            else:
+                _banner.add_theme_color_override("font_color", UI.YELLOW)
+                _banner.text = "다 같이 쳐요!"
+                _sub.text = "진행자가 치는 그 자리에서 · 피버는 끝 박자에 떼요"
         _:
             _banner.add_theme_color_override("font_color", UI.CREAM)
             _banner.text = "마무리!" if int(ph[2]) >= game.turns.size() else "반주를 들으며 준비해요"
@@ -342,7 +353,17 @@ func _draw() -> void:
     var mode: String = mode_i[0]
     var font := get_theme_default_font()
     var bg := Color(0.1, 0.12, 0.2, 0.85) if mode != "respond" else Color(0.3, 0.25, 0.06, 0.9)
-    draw_style_box(UI.box(bg, 16, 0, UI.INK, 4, 0), r)
+    var gogo := false
+    var cur_ph: Array = game.phase_at(t)
+    if String(cur_ph[1]) == "play" and int(cur_ph[0]) >= 0:
+        gogo = Chart.is_gogo(game.turns[int(cur_ph[0])])
+    if gogo:
+        # 고고타임: 노트 길이 붉게 달아오르고 테두리가 일렁임
+        var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)
+        bg = Color(0.45, 0.12, 0.05, 0.9).lerp(Color(0.6, 0.22, 0.05, 0.92), pulse)
+        draw_style_box(UI.box(bg, 16, 0, Color(1.0, 0.55 + 0.25 * pulse, 0.1), 6, 0), r)
+    else:
+        draw_style_box(UI.box(bg, 16, 0, UI.INK, 4, 0), r)
     var lane_y := _lane_ys(r)
     var hit_x := _hit_x(r)
     var px := (r.size.x * 0.86) / LOOK_AHEAD
@@ -396,6 +417,23 @@ func _draw_turn(i: int, tr: Dictionary, t: float, r: Rect2, hit_x: float, px: fl
     var taken: Dictionary = game.view_taken.get(i, {})
     for n_i in notes.size():
         var n: Array = notes[n_i]
+        if Chart.is_roll(n):
+            # 연타: 두 줄 사이 가운데에 노란 긴 막대 + "연타!" (지나면 사라짐)
+            var rs := Chart.note_time(tr, n)
+            var re := Chart.note_end_time(tr, n)
+            if re < t - 0.2:
+                continue
+            var ym := (float(lane_y[0]) + float(lane_y[1])) * 0.5
+            var xs := hit_x + (rs - t) * px
+            var xe := hit_x + (re - t) * px
+            _capsule(maxf(xs, hit_x) if t >= rs else xs, xe, ym, 26.0, r, Color(FEVER, 0.75), Color(1, 1, 1, 0.95), 3.0)
+            if xs > r.position.x and xs < r.end.x:
+                draw_circle(Vector2(xs, ym), 24.0, FEVER)
+                draw_arc(Vector2(xs, ym), 24.0, 0, TAU, 24, Color(1, 1, 1, 0.95), 3.0)
+            var lx := clampf(xs, r.position.x + 30, r.end.x - 60)
+            if xe > r.position.x and xs < r.end.x:
+                draw_string(get_theme_default_font(), Vector2(lx + 30, ym + 7), "연타!", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, UI.INK)
+            continue
         var lane := int(n[1])
         var col := DON if lane == 0 else KA
         var rad := 17.0 if lane == 0 else 13.0

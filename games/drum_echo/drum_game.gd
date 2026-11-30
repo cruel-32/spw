@@ -56,6 +56,10 @@ var view_attacker := {}             ## turn -> fighter slot (-1 = 진행자)
 var view_final := {}                ## turn -> true (칠 노트 확정)
 var view_taken := {}                ## turn -> {note index: judge, -(index+1): 피버 뗌 판정} 내가 맞힌 노트
 var view_hold := {}                 ## lane -> [turn, note index] 내가 피버를 누르고 있는 중
+var view_roll := {}                 ## "turn:note" -> 내가 친 연타 수
+var _roll_sent := {}                ## "turn:note" -> true (서버로 보냄)
+var my_roll_count := 0              ## 지금 연타 중이면 친 횟수 (HUD), 아니면 0
+var my_roll_t := -10.0
 var scores := {}                    ## fighter slot -> 총점
 var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
 var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
@@ -605,6 +609,13 @@ func press(lane: int) -> void:
     _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
     _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
+    # 연타 중이면: 판정 없이 친 횟수만 센다 (둥·딱 아무거나)
+    var rk := _active_roll(t)
+    if rk != "":
+        view_roll[rk] = int(view_roll.get(rk, 0)) + 1
+        my_roll_count = int(view_roll[rk])
+        my_roll_t = t
+        return
     var rt := _response_turn_at(t, lane)
     if rt >= 0 and is_responder(my_slot, rt) and view_final.has(rt):
         var notes: Array = view_notes.get(rt, [])
@@ -618,6 +629,40 @@ func press(lane: int) -> void:
                 view_hold[lane] = [rt, n_i]
         _show_judge(String(r[1]))
         _send_result(["res", rt, n_i, r[1], lane])
+
+
+## 지금 시각 t 에 걸친 내 연타 노트 → "turn:note" (없으면 "")
+func _active_roll(t: float) -> String:
+    for i in view_notes:
+        var tr: Dictionary = turns[int(i)]
+        if t < float(tr.start) - 0.2 or t > Chart.turn_end(tr) + 0.2:
+            continue
+        var notes: Array = view_notes[i]
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
+            if Chart.is_roll(n) and t >= Chart.note_time(tr, n) - 0.05 and t <= Chart.note_end_time(tr, n) + 0.05:
+                return "%d:%d" % [int(i), n_i]
+    return ""
+
+
+## 끝난 연타는 친 횟수를 서버로 (한 번만)
+func _flush_rolls(t: float) -> void:
+    for i in view_notes:
+        var tr: Dictionary = turns[int(i)]
+        var notes: Array = view_notes[i]
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
+            if not Chart.is_roll(n):
+                continue
+            var key := "%d:%d" % [int(i), n_i]
+            if _roll_sent.has(key) or t < Chart.note_end_time(tr, n) + 0.1:
+                continue
+            _roll_sent[key] = true
+            var c := int(view_roll.get(key, 0))
+            if c > 0:
+                _send_result(["roll", int(i), n_i, c, 0])
+    if my_roll_count > 0 and t - my_roll_t > 0.6:
+        my_roll_count = 0
 
 
 ## 내 판정 결과를 서버로 (오프라인이면 바로 반영)
@@ -770,6 +815,8 @@ func _process(delta: float) -> void:
         _popups = keep_p
     _update_rolls(mt, ht)
     _check_hold_miss(ht)
+    if my_slot >= 0 and t0 >= 0.0:
+        _flush_rolls(ht)
     var cur := phase_at(ht)
     _update_camera(delta, ht, cur, -1)
 
@@ -1019,6 +1066,10 @@ func on_server_message(msg: Array) -> void:
                     if OTHER_DRUM_DB > -90.0:
                         _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
                 _set_hold(s, lane, down)
+        "rl":
+            var s := int(msg[1])
+            if s != my_slot and s >= 0 and s < fighters.size():
+                _judge_pop(s, "연타 %d" % int(msg[2]))
         "diffs":
             var d: Dictionary = msg[1]
             for k in d:
@@ -1050,7 +1101,10 @@ func on_server_message(msg: Array) -> void:
 func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     var list := []
     for n in notes:
-        list.append([int(n[0]), int(n[1]), int(n[2]) if n.size() > 2 else -1])
+        var e := [int(n[0]), int(n[1]), int(n[2]) if n.size() > 2 else -1]
+        if n.size() > 3 and int(n[3]) == 1:
+            e.append(1)
+        list.append(e)
     view_notes[i] = Chart.notes_for(turns[i], list, my_diff)        # 내가 칠 노트 (내 난이도)
     view_final[i] = true
     if attack:
@@ -1058,7 +1112,7 @@ func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
         for n in list:
             var at := Chart.note_time(turns[i], n)
             if at > now - 0.05:
-                var until := Chart.note_end_time(turns[i], n) if Chart.is_fever(n) else -1.0
+                var until := Chart.note_end_time(turns[i], n) if Chart.has_span(n) else -1.0
                 _bot_hits.append([at, who, int(n[1]), -99.0, false, until])     # 진행자: 소리 없이 움직임만 (북 소리는 캐릭터가 칠 때만)
     _schedule_responders(i, list)
 
@@ -1073,9 +1127,15 @@ func _schedule_responders(i: int, notes: Array) -> void:
         # 판정: 서버가 점수를 매길 때와 같은 씨앗 → 머리 위 판정과 점수가 일치
         var js := Chart.bot_judgements(Chart.units(notes), BOT_SKILL, i * 1000 + f.slot)
         var k := 0
-        for n in notes:
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
             var jit := randf_range(-0.03, 0.04)
             var at := Chart.note_time(turns[i], n) + jit
+            if Chart.is_roll(n):
+                var cnt := Chart.bot_roll(turns[i], n, BOT_SKILL, i * 1000 + f.slot * 31 + n_i)
+                _bot_hits.append([at, f.slot, 0, OTHER_DRUM_DB, false, Chart.note_end_time(turns[i], n)])
+                _popups.append([Chart.note_end_time(turns[i], n), f.slot, "연타 %d" % cnt])
+                continue
             var fever := Chart.is_fever(n)
             var until := Chart.note_end_time(turns[i], n) + jit if fever else -1.0
             var j: String = js[k] if k < js.size() else "good"
@@ -1113,6 +1173,8 @@ func _judge_pop(slot: int, j: String) -> void:
 
 
 static func _judge_color(j: String) -> Color:
+    if j.begins_with("연타"):
+        return Color(1.0, 0.82, 0.2)
     if j == "off":
         return Color(1.0, 0.65, 0.35)       # 엇박 (점수 절반)
     match j:
@@ -1198,7 +1260,7 @@ func on_client_message(pid: int, msg: Array) -> void:
     match String(msg[0]):
         "loaded":
             _loaded[pid] = true
-        "res", "resrel":
+        "res", "resrel", "roll":
             # 이전 라운드 화면에서 늦게 온 결과는 버림 (이 경기에 "loaded" 를 보낸 뒤의 것만)
             if _slot_of_peer.has(pid) and _loaded.has(pid):
                 _apply_result(int(_slot_of_peer[pid]), msg)
@@ -1227,7 +1289,24 @@ func _apply_result(slot: int, msg: Array) -> void:
         return
     var a: Dictionary = _auth[i]
     var tr: Dictionary = turns[i]
+    var gogo := Chart.GOGO_MULT if Chart.is_gogo(tr) else 1.0
     match String(msg[0]):
+        "roll":
+            # ["roll", turn, 노트 번호, 친 횟수, 0] — 연타: 구간 길이만큼으로 자르고 한 번만
+            var n_i := int(msg[2])
+            var mine: Array = a.notes_by.get(slot, a.notes)
+            if not is_responder(slot, i) or n_i < 0 or n_i >= mine.size() or not Chart.is_roll(mine[n_i]):
+                return
+            var taken: Dictionary = a.taken.get(slot, {})
+            var key := "r%d" % n_i
+            if taken.has(key):
+                return
+            var c := clampi(int(msg[3]), 0, Chart.roll_cap(tr, mine[n_i]))
+            taken[key] = c
+            a.taken[slot] = taken
+            _add_score(slot, int(round(c * Chart.ROLL_POINTS * gogo)))
+            if is_server():
+                broadcast(["rl", slot, c])
         "res", "resrel":
             var n_i := int(msg[2])
             var j := String(msg[3])
@@ -1248,7 +1327,7 @@ func _apply_result(slot: int, msg: Array) -> void:
                     return
                 taken[-(n_i + 1)] = j
             a.taken[slot] = taken
-            _add_score(slot, Chart.points(j, float(a.factor.get(slot, 1.0))))
+            _add_score(slot, Chart.points(j, float(a.factor.get(slot, 1.0)) * gogo))
             if is_server():
                 broadcast(["j", slot, j, lane + (2 if msg[0] == "resrel" else 0)])
 
@@ -1269,13 +1348,22 @@ func _finalize(i: int) -> void:
         var pts := 0
         if _is_live_human(f) or (net_role == NetRole.OFFLINE and f.slot == my_slot):
             var taken: Dictionary = a.taken.get(f.slot, {})
+            var judged := 0
             for k in taken:
+                if k is String:
+                    continue                # 연타 ("r번호")
                 counts[taken[k]] += 1
-            counts.miss += maxi(units - taken.size(), 0)
+                judged += 1
+            counts.miss += maxi(units - judged, 0)
         else:
+            var tr: Dictionary = turns[i]
+            var gm := Chart.GOGO_MULT if Chart.is_gogo(tr) else 1.0
             for j in Chart.bot_judgements(units, BOT_SKILL, i * 1000 + f.slot):
                 counts[j] += 1
-                pts += int(Chart.POINTS[j])
+                pts += int(round(int(Chart.POINTS[j]) * gm))
+            for n_i in a.notes.size():
+                if Chart.is_roll(a.notes[n_i]):
+                    pts += int(round(Chart.bot_roll(tr, a.notes[n_i], BOT_SKILL, i * 1000 + f.slot * 31 + n_i) * Chart.ROLL_POINTS * gm))
             _add_score(f.slot, pts)
         res[f.slot] = [pts, counts.perfect, counts.good, counts.bad, counts.miss]
     _emit(["tres", i, res])
