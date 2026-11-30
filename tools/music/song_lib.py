@@ -104,6 +104,7 @@ FAMILY_KITS = {
     "east": [{"don": [("m", 116, 38, 126, 1.0), ("d", STD, 36, 100, 0.5)], "ka": [("d", STD, 77, 124, 1.0), ("d", STD, 37, 100, 0.5)]},
              {"don": [("d", STD, 41, 124, 1.0), ("d", STD, 43, 104, 0.5)], "ka": [("d", STD, 76, 124, 1.0)]}],
 }
+VARIANT_GAIN = 0.7                   # 구간 색 소리 세기 (기본 소리 1.0 위에 얹음)
 FILL_KEYS = {"rock": (50, 48, 47, 45), "funk": (50, 48, 45, 43), "latin": (65, 65, 66, 66), "electro": (47, 45, 43, 41),
              "gentle": (50, 48, 47, 45), "east": (41, 43, 41, 43)}
 
@@ -243,7 +244,10 @@ def make_kit(song_id, variant=0):
     base = KITS.get(song_id, KITS["funk"])
     kit = dict(base)
     if variant > 0:
-        kit.update(FAMILY_KITS[family_of(song_id)][variant - 1])
+        # 구간 소리 = 곡 기본 소리(치는 순간의 타격감은 늘 같게) + 구간 색 소리(조금 작게) — 손이 박자를 소리로 기억하게
+        v = FAMILY_KITS[family_of(song_id)][variant - 1]
+        for key in ("don", "ka"):
+            kit[key] = list(base[key]) + [(a, b, c, d, e * VARIANT_GAIN) for (a, b, c, d, e) in v[key]]
     lens = kit.get("len", (0.42, 0.22))
     out = []
     for key, length, peak in (("don", lens[0], 0.9), ("ka", lens[1], 0.8)):

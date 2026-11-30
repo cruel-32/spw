@@ -39,6 +39,8 @@ const KA_COLOR := Color(0.60, 0.36, 0.86)
 const FEVER_COLOR := Color(1.0, 0.82, 0.2)
 const MUSIC_DB := 2.0
 const ROLL_DB := -9.0
+const DUCK_DB := 3.5                ## 내가 칠 때 반주를 이만큼 살짝 줄였다가(바로) 되돌림 — 내 북 소리가 앞에 들리게
+const DUCK_RELEASE := 0.16          ## 되돌아오는 시간(초)
 
 @export var bot_count := 3          ## 혼자 연습: 나 + 봇 3 (2팀)
 
@@ -60,6 +62,7 @@ var view_roll := {}                 ## "turn:note" -> 내가 친 연타 수
 var _roll_sent := {}                ## "turn:note" -> true (서버로 보냄)
 var my_roll_count := 0              ## 지금 연타 중이면 친 횟수 (HUD), 아니면 0
 var my_roll_t := -10.0
+var _duck := 0.0                    ## 1 = 막 침 (반주 살짝 줄임) → 0
 var scores := {}                    ## fighter slot -> 총점
 var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
 var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
@@ -607,6 +610,7 @@ func press(lane: int) -> void:
         send_to_server(["key", lane, 1])        # 다른 사람 화면에서 내 캐릭터가 치도록 (판정과 별개)
     _strike(my_slot, lane)
     _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
+    _duck = 1.0
     _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
     # 연타 중이면: 판정 없이 친 횟수만 센다 (둥·딱 아무거나)
@@ -783,6 +787,9 @@ func _process(delta: float) -> void:
     if is_server():
         return
     _sync_music(delta)
+    if _music and state != State.ENDED:
+        _duck = maxf(_duck - delta / DUCK_RELEASE, 0.0)
+        _music.volume_db = MUSIC_DB - DUCK_DB * _duck * _duck
     var t := song_time()
     if t0 >= 0.0 and state == State.COUNTDOWN and t >= 0.0:
         state = State.PLAYING
