@@ -26,8 +26,8 @@ const Toon := preload("res://scripts/world/toon.gd")
 const START_DELAY := 3.0            ## 모두 준비되고 곡이 시작하기까지
 const BOT_SKILL := 0.55
 const ANNOUNCE_AHEAD := 3.5          ## 차례 노트를 시작 몇 초 전에 알리나 (노트 길 LOOK_AHEAD 2.2초보다 넉넉히)
-const MY_DRUM_DB := 0.0             ## 내 북소리 (반주에는 북이 없다 — 내가 쳐야 곡이 완성됨)
-const OTHER_DRUM_DB := -17.0        ## 다른 캐릭터(봇·다른 사람)가 치는 소리: 작게 (내 소리가 잘 들리게). 진행자는 소리 없이 모습만
+const MY_DRUM_DB := -6.0            ## 내 북소리 (반주에 원곡 그대로 북 파트가 들어 있으므로 살짝 작게)
+const OTHER_DRUM_DB := -99.0        ## 다른 캐릭터(봇·다른 사람)·진행자: 소리 없이 움직임만 (북은 반주에 들어 있음, 여럿이 치면 헷갈림)
 const BOT_COLORS := Fighter.SLOT_COLORS
 const SND := {"don": preload("res://audio/drum/don.wav"), "ka": preload("res://audio/drum/ka.wav"),
         "cue": preload("res://audio/drum/cue.wav"), "miss": preload("res://audio/drum/miss.wav")}
@@ -571,7 +571,7 @@ func press(lane: int) -> void:
         send_to_server(["key", lane, 1])        # 다른 사람 화면에서 내 캐릭터가 치도록 (판정과 별개)
     _strike(my_slot, lane)
     _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
-    _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": MY_DRUM_DB + ROLL_DB, "mine": true})   # 피버 '드르륵' (누르고 있는 동안)
+    _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
     var rt := _response_turn_at(t, lane)
     if rt >= 0 and is_responder(my_slot, rt) and view_final.has(rt):
@@ -984,7 +984,8 @@ func on_server_message(msg: Array) -> void:
                 var down := int(msg[3]) == 1
                 if down:
                     _strike(s, lane)
-                    _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
+                    if OTHER_DRUM_DB > -90.0:
+                        _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
                 _set_hold(s, lane, down)
         "tres":
             pass

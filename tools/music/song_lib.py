@@ -1,7 +1,8 @@
 """뒷북의 달인 곡 만들기 도구 — 곡 정의(마디 목록) → 반주 ogg + 노트 json + 북 소리
 
 곡 하나를 통째로 쓰고, 북 파트(둥 = 킥 역할, 딱 = 스네어 역할)가 곧 게임 노트가 된다.
-  반주(backing.ogg)에는 드럼·타악기가 전혀 없다. 북 소리는 플레이어(캐릭터)가 칠 때 게임이 곡마다의 소리(don.wav·ka.wav, KITS)로 낸다
+  반주(backing.ogg)는 원곡 그대로: 밴드의 드럼·타악기(9번 채널)와 북 파트(진행자가 치는 둥·딱, 곡마다의 소리 KITS)가 모두 들어 있다.
+  플레이어가 칠 때도 같은 소리(don.wav·ka.wav)를 살짝 작게 낸다
   북 마디(call·resp, 패턴 pat 이 있는 마디): 진행자가 치는 모습을 보이고, 플레이어도 같은 자리에서 함께 친다
     (call·resp 이름은 예전 선창·따라 치기 구성에서 온 것. 지금은 둘 다 그냥 '북 마디')
   그 밖(intro·rest·break·outro): 밴드만 (북 쉼)
@@ -27,7 +28,7 @@ ROLL_STEP_16 = 1                     # 피버 '드르륵' 간격 = 16분음표 (
 
 
 # ================================================================ 곡마다 북 소리 (플레이어가 칠 때 나는 소리)
-# 반주에는 드럼·타악기가 하나도 없다 (9번 채널 전부 빼고, 진행자 북도 안 섞음). 북 소리는 캐릭터가 칠 때만 게임이 낸다
+# 반주에도 이 소리로 북 파트가 들어간다 (원곡 그대로). 플레이어가 칠 때도 같은 소리를 낸다
 # 소리: [(종류, 프리셋, 음, 세기, 배율)] 종류 "d" = 드럼 세트(뱅크 128, 프리셋 = 세트 번호), "m" = 일반 악기(뱅크 0, 프리셋 = 악기)
 #   GeneralUser GS 드럼 세트: 0 기본 · 8 룸 · 16 파워 · 24 일렉트로닉 · 25 TR-808 · 32 재즈 · 40 브러시 · 48 오케스트라
 #   음(GM 드럼): 35·36 킥 37 사이드스틱 38 스네어 39 박수 40 일렉 스네어 41 낮은 탐 45 탐 62·63 콩가 높은 64 콩가 낮은 65 팀발레스
@@ -193,7 +194,6 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
 
 
     don, ka = make_kit(song_id)
-    notes = [n for n in notes if n[2] != CH_DRUM]       # 반주에서 드럼·타악기는 모두 뺀다 (치는 소리는 플레이어 몫)
 
     def place(buf, sample, t, gain=1.0):
         i = int(round(t * R.SR))
@@ -206,7 +206,7 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
     band = band / (np.abs(band).max() + 1e-9) * song.get("band_level", 0.55)
     host = np.zeros_like(band)
     # 북 마디(pat 이 있는 마디)가 이어진 구간 = 차례 (최대 MAX_TURN_BARS 마디씩). 진행자와 플레이어가 같은 자리에서 함께 친다
-    #   반주에는 북이 없다. host = 미리듣기용(제대로 쳤을 때 어떻게 들리나)으로만 만든다
+    #   host = 북 파트(진행자 북) — 반주에 섞는다 (원곡 그대로)
     turns = []
     b = 0
     while b < n_bars:
@@ -240,7 +240,7 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
         turns.append({"bars": n, "start": round(a, 4), "notes": tnotes})
 
     wet = song.get("reverb", 0.16)
-    mix_b = R.reverb(band, wet=wet)
+    mix_b = R.reverb(band + host * DRUM_GAIN, wet=wet)
     scale = 1.0 / (np.abs(mix_b).max() + 1e-9)
     backing = R.soft_limit_fixed(mix_b * scale)
     os.makedirs(out_audio_dir, exist_ok=True)
@@ -250,8 +250,8 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp, "-c:a", "libvorbis", "-q:a", str(song.get("quality", 0)),
                     os.path.join(out_audio_dir, "backing.ogg")], check=True)
     os.remove(tmp)
-    if preview_path:                                   # 미리듣기: 반주 + 북을 모두 제대로 쳤을 때
-        R.save_wav(preview_path, R.soft_limit_fixed(R.reverb(band + host * DRUM_GAIN, wet=wet) * scale))
+    if preview_path:                                   # 미리듣기 = 반주 그대로
+        R.save_wav(preview_path, backing)
     # 이 곡의 북 소리 (게임이 칠 때 냄): audio/drum/songs/<곡>/don.wav · ka.wav (모노)
     from scipy.io import wavfile
     for name, x in (("don", don), ("ka", ka)):
