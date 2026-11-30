@@ -129,6 +129,7 @@ func _ready() -> void:
 	var watch: Node = LOADING_WATCH.new()
 	watch.game = self
 	add_child(watch)
+	add_chat_ui(layer)
 	if Fighter.touch_device():
 		layer.add_child(ROTATE_HINT.new())
 

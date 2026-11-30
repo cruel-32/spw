@@ -4,6 +4,7 @@ extends RefCounted
 ##  - 카드: 크림색 + 남색 테두리 + 오른쪽 아래로 비스듬한 반투명 그림자(스티커 느낌)
 ##  - 제목·버튼 글꼴: Jua (fonts/Jua-Regular.ttf, SIL OFL) / 본문: Pretendard SemiBold
 
+const WebText := preload("res://scripts/ui/web_text.gd")
 const DISPLAY_FONT := preload("res://fonts/Jua-Regular.ttf")
 ## 본문 글꼴. Jua 에 없는 기호(● · … — → ×)와 드문 한글은 이 글꼴로 대신 그린다
 const BODY_FONT := preload("res://fonts/Pretendard-SemiBold.otf")
@@ -340,6 +341,7 @@ static func line_edit(placeholder: String, text: String = "", max_len: int = 0) 
     if max_len > 0:
         e.max_length = max_len
     e.custom_minimum_size.y = 52
+    WebText.attach(e)          # 사파리·아이폰 웹: 누르면 브라우저 입력 창으로 받음
     return e
 
 

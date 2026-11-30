@@ -22,6 +22,7 @@ extends Node3D
 
 const TOUCH_SCRIPT := preload("res://scripts/ui/touch_controls.gd")
 const ROTATE_HINT := preload("res://scripts/ui/rotate_hint.gd")
+const GAME_CHAT := preload("res://scripts/ui/game_chat.gd")
 const LOADING_WATCH := preload("res://scripts/ui/loading_watch.gd")
 const MENU_SCENE := "res://scenes/app.tscn"
 
@@ -127,12 +128,26 @@ func add_common_ui(layer: CanvasLayer) -> void:
     var watch: Node = LOADING_WATCH.new()
     watch.game = self
     add_child(watch)
+    add_chat_ui(layer)
     if TOUCH_SCRIPT.should_enable() and human:
         var touch: Control = TOUCH_SCRIPT.new()
         touch.game = self
         touch.fighter = human
         layer.add_child(touch)
         layer.add_child(ROTATE_HINT.new())
+
+
+## 경기 중 채팅 (채팅 창 + 머리 위 말풍선). 메뉴 막대의 "채팅" 버튼·Enter 로 연다. hotkey: PC 단축키
+var chat_ui: Control
+
+
+func add_chat_ui(layer: CanvasLayer, hotkey: int = KEY_ENTER) -> void:
+    if is_server() or chat_ui != null:
+        return
+    chat_ui = GAME_CHAT.new()
+    chat_ui.game = self
+    chat_ui.hotkey = hotkey
+    layer.add_child(chat_ui)
 
 
 ## 서버가 모두의 "loaded" 를 기다리는 최대 시간 (느린 기기·한 명이 끊겨도 영원히 기다리지 않게)

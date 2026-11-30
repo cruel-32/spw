@@ -147,6 +147,11 @@ func _ready() -> void:
     connect_btn.pressed.connect(_on_connect_pressed)
     entry.add_child(connect_btn)
     _buttons.append(connect_btn)
+    if UI.WebText.needed():
+        # 사파리·아이폰 웹: 글자 입력은 브라우저 입력 창으로 받는다 (Godot 웹 입력이 WebKit 에서 안 먹는 경우가 있음)
+        var tip := UI.label("사파리·아이폰에서는 닉네임 칸을 누르면 입력 창이 떠요. 그래도 입력이 안 되면 크롬 브라우저나 PC 버전을 써 주세요.", 14, UI.MUTED)
+        tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        cv.add_child(tip)
 
     _status = UI.label("", 16, UI.MUTED)
     _status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -287,6 +292,7 @@ const HELP_PAGES := [
     ["공통", [
         ["시점", "오른쪽 위 시점 버튼 (PC 는 V 키): 기본 시점 → 넓은 시점 → 전체 시점(휠로 끝까지 민 거리)"],
         ["확대", "마우스 휠로 카메라를 당기거나 밀어요"],
+        ["채팅", "오른쪽 위 채팅 버튼 또는 Enter (뒷북의 달인은 T) → 쓰고 Enter. 채팅 창과 내 캐릭터 머리 위 말풍선에 보여요 (Esc 닫기)"],
         ["메뉴", "Esc = 마우스 커서 보이기. 오른쪽 위 옵션 = 시점 감도·키 설정·소리 크기·그래픽 품질 (저장하면 다음에도 유지) · 다시 하기 · 나가기"],
         ["그래픽", "옵션 > 소리 · 화면 > 그래픽 품질: 느린 기기는 '낮음'으로 (외곽선·먼지를 끄고 화면을 조금 낮은 해상도로). 다음 판부터 적용"],
     ]],

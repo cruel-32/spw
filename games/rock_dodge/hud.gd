@@ -3,6 +3,7 @@ extends Control
 
 var game: Node
 
+const GameChat := preload("res://scripts/ui/game_chat.gd")
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const SeriesPanel := preload("res://scripts/ui/series_panel.gd")
 const Teams := preload("res://scripts/core/teams.gd")
@@ -347,6 +348,7 @@ func _build_menu_bar() -> void:
         if h:
             h.cycle_view())
     bar.add_child(_view_btn)
+    bar.add_child(GameChat.button(game))
     bar.add_child(UI.options_button())
     if not game.is_online_match():
         var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)

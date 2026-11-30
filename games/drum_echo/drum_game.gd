@@ -26,7 +26,7 @@ const Toon := preload("res://scripts/world/toon.gd")
 const START_DELAY := 3.0            ## 모두 준비되고 곡이 시작하기까지
 const BOT_SKILL := 0.55
 const ANNOUNCE_AHEAD := 3.5          ## 차례 노트를 시작 몇 초 전에 알리나 (노트 길 LOOK_AHEAD 2.2초보다 넉넉히)
-const MY_DRUM_DB := -6.0            ## 내 북소리 (반주에 원곡 그대로 북 파트가 들어 있으므로 살짝 작게)
+const MY_DRUM_DB := -3.0            ## 내 북소리 (반주에도 북 파트가 있지만, 치는 맛이 나게 또렷하게)
 const OTHER_DRUM_DB := -99.0        ## 다른 캐릭터(봇·다른 사람)·진행자: 소리 없이 움직임만 (북은 반주에 들어 있음, 여럿이 치면 헷갈림)
 const BOT_COLORS := Fighter.SLOT_COLORS
 const SND := {"don": preload("res://audio/drum/don.wav"), "ka": preload("res://audio/drum/ka.wav"),
@@ -144,6 +144,7 @@ func _ready() -> void:
     var hud: Control = HUD_SCRIPT.new()
     hud.game = self
     layer.add_child(hud)
+    add_chat_ui(layer, KEY_T)          # Enter 는 '딱' 북이라 채팅은 T
     if TOUCH_SCRIPT.should_enable():
         layer.add_child(ROTATE_HINT.new())
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -483,7 +484,8 @@ func _snd(name: String, db: float = 0.0, pitch: float = 1.0) -> void:
         return
     var p: AudioStreamPlayer = _sfx_pool.pop_front()
     _sfx_pool.append(p)
-    p.stream = Chart.song_drum(song_id, 0) if name == "don" else (Chart.song_drum(song_id, 1) if name == "ka" else SND[name])
+    var kit := Chart.kit_at(song_id, song_time()) if name == "don" or name == "ka" else 0     # 구간마다 바뀌는 북 소리
+    p.stream = Chart.song_drum(song_id, 0, kit) if name == "don" else (Chart.song_drum(song_id, 1, kit) if name == "ka" else SND[name])
     p.volume_db = db
     p.pitch_scale = pitch
     p.play()

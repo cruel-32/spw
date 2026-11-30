@@ -68,9 +68,180 @@ KITS = {
 }
 
 
-def make_kit(song_id):
-    """곡에 맞는 둥·딱 소리 (스테레오 float). 앞쪽 무음을 잘라 바로 소리 나게, 꼬리는 짧게"""
-    kit = KITS.get(song_id, KITS["funk"])
+
+# ================================================================ 흥겨운 타악기 + 구간마다 다른 북 소리 (모든 곡 공통)
+# 곡을 장르 무리로 나눠, 북 마디마다 타악기(하이햇·셰이커·탬버린·콩가·카우벨·우드블록…)를 더 깔고,
+# 북 마디 묶음(블록)이 끝날 때 탐 필인, 신나는 블록 처음에 심벌. 둥·딱 소리도 블록마다 바뀐다(기본 / 신나는 / 색다른)
+FAMILY = {
+    "rock": "rock", "metal": "rock", "surf": "rock",
+    "funk": "funk", "disco": "funk", "soul": "funk", "house": "funk", "kpop": "funk", "eurobeat": "funk",
+    "salsa": "latin", "bossa": "latin", "tango": "latin", "afro": "latin",
+    "trap": "electro", "dnb": "electro", "synthwave": "electro", "chip": "electro", "hiphop": "electro", "lofi": "electro",
+    "morning": "gentle", "picnic": "gentle", "country": "gentle", "trot": "gentle", "reggae": "gentle", "blues": "gentle",
+    "jazz": "gentle", "march": "gentle", "celtic": "gentle",
+    "gugak": "east", "wuxia": "east",
+}
+
+
+def family_of(song_id):
+    return FAMILY.get(song_id, "funk")
+
+
+# 구간마다 바뀌는 둥·딱 (variant 1 = 신나는 구간, 2 = 색다른 구간). 길이·효과(len·crush·dull)는 곡 기본을 따른다
+FAMILY_KITS = {
+    "rock": [{"don": [("d", POWER, 36, 125, 1.0), ("d", POWER, 41, 112, 0.7)], "ka": [("d", POWER, 38, 125, 1.0), ("d", STD, 39, 112, 0.7)]},
+             {"don": [("d", ROOM, 41, 124, 1.0), ("d", ROOM, 36, 100, 0.4)], "ka": [("d", ROOM, 48, 122, 1.0)]}],
+    "funk": [{"don": [("d", STD, 36, 122, 1.0), ("d", STD, 64, 108, 0.6)], "ka": [("d", STD, 39, 124, 1.0), ("d", STD, 38, 92, 0.5)]},
+             {"don": [("d", STD, 64, 124, 1.0)], "ka": [("d", STD, 63, 124, 1.0)]}],
+    "latin": [{"don": [("d", STD, 65, 122, 1.0), ("d", STD, 36, 100, 0.6)], "ka": [("d", STD, 66, 120, 1.0), ("d", STD, 56, 100, 0.6)]},
+              {"don": [("d", STD, 61, 124, 1.0)], "ka": [("d", STD, 60, 124, 1.0)]}],
+    "electro": [{"don": [("d", TR808, 35, 127, 1.0), ("d", ELEC, 36, 100, 0.5)], "ka": [("d", TR808, 39, 124, 1.0), ("d", ELEC, 40, 100, 0.5)]},
+                {"don": [("d", ELEC, 41, 124, 1.0)], "ka": [("d", TR808, 37, 124, 1.0), ("d", TR808, 75, 100, 0.5)]}],
+    "gentle": [{"don": [("d", STD, 36, 120, 1.0), ("d", STD, 41, 104, 0.55)], "ka": [("d", STD, 39, 120, 1.0)]},
+               {"don": [("d", STD, 64, 122, 1.0)], "ka": [("d", STD, 54, 120, 1.0)]}],
+    "east": [{"don": [("m", 116, 38, 126, 1.0), ("d", STD, 36, 100, 0.5)], "ka": [("d", STD, 77, 124, 1.0), ("d", STD, 37, 100, 0.5)]},
+             {"don": [("d", STD, 41, 124, 1.0), ("d", STD, 43, 104, 0.5)], "ka": [("d", STD, 76, 124, 1.0)]}],
+}
+FILL_KEYS = {"rock": (50, 48, 47, 45), "funk": (50, 48, 45, 43), "latin": (65, 65, 66, 66), "electro": (47, 45, 43, 41),
+             "gentle": (50, 48, 47, 45), "east": (41, 43, 41, 43)}
+
+
+def drum_blocks(bars):
+    """북 마디(pat 있는) 이어진 묶음 = 블록. 마디마다 (블록 번호, 신남, 블록 첫 마디, 블록 끝 마디, 북 소리 variant) 또는 None
+    신남 = 구간 이름이 chorus 인 곳 (구간 이름이 없는 곡은 블록을 하나 걸러)"""
+    has_sec = any(b.get("sec") for b in bars)
+    out = [None] * len(bars)
+    blk = -1
+    main_n = 0
+    cur = None
+    for i, bar in enumerate(bars):
+        if not bar.get("pat"):
+            cur = None
+            continue
+        hot = (bar.get("sec") == "chorus") if has_sec else None
+        key = (hot,) if has_sec else None
+        if cur is None or (has_sec and key != cur):
+            blk += 1
+            cur = key if has_sec else ("run",)
+            if hot is None:
+                hot = blk % 2 == 1
+            if not hot:
+                main_n += 1
+            variant = 1 if hot else (0 if main_n % 2 == 1 else 2)
+            first = True
+        else:
+            hot = out[i - 1][1]
+            variant = out[i - 1][4]
+            first = False
+        out[i] = [blk, hot, first, False, variant]
+    for i in range(len(bars)):
+        if out[i] is not None and (i + 1 >= len(bars) or out[i + 1] is None or out[i + 1][0] != out[i][0]):
+            out[i][3] = True
+    return out
+
+
+def auto_perc(song_id, bars, add):
+    """모든 곡 공통: 북 마디에 장르에 맞는 타악기를 더 깐다 (킥·스네어는 북 파트 몫이라 안 씀)"""
+    import random
+    fam = family_of(song_id)
+    soft = 0.8 if song_id in ("lofi", "morning", "bossa", "jazz") else 1.0
+    info = drum_blocks(bars)
+    for b, e in enumerate(info):
+        if e is None:
+            continue
+        _, hot, first, last, _v = e
+        rng = random.Random(b * 131 + 7)
+        notes = []
+
+        def n(key, steps, vel):
+            for st in steps:
+                notes.append((key, st, vel))
+
+        E8 = [0, 2, 4, 6, 8, 10, 12, 14]
+        S16 = list(range(16))
+        if fam == "rock":
+            if hot:
+                n(51, [0, 4, 8, 12], 62); n(42, [2, 6, 10, 14], 50); n(54, [4, 12], 62)
+            else:
+                for st in E8:
+                    notes.append((42, st, 64 if st % 4 == 0 else 46))
+        elif fam == "funk":
+            for st in S16:
+                if st in (6, 14):
+                    notes.append((46, st, 50))
+                else:
+                    notes.append((42, st, 58 if st % 4 == 0 else (46 if st % 2 == 0 else 34)))
+            if hot:
+                for st in E8:
+                    notes.append((54, st, 56 if st % 4 == 0 else 42))
+                n(39, [4, 12], 74)
+                notes += [(63, 3, 62), (62, 7, 56), (64, 11, 64), (63, 15, 56)]
+        elif fam == "latin":
+            for st in S16:
+                notes.append((70, st, 50 if st % 4 == 0 else 32))
+            n(75, [0, 3, 6, 10, 12], 66)
+            if hot:
+                notes += [(62, 2, 58), (63, 6, 66), (63, 7, 60), (64, 14, 70), (64, 15, 64)]
+                if song_id in ("salsa", "afro"):
+                    n(56, [0, 4, 8, 12], 58)
+                else:
+                    n(73, [0, 8], 56)
+        elif fam == "electro":
+            if hot:
+                for st in S16:
+                    notes.append((42, st, 52 if st % 4 == 0 else 34))
+                if song_id in ("trap", "hiphop"):
+                    n(42, [14.5, 15.5], 40)
+                n(39, [4, 12], 72); n(70, [2, 6, 10, 14], 44)
+            else:
+                for st in E8:
+                    notes.append((42, st, 54 if st % 4 == 0 else 38))
+        elif fam == "gentle":
+            if song_id in ("jazz", "blues"):
+                n(51, [0, 4, 7, 8, 12, 15], 56); n(44, [4, 12], 50)
+                if hot:
+                    n(54, [4, 12], 48)
+            elif song_id == "march":
+                n(44, [0, 4, 8, 12], 48)
+                if hot:
+                    n(54, E8, 50); n(49, [0], 66)
+            else:
+                for st in (S16 if hot else E8):
+                    notes.append((70, st, 48 if st % 4 == 0 else 32))
+                if hot:
+                    n(54, [4, 12], 62); n(54, [2, 6, 10, 14], 40)
+                    if song_id in ("morning", "picnic"):
+                        n(81, [0], 52)
+                    if song_id == "celtic":
+                        n(41, [0, 3, 6, 9, 12], 60)
+                    if song_id == "reggae":
+                        notes += [(60, 3, 54), (61, 7, 50), (60, 11, 54), (61, 15, 50)]
+                    if song_id == "trot":
+                        n(39, [4, 12], 60)
+        elif fam == "east":
+            notes += [(76, 0, 60), (77, 6, 50), (76, 8, 60), (77, 14, 50)]
+            if hot:
+                notes += [(41, 0, 70), (43, 3, 62), (41, 8, 70), (45, 11, 60), (76, 4, 58), (76, 12, 58)]
+        if first and hot:
+            notes.append((52 if fam == "east" else 49, 0, 74))
+        if last:
+            # 블록 끝 필인: 마지막 네 칸을 탐으로 (끝 칸의 하이햇·셰이커는 비움)
+            notes = [x for x in notes if x[1] < 12]
+            for k, key in enumerate(FILL_KEYS[fam]):
+                notes.append((key, 12 + k, 74 + k * 4))
+        for (key, st, vel) in notes:
+            v = int(max(1, min(127, (vel + rng.randint(-5, 5)) * soft)))
+            add(b, st, 0.5, CH_DRUM, key, v)
+    return info
+
+
+def make_kit(song_id, variant=0):
+    """곡에 맞는 둥·딱 소리 (스테레오 float). 앞쪽 무음을 잘라 바로 소리 나게, 꼬리는 짧게
+    variant 0 = 기본(KITS), 1 = 신나는 구간(후렴), 2 = 색다른 구간 — 구간마다 북 소리가 바뀐다 (FAMILY_KITS)"""
+    base = KITS.get(song_id, KITS["funk"])
+    kit = dict(base)
+    if variant > 0:
+        kit.update(FAMILY_KITS[family_of(song_id)][variant - 1])
     lens = kit.get("len", (0.42, 0.22))
     out = []
     for key, length, peak in (("don", lens[0], 0.9), ("ka", lens[1], 0.8)):
@@ -193,7 +364,9 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
         add(b if b >= 0 else n_bars + b, s, d, ch, k, v)
 
 
-    don, ka = make_kit(song_id)
+    blocks = auto_perc(song_id, bars, add) if song.get("auto_perc", True) else drum_blocks(bars)
+    kits = [make_kit(song_id, v) for v in range(3)]          # [(둥, 딱)] variant 0·1·2
+    don, ka = kits[0]
 
     def place(buf, sample, t, gain=1.0):
         i = int(round(t * R.SR))
@@ -229,15 +402,16 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
                     tnotes.append([ms, lane, e])
         tnotes.sort()
         a = c0 * bar_len
+        kv = blocks[c0][4] if blocks[c0] is not None else 0          # 이 차례의 북 소리 (구간마다 다름)
         for (ms, lane, e) in tnotes:
-            smp = don if lane == 0 else ka
+            smp = kits[kv][0] if lane == 0 else kits[kv][1]
             place(host, smp, a + ms / 1000.0)
             if e >= 0:                                   # 피버: 누르는 동안 16분음표마다 작게
                 t = ms + step * 1000 * ROLL_STEP_16
                 while t < e - 20:
                     place(host, smp, a + t / 1000.0, 0.35)
                     t += step * 1000 * ROLL_STEP_16
-        turns.append({"bars": n, "start": round(a, 4), "notes": tnotes})
+        turns.append({"bars": n, "start": round(a, 4), "notes": tnotes, "kit": kv})
 
     wet = song.get("reverb", 0.16)
     mix_b = R.reverb(band + host * DRUM_GAIN, wet=wet)
@@ -254,8 +428,10 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
         R.save_wav(preview_path, backing)
     # 이 곡의 북 소리 (게임이 칠 때 냄): audio/drum/songs/<곡>/don.wav · ka.wav (모노)
     from scipy.io import wavfile
-    for name, x in (("don", don), ("ka", ka)):
-        wavfile.write(os.path.join(out_audio_dir, name + ".wav"), R.SR, (np.clip(x[:, 0], -1, 1) * 32767).astype(np.int16))
+    for v, (dx, kx) in enumerate(kits):
+        sfx = "" if v == 0 else "_%d" % v                     # don.wav·ka.wav (기본), don_1·ka_1, don_2·ka_2
+        for name, x in (("don", dx), ("ka", kx)):
+            wavfile.write(os.path.join(out_audio_dir, name + sfx + ".wav"), R.SR, (np.clip(x[:, 0], -1, 1) * 32767).astype(np.int16))
     if drums_dir:
         # 게임의 북 소리 (모노, 짧게). 진행자 북(반주 안)과 같은 소리
         from scipy.io import wavfile

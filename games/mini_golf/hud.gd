@@ -72,6 +72,7 @@ func _build_menu_bar() -> void:
 	_view_toggle.focus_mode = Control.FOCUS_NONE
 	_view_toggle.pressed.connect(func(): game.overview = not game.overview)
 	bar.add_child(_view_toggle)
+	bar.add_child(GameChat.button(game))
 	bar.add_child(UI.options_button())
 	if not game.is_online_match():
 		var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)

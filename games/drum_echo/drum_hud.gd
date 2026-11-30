@@ -1,6 +1,7 @@
 extends Control
 ## 뒷북의 달인 화면: 위 = 지금 상황 · 점수, 아래 = 노트 길 + 북 버튼 두 개
 
+const GameChat := preload("res://scripts/ui/game_chat.gd")
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const Chart := preload("res://games/drum_echo/chart.gd")
 const Teams := preload("res://scripts/core/teams.gd")
@@ -72,6 +73,7 @@ func _build_menu_bar() -> void:
     _view_btn.focus_mode = Control.FOCUS_NONE
     _view_btn.pressed.connect(func(): _view_btn.text = game.cycle_view())
     bar.add_child(_view_btn)
+    bar.add_child(GameChat.button(game))
     bar.add_child(UI.options_button())
     if not game.is_online_match():
         var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)
