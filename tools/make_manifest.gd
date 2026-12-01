@@ -14,6 +14,7 @@ func _initialize() -> void:
         return
     # 자동 로드·입력 설정 지문이 바뀌면 이미 설치된 PC 앱은 팩 "업데이트" 대신 전체 zip("새 버전 받기")만 받을 수 있다.
     # 실수로 바뀌는 걸 막는다: 의도한 경우에만 release.json 의 pc_settings_sig 를 새 값으로 바꾸고(필요하면 pc_full_required) 올릴 것
+    #   (값은 CI 의 Godot 로 계산한 것 — 로컬 Godot 버전이 다르면 기본 입력 목록이 달라 값도 다름. CI 실패 메시지의 값을 쓸 것)
     var sig: String = load("res://scripts/core/boot.gd").settings_sig()
     var want := String(release.get("pc_settings_sig", ""))
     if want != "" and want != sig:
