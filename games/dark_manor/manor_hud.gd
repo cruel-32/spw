@@ -6,6 +6,7 @@ extends Control
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const GameChat := preload("res://scripts/ui/game_chat.gd")
+const RESULT := preload("res://games/dark_manor/manor_result.gd")
 
 var game: Node
 var _top: Label
@@ -19,8 +20,7 @@ var _role_title: Label
 var _role_body: Label
 var _hint: Button
 var _vignette: ColorRect
-var _end_box: PanelContainer
-var _end_text: Label
+var _end_box: PanelContainer        ## 끝 화면 (manor_result.gd)
 var _toast: Label
 var _toast_t := 0.0
 var _bar: HBoxContainer
@@ -194,22 +194,8 @@ void fragment() {
 	leave.pressed.connect(func(): game.leave_to_menu())
 	_bar.add_child(leave)
 
-	_end_box = PanelContainer.new()
-	_end_box.add_theme_stylebox_override("panel", UI.box(UI.CREAM, 26, 30, UI.INK, 6, 8))
-	var ev := UI.vbox(16)
-	_end_box.add_child(ev)
-	_end_text = UI.title("", 34, UI.INK)
-	ev.add_child(_end_text)
-	var row := UI.hbox(12)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	ev.add_child(row)
-	if not game.is_online_match():
-		var again := UI.yellow_button("다시 하기")
-		again.pressed.connect(func(): game.restart_offline())
-		row.add_child(again)
-	var back := UI.cta_button("대기룸으로" if game.is_online_match() else "나가기")
-	back.pressed.connect(func(): game.leave_to_menu())
-	row.add_child(back)
+	_end_box = RESULT.new()
+	_end_box.game = game
 	_end_box.visible = false
 	add_child(_end_box)
 	_vote_box = PanelContainer.new()
@@ -544,7 +530,8 @@ func _process(delta: float) -> void:
 	# 끝
 	_end_box.visible = p == "end"
 	if _end_box.visible:
-		_end_text.text = String(game.result_text)
+		if _end_box.data.is_empty() and not game.result_data.is_empty():
+			_end_box.fill(game.result_data)
 		_end_box.reset_size()
 		_end_box.position = (scr - _end_box.size) * 0.5
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

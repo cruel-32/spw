@@ -115,6 +115,21 @@ var _item_in := {}                   ## (권한 쪽) 가구 id -> 숨은 아이�
 var _floor := {}                     ## (권한 쪽) id -> {item, pos}
 var _floor_seq := 0
 var _marks := {}                     ## (권한 쪽) slot -> {색: 이 날 낮이 끝나면 지워짐}
+# 점수·기록 (원안 10.2, 끝나면 모두 공개)
+var _score := {}                     ## slot -> 점수
+var _score_log := {}                 ## slot -> [[이유, 점수]]
+var _first_role := {}                ## slot -> 처음 편
+var _infected_day := {}              ## slot -> 좀비 사탕을 먹은 날
+var _turned_day := {}                ## slot -> 좀비가 된 날
+var _out_why := {}                   ## slot -> 탈락 원인
+var _vote_log: Array = []            ## [{day, round, picks: [[누가, 누구]], exec}]
+var _paint_log: Array = []           ## [[날, 쏜 사람, 맞은 사람, 색 번호]]
+var _food_log: Array = []            ## [[날, 이름]]
+var _hit_by := {}                    ## slot -> {때린 slot: true} (일어나면 초기화)
+var _down_by := {}                   ## slot -> 기절시킨 기록 (마지막 기절)
+var _hh_down := {}                   ## 오늘 사람이 사람을 기절시킴: 맞은 slot -> 때린 slot
+var _rescued := {}                   ## "구한 slot:구해진 slot" -> 날 (같은 상대 하루 1번)
+var result_data := {}                ## (클라이언트) 끝난 뒤 공개되는 기록
 var zcandy := false                  ## 이 PC: 좀비 사탕을 가짐 (좀비만)
 var feeding := {}                    ## 이 PC: 먹이는 중 {kind: "heal"/"zombie", slot, t, need, downed, h0}
 var _zc_holder := -1                 ## (권한 쪽) 오늘 좀비 사탕을 가진 좀비 slot
@@ -319,6 +334,8 @@ func _assign_roles() -> void:
 		roles[i] = "human"
 	for k in z:
 		roles[int(order[k])] = "zombie"
+	for i in n:
+		_first_role[i] = roles[i]
 	var zombie_names := []
 	for i in n:
 		if roles[i] == "zombie":
@@ -419,7 +436,20 @@ func _resolve_vote(now: float) -> void:
 	if exec_slot >= 0:
 		res.exec = _fighter_at(exec_slot).display_name
 	_emit(["vres", res])
+	var picks: Array = []
+	for f in alive:
+		var v := int(_votes.get(f.slot, -1))
+		var vt := _fighter_at(v)
+		picks.append([f.display_name, vt.display_name if counts.has(v) and v != f.slot and vt != null else "기권"])
+	_vote_log.append({"day": day, "round": "재투표" if phase == "revote" else "투표", "picks": picks,
+		"exec": _fighter_at(exec_slot).display_name if exec_slot >= 0 else ""})
 	if exec_slot >= 0:
+		var ex := _fighter_at(exec_slot)
+		_out_why[exec_slot] = "처형 (%d일째)" % day
+		var bad := _side(exec_slot) == "zombie"
+		for f in alive:
+			if int(_votes.get(f.slot, -1)) == exec_slot and f.slot != exec_slot:
+				_add_score(f, ("좀비 처형에 투표 (%s)" if bad else "사람 처형에 투표 (%s)") % ex.display_name, 60 if bad else -40)
 		_drop_all(_fighter_at(exec_slot))         # 처형된 사람의 아이템은 회의실 바닥(그 자리)에 — 다음 저녁부터 주움
 		_emit(["exec", exec_slot])
 		_check_victory()
@@ -519,6 +549,16 @@ func _resolve_evening() -> void:
 		var starve := not _fed.has(f.slot) and OS.get_environment("SPW_MANOR_NOHUNGER") == ""     # 개발용: 굶어도 안 탈락
 		if starve or (f.downed and roles.get(f.slot, "") == "zombie"):
 			outs.append(f.slot)
+			_out_why[f.slot] = ("배고픔 (%d일째 저녁)" % day) if starve else ("기절한 채 저녁이 끝남 (%d일째)" % day)
+			# 좀비를 기절시켜 탈락에 기여: 마지막으로 기절시킨 공격 기록끼리 100점을 나눔
+			if f.downed and roles.get(f.slot, "") == "zombie":
+				var cs: Array = (_down_by.get(f.slot, {}) as Dictionary).keys()
+				for a in cs:
+					_add_score(_fighter_at(int(a)), "좀비 기절시켜 탈락 (%s)" % f.display_name, int(100 / cs.size()))
+			# 사람이 기절시킨 사람이 배고파 탈락하면 -50 더
+			if starve and _hh_down.has(f.slot):
+				_add_score(_fighter_at(int(_hh_down[f.slot])), "기절시킨 사람이 굶어 탈락 (%s)" % f.display_name, -50)
+	_hh_down.clear()
 	# 안 쓴 좀비 사탕은 저녁이 끝나면 사라짐
 	var zh := _fighter_at(_zc_holder)
 	_zc_holder = -1
@@ -567,7 +607,54 @@ func _finish(side: String, why: String) -> void:
 		elif roles.get(f.slot, "") == "latent":
 			zs.append(f.display_name + "(잠복)")
 	var head: String = {"human": "사람 승리!", "zombie": "꼬마 좀비 승리!", "draw": "무승부"}.get(side, "")
+	_emit(["result", _build_result(side, head, why)])
 	_emit(["end", "%s\n%s\n\n꼬마 좀비: %s" % [head, why, ", ".join(zs)]])
+
+
+## 끝났을 때 속한 편: 좀비·잠복 좀비 = 좀비 편 (승리 보너스·같은 편 판정)
+func _side(slot: int) -> String:
+	return "zombie" if String(roles.get(slot, "")) in ["zombie", "latent"] else "human"
+
+
+func _add_score(f: Fighter, why: String, pts: int) -> void:
+	if f == null or pts == 0:
+		return
+	_score[f.slot] = int(_score.get(f.slot, 0)) + pts
+	if not _score_log.has(f.slot):
+		_score_log[f.slot] = []
+	_score_log[f.slot].append([why, pts])
+
+
+## 권한 쪽: 끝 — 승리 보너스·생존 점수를 더하고 모든 정체·기록을 모아 공개
+func _build_result(side: String, head: String, why: String) -> Dictionary:
+	for f in fighters:
+		if side != "draw" and _side(f.slot) == side:
+			_add_score(f, "이긴 편", 300)
+		if not f.dead and not _out_why.has(f.slot):
+			_add_score(f, "끝까지 살아남음", 100)
+	var lk := looks()
+	var rows: Array = []
+	for f in fighters:
+		var r := String(roles.get(f.slot, "human"))
+		var turned := ""
+		if _turned_day.has(f.slot):
+			turned = "%d일째 저녁 (%d일째에 사탕)" % [int(_turned_day[f.slot]), int(_infected_day.get(f.slot, 0))]
+		elif r == "latent":
+			turned = "잠복 (%d일째에 사탕)" % int(_infected_day.get(f.slot, 0))
+		rows.append({"slot": f.slot, "name": f.display_name, "key": participant(f).key,
+			"first": String(_first_role.get(f.slot, r)), "last": r, "turned": turned,
+			"out": String(_out_why.get(f.slot, "생존")), "score": int(_score.get(f.slot, 0)),
+			"log": _score_log.get(f.slot, []), "look": lk.get(participant(f).key, []), "bot": _bots.has(f.slot)})
+	rows.sort_custom(func(a, b): return int(a.score) > int(b.score) if int(a.score) != int(b.score) else String(a.name) < String(b.name))
+	var rank := 0
+	var prev := -999999
+	for i in rows.size():
+		if int(rows[i].score) != prev:
+			rank = i + 1
+			prev = int(rows[i].score)
+		rows[i]["rank"] = rank
+	return {"side": side, "head": head, "why": why, "days": day, "rows": rows,
+		"votes": _vote_log, "paint": _paint_log, "food": _food_log}
 
 
 ## 아침: 살아 있는 사람을 회의 의자로 (내 캐릭터는 각자 PC 가 옮김)
@@ -634,6 +721,8 @@ func _apply_authority(msg: Array) -> void:
 			vote_cands = msg[1]
 		"down":
 			_apply_down(_fighter_at(int(msg[1])), bool(msg[2]))
+		"result":
+			result_data = msg[1] if msg[1] is Dictionary else {}
 		"end":
 			phase = "end"
 			state = State.ENDED
@@ -1097,6 +1186,7 @@ func _on_proj_hit(p: Dictionary, victim: Fighter, pos: Vector3) -> void:
 	var att := _fighter_at(int(p.owner))
 	if wk == "paint":
 		_add_mark(victim, int(p.get("c", 0)))
+		_paint_log.append([day, att.display_name if att else "?", victim.display_name, int(p.get("c", 0))])
 		return
 	if _bots.has(victim.slot):
 		_bots[victim.slot].on_hit(att)
@@ -1112,7 +1202,16 @@ func _on_proj_hit(p: Dictionary, victim: Fighter, pos: Vector3) -> void:
 	_hearts[victim.slot] = maxi(h, 0)
 	_emit_to(victim, ["hp", maxi(h, 0), ""])
 	_apply_push(victim, push, 0.25, att)
+	if att:
+		if not _hit_by.has(victim.slot):
+			_hit_by[victim.slot] = {}
+		_hit_by[victim.slot][att.slot] = true
 	if h <= 0:
+		_down_by[victim.slot] = (_hit_by.get(victim.slot, {}) as Dictionary).duplicate()
+		# 사람이 사람을 기절시킴: -50 (같은 상대 하루 1번)
+		if att and _side(att.slot) == "human" and _side(victim.slot) == "human" and not _hh_down.has(victim.slot):
+			_hh_down[victim.slot] = att.slot
+			_add_score(att, "사람이 사람을 기절시킴 (%s)" % victim.display_name, -50)
 		_emit(["down", victim.slot, true])
 
 
@@ -1414,11 +1513,20 @@ func _do_feed(f: Fighter, kind: String, slot: int) -> void:
 		_zc_holder = -1                              # 이미 감염된 사람에게 써도 사라짐
 		if roles.get(slot, "") == "human":
 			roles[slot] = "latent"                   # 본인도 모름. 다음 저녁에 좀비로
+			_infected_day[slot] = day
+			_add_score(f, "좀비 사탕 성공 (%s)" % t.display_name, 100)
 			if is_server():
 				print("[manor] #%d 좀비 사탕 성공" % room_id())
 	else:
 		return
 	_send_inv(f)
+	# 같은 편 구해 주기 (기절한 같은 편에게 사탕, 같은 상대 하루 1번)
+	if t != f and t.downed and _side(f.slot) == _side(slot) and int(_rescued.get("%d:%d" % [f.slot, slot], -1)) != day:
+		_rescued["%d:%d" % [f.slot, slot]] = day
+		_add_score(f, "같은 편 구해 주기 (%s)" % t.display_name, 60 if _side(f.slot) == "zombie" else 40)
+	if t.downed:
+		_hit_by.erase(slot)
+		_down_by.erase(slot)
 	var h := mini(int(_hearts.get(slot, HEARTS)) + CANDY_HEAL, HEARTS)
 	_hearts[slot] = h
 	_emit_to(t, ["hp", h, "self" if t == f else "candy"])
@@ -1622,6 +1730,7 @@ func _do_paint_self(f: Fighter) -> void:
 		return
 	it.n = int(it.n) - 1
 	_add_mark(f, int(it.get("c", 0)))
+	_paint_log.append([day, f.display_name, f.display_name, int(it.get("c", 0))])
 	if int(it.n) <= 0:
 		b[i] = {}
 	_send_bag(f)
@@ -1683,6 +1792,7 @@ func _activate_latents() -> void:
 	for f in alive_fighters():
 		if roles.get(f.slot, "") == "latent":
 			roles[f.slot] = "zombie"
+			_turned_day[f.slot] = day
 			changed = true
 	if not changed:
 		return
@@ -1693,6 +1803,8 @@ func _activate_latents() -> void:
 
 ## 권한 쪽: 낮이 되면 살아 있는 모두 하트가 다 차고 일어남
 func _reset_hearts() -> void:
+	_hit_by.clear()
+	_down_by.clear()
 	for f in fighters:
 		if f.dead:
 			continue
@@ -1717,6 +1829,8 @@ func _do_search(f: Fighter, c: int) -> void:
 			_food.erase(c)
 			_fed[f.slot] = true
 			result = "food"
+			_food_log.append([day, f.display_name])
+			_add_score(f, "간식 (%d일째)" % day, 10)
 	# 아이템 (가방 2칸이 차 있으면 그대로 둠)
 	var got := ""
 	if _item_in.has(c):
@@ -1996,6 +2110,9 @@ func on_player_left(pid: int) -> void:
 	var f := fighters[_slot_of_peer[pid]]
 	f.velocity = Vector3.ZERO
 	broadcast(["left", f.slot])
+	if not f.dead and phase != "end" and not _out_why.has(f.slot):
+		_add_score(f, "살아 있는 채로 나감", -150)
+		_out_why[f.slot] = "나감 (%d일째)" % day
 
 
 # ================================================================ 클라이언트
@@ -2199,6 +2316,8 @@ func on_server_message(msg: Array) -> void:
 			var lf := _fighter_at(int(msg[1]))
 			if lf and hud:
 				hud.toast("누군가 저택을 떠났어요")
+		"result":
+			result_data = msg[1] if msg[1] is Dictionary else {}
 		"end":
 			phase = "end"
 			state = State.ENDED
