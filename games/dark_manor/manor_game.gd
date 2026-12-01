@@ -18,6 +18,7 @@ const MANSION := preload("res://games/dark_manor/mansion.gd")
 const Sync := preload("res://scripts/core/fighter_sync.gd")
 const Settings := preload("res://scripts/core/settings.gd")
 const BOT := preload("res://games/dark_manor/manor_bot.gd")
+const GEAR := preload("res://games/dark_manor/manor_gear.gd")
 
 const MAX_DAYS := 5
 const PHASE_SEC := {"role": 6.0, "evening": 270.0, "day": 90.0, "vote": 20.0, "revote": 15.0, "verdict": 5.0}
@@ -46,8 +47,18 @@ const FEED_DOWNED := 0.5             ## 기절한 사람에게 먹이기
 const FEED_AWAKE := 3.0              ## 멀쩡한 사람(나 포함)에게 먹이기
 const FEED_REACH := 1.6              ## 먹이는 거리 (캐릭터끼리 0.8m 보다 가까이 못 붙어서 원안 1m 보다 조금 넓게)
 const CANDY_HEAL := 2
-const BAG := 2                       ## 회복 사탕 최대 개수 (가방 2칸)
-const CANDY_RATE := 0.65             ## 저녁마다 회복 사탕 목표 수 = ceil(살아 있는 수 × 0.65) — 모자란 만큼만 가구에 숨김
+const BAG := 2                       ## 가방 칸 (아이템 하나씩)
+# 아이템 (원안 8장, 근접 무기 없음): 저녁 시작마다 목표 수(살아 있는 수 × 비율)에서 모자란 만큼만 가구에 숨김
+const ITEM_RATES := {"candy": 0.65, "balloon": 0.65, "paint": 0.65, "light": 0.3, "helmet": 0.3}   ## 헬멧만 내림, 나머지 올림
+const ITEM_NAMES := {"candy": "회복 사탕", "balloon": "물풍선", "paint": "물감총", "light": "손전등", "helmet": "헬멧"}
+const BALLOON_AMMO := 3
+const PAINT_AMMO := 2
+const WEAPONS := {                   ## 조준해서 던지는(쏘는) 것: 속도·중력·날아가는 시간·하트 피해·쿨타임
+	"sock": {"speed": 19.0, "grav": 7.0, "life": 1.6, "dmg": 1, "cd": 0.8},
+	"balloon": {"speed": 15.0, "grav": 11.0, "life": 1.6, "dmg": 2, "cd": 1.0},
+	"paint": {"speed": 26.0, "grav": 1.5, "life": 0.42, "dmg": 0, "cd": 0.8},     # 약 10m, 피해 없음
+}
+const PICK_REACH := 1.8
 const DOWNED_SPEED := 1.2
 const AIM_ASSIST_DEG := 7.0          ## 터치: 조준점 가까이(이 각도 안) 보이는 상대 쪽으로 살짝 보정
 const BOT_COUNT := 7                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
@@ -93,11 +104,19 @@ var _my_light: OmniLight3D
 var _push_e_removed: Array = []
 var hud: Control
 var hearts := HEARTS                 ## 이 PC 사람의 하트
-var candies := 0                     ## 이 PC: 가진 회복 사탕
+var candies := 0                     ## 이 PC: 가방 속 회복 사탕 수
+var bag: Array = [{}, {}]            ## 이 PC: 가방 2칸 {k: 종류, n: 남은 발, c: 물감 색}
+var sel := 0                         ## 이 PC: 고른 칸
+var floor_items := {}                ## 바닥 아이템 id -> {item, pos, node}
+var _gear := {}                      ## slot -> 겉모습 (들고 있는 아이템·헬멧·손전등·물감)
+var _bag := {}                       ## (권한 쪽) slot -> [칸0, 칸1]
+var _sel := {}                       ## (권한 쪽) slot -> 고른 칸
+var _item_in := {}                   ## (권한 쪽) 가구 id -> 숨은 아이템 (안 찾으면 다음 저녁에도 그대로)
+var _floor := {}                     ## (권한 쪽) id -> {item, pos}
+var _floor_seq := 0
+var _marks := {}                     ## (권한 쪽) slot -> {색: 이 날 낮이 끝나면 지워짐}
 var zcandy := false                  ## 이 PC: 좀비 사탕을 가짐 (좀비만)
 var feeding := {}                    ## 이 PC: 먹이는 중 {kind: "heal"/"zombie", slot, t, need, downed, h0}
-var _candy := {}                     ## (권한 쪽) slot -> 회복 사탕 수
-var _candy_in := {}                  ## (권한 쪽) 회복 사탕이 숨은 가구 (안 찾으면 다음 저녁에도 그대로)
 var _zc_holder := -1                 ## (권한 쪽) 오늘 좀비 사탕을 가진 좀비 slot
 var _feed_start := {}                ## (권한 쪽) slot -> {kind, slot, t} 먹이기 시작 기록
 var touch_aim_button := true         ## TouchControls: 조준 버튼 보이기
@@ -227,6 +246,11 @@ func _spawn_fighters(entries: Array) -> void:
 			f.set_meta(&"doll", true)
 		add_child(f)
 		fighters.append(f)
+		if not is_server():
+			var gr := GEAR.new()
+			gr.show_beam = not f.is_human
+			f.visual.add_child(gr)
+			_gear[i] = gr
 		if f.is_human:
 			human = f
 		_hearts[i] = HEARTS
@@ -396,6 +420,7 @@ func _resolve_vote(now: float) -> void:
 		res.exec = _fighter_at(exec_slot).display_name
 	_emit(["vres", res])
 	if exec_slot >= 0:
+		_drop_all(_fighter_at(exec_slot))         # 처형된 사람의 아이템은 회의실 바닥(그 자리)에 — 다음 저녁부터 주움
 		_emit(["exec", exec_slot])
 		_check_victory()
 		if phase == "end":
@@ -480,7 +505,8 @@ func _start_evening() -> void:
 			_fed[f.slot] = true
 	_food_n = n
 	_emit(["food", _fed.size(), _food_n, false])
-	_stock_candies()
+	_expire_marks()
+	_stock_items()
 	if is_server():
 		print("[manor] #%d %d일째 저녁: 간식 %d개" % [room_id(), day, _food.size()])
 
@@ -499,7 +525,7 @@ func _resolve_evening() -> void:
 	_send_inv(zh)
 	_feed_start.clear()
 	for slot in outs:
-		_candy.erase(int(slot))
+		_drop_all(fighters[int(slot)])
 	_emit(["outs", outs])
 	_check_victory()
 
@@ -747,6 +773,12 @@ func _process(delta: float) -> void:
 			human.touch_aim = false
 		touch_push_label = "던지기" if human.aiming else "행동"
 		human.feeding = not feeding.is_empty()
+		if phase != "evening" or human.dead or human.downed:
+			human.light_on = false
+	for slot in _gear:
+		var gf := _fighter_at(int(slot))
+		if gf:
+			_gear[slot].set_light(gf.light_on and phase == "evening" and not gf.dead and not gf.downed)
 	_update_spectate()
 
 
@@ -765,6 +797,8 @@ func try_interact(f: Fighter) -> bool:
 	if target.is_empty():
 		return true
 	match String(target.kind):
+		"pick":
+			_send_or_do(["pick", int(target.i)])
 		"container":
 			searching = int(target.i)
 			search_t = 0.0
@@ -783,6 +817,16 @@ func _interact_target() -> Dictionary:
 	if human == null:
 		return {}
 	var p := human.global_position
+	if phase == "evening" and not human.downed:
+		var best_id := -1
+		var bd := PICK_REACH
+		for id in floor_items:
+			var d := Vector2(p.x - (floor_items[id].pos as Vector3).x, p.z - (floor_items[id].pos as Vector3).z).length()
+			if d < bd and absf(p.y - (floor_items[id].pos as Vector3).y) < 1.5:
+				bd = d
+				best_id = int(id)
+		if best_id >= 0:
+			return {"kind": "pick", "i": best_id, "name": "%s 줍기" % item_label(floor_items[best_id].item)}
 	var ci: int = mansion.nearest_container(p, REACH) if phase == "evening" and not human.downed else -1
 	var di: int = mansion.nearest_door(p, DOOR_REACH)
 	var cd := INF
@@ -828,9 +872,12 @@ func progress_ratio() -> float:
 
 # ================================================================ 던지기 · 하트 · 기절
 ## 이 PC: 조준점(화면 가운데) 쪽으로 솜뭉치를 던짐
+## 이 PC: 조준점(화면 가운데) 쪽으로 던짐 — 고른 칸이 물풍선·물감총이면 그것, 아니면 솜뭉치(무한)
 func _throw_local() -> void:
 	if human.downed or phase != "evening" or human.cooldown_timer > 0.0:
 		return
+	var wk := _weapon_of(bag, sel)
+	var w: Dictionary = WEAPONS[wk]
 	var ray := human.aim_ray()
 	var from: Vector3 = ray[0]
 	var dir: Vector3 = ray[1]
@@ -842,19 +889,31 @@ func _throw_local() -> void:
 	if human.touch_mode:
 		target = _aim_assist(from, dir, target)
 	var origin := _hand_pos(human)
-	var vel := _launch_vel(origin, target)
+	var vel := _launch_vel(origin, target, wk)
+	var col := int((bag[sel] as Dictionary).get("c", 0)) if wk == "paint" else 0
 	_proj_seq += 1
 	var id := human.slot * 100000 + _proj_seq
-	human.cooldown_total = THROW_CD
-	human.cooldown_timer = THROW_CD
+	human.cooldown_total = float(w.cd)
+	human.cooldown_timer = float(w.cd)
 	human.push_anim = 0.3
 	human.voice("push")
-	Sfx.play("dash", -10.0, 1.5)
+	Sfx.play("dash", -10.0, 1.5 if wk != "paint" else 2.0)
 	if is_client():
-		_spawn_proj(id, human.slot, origin, vel, false)
-		send_to_server(["throw", id, origin, vel])
+		_spawn_proj(id, human.slot, origin, vel, false, wk, col)
+		send_to_server(["throw", id, origin, vel, wk])
 	else:
-		_authority_throw(human, id, origin, vel, 0)
+		_authority_throw_checked(human, id, origin, vel, wk, 0)
+
+
+## 고른 칸으로 던질 것: 물풍선·물감총(남은 발이 있으면), 아니면 솜뭉치
+static func _weapon_of(b: Array, i: int) -> String:
+	if i < 0 or i >= b.size():
+		return "sock"
+	var it: Dictionary = b[i]
+	var k := String(it.get("k", ""))
+	if (k == "balloon" or k == "paint") and int(it.get("n", 0)) > 0:
+		return k
+	return "sock"
 
 
 ## 터치 조준 보정: 시선과 AIM_ASSIST_DEG 안쪽에 있는 보이는 상대가 있으면 그 가슴 쪽으로
@@ -880,39 +939,70 @@ func _hand_pos(f: Fighter) -> Vector3:
 
 
 ## origin 에서 target 으로 날아가는 첫 속도 (중력만큼 살짝 위로)
-func _launch_vel(origin: Vector3, target: Vector3) -> Vector3:
+func _launch_vel(origin: Vector3, target: Vector3, wk: String = "sock") -> Vector3:
+	var w: Dictionary = WEAPONS[wk]
+	var sp := float(w.speed)
 	var d := target - origin
-	var t := clampf(d.length() / PROJ_SPEED, 0.02, PROJ_LIFE)
+	var t := clampf(d.length() / sp, 0.02, float(w.life))
 	var v := d / t
-	v.y += 0.5 * PROJ_GRAV * t
-	return v.limit_length(PROJ_SPEED * 1.3)
+	v.y += 0.5 * float(w.grav) * t
+	return v.limit_length(sp * 1.3)
 
 
 ## 권한 쪽: 던지기 확정 (서버·혼자 연습). except_pid = 이미 그린 사람(던진 사람)
-func _authority_throw(f: Fighter, id: int, origin: Vector3, vel: Vector3, except_pid: int) -> void:
+func _authority_throw(f: Fighter, id: int, origin: Vector3, vel: Vector3, except_pid: int, wk: String = "sock", col: int = 0) -> void:
 	_last_throw[f.slot] = net_now()
-	_spawn_proj(id, f.slot, origin, vel, true)
+	_spawn_proj(id, f.slot, origin, vel, true, wk, col)
 	if is_server():
-		broadcast(["proj", id, f.slot, origin, vel], true, except_pid)
+		broadcast(["proj", id, f.slot, origin, vel, wk, col], true, except_pid)
 
 
-## 봇: target 을 노려 던짐 (spread = 빗나가는 정도, 라디안)
+## 권한 쪽: 가방의 물풍선·물감총을 한 발 씀 (고른 칸) → 던지기. 없으면 솜뭉치로
+func _authority_throw_checked(f: Fighter, id: int, origin: Vector3, vel: Vector3, wk: String, except_pid: int) -> void:
+	var col := 0
+	if wk != "sock":
+		var b := _bag_of(f.slot)
+		var i := int(_sel.get(f.slot, 0))
+		var it: Dictionary = b[i]
+		if String(it.get("k", "")) != wk or int(it.get("n", 0)) <= 0:
+			wk = "sock"
+		else:
+			col = int(it.get("c", 0))
+			it.n = int(it.n) - 1
+			if int(it.n) <= 0:
+				b[i] = {}                       # 다 쓴 물풍선·물감총은 사라짐 (다음 저녁에 채움)
+			_send_bag(f)
+	_authority_throw(f, id, origin, vel, except_pid, wk, col)
+
+
+## 봇: target 을 노려 던짐 (spread = 빗나가는 정도, 라디안). 물풍선이 있으면 그걸 먼저
 func bot_throw(f: Fighter, target: Vector3, spread: float) -> void:
 	if f.dead or f.downed or phase != "evening" or f.cooldown_timer > 0.0:
 		return
+	var wk := "sock"
+	var b := _bag_of(f.slot)
+	for i in BAG:
+		if String((b[i] as Dictionary).get("k", "")) == "balloon":
+			_sel[f.slot] = i
+			wk = "balloon"
+			break
 	var origin := _hand_pos(f)
 	var d := (target - origin).rotated(Vector3.UP, _rng.randf_range(-spread, spread))
 	d.y += _rng.randf_range(-spread, spread) * d.length()
 	_proj_seq += 1
-	f.cooldown_total = THROW_CD
-	f.cooldown_timer = THROW_CD
+	f.cooldown_total = float(WEAPONS[wk].cd)
+	f.cooldown_timer = float(WEAPONS[wk].cd)
 	f.push_anim = 0.3
 	f.voice("push")
-	_authority_throw(f, f.slot * 100000 + _proj_seq, origin, _launch_vel(origin, origin + d), 0)
+	_authority_throw_checked(f, f.slot * 100000 + _proj_seq, origin, _launch_vel(origin, origin + d, wk), wk, 0)
 
 
-func _spawn_proj(id: int, owner_slot: int, origin: Vector3, vel: Vector3, sim: bool) -> void:
-	var p := {"id": id, "owner": owner_slot, "pos": origin, "vel": vel, "t": 0.0, "sim": sim, "node": null}
+func _spawn_proj(id: int, owner_slot: int, origin: Vector3, vel: Vector3, sim: bool, wk: String = "sock", col: int = 0) -> void:
+	if not WEAPONS.has(wk):
+		wk = "sock"
+	var w: Dictionary = WEAPONS[wk]
+	var p := {"id": id, "owner": owner_slot, "pos": origin, "vel": vel, "t": 0.0, "sim": sim, "node": null,
+		"wk": wk, "c": col, "g": float(w.grav), "life": float(w.life)}
 	if not is_server():
 		if _proj_mesh == null:
 			var sm := SphereMesh.new()
@@ -929,6 +1019,14 @@ func _spawn_proj(id: int, owner_slot: int, origin: Vector3, vel: Vector3, sim: b
 		var mi := MeshInstance3D.new()
 		mi.mesh = _proj_mesh
 		mi.material_override = _proj_mat
+		if wk != "sock":
+			var c: Color = Color(0.35, 0.6, 1.0) if wk == "balloon" else GEAR.PAINT_COLORS[clampi(col, 0, 3)]
+			var m2 := StandardMaterial3D.new()
+			m2.albedo_color = c
+			m2.emission_enabled = true
+			m2.emission = c * 0.5
+			mi.material_override = m2
+			mi.scale = Vector3.ONE * (1.25 if wk == "balloon" else 0.55)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = origin
 		add_child(mi)
@@ -945,11 +1043,11 @@ func _step_projs(delta: float) -> void:
 	for p in _projs:
 		var prev: Vector3 = p.pos
 		var v: Vector3 = p.vel
-		v.y -= PROJ_GRAV * delta
+		v.y -= float(p.g) * delta
 		var nxt := prev + v * delta
 		p.vel = v
 		p.t = float(p.t) + delta
-		var done := float(p.t) > PROJ_LIFE
+		var done := float(p.t) > float(p.life)
 		# 사람 (권한 쪽만 판정)
 		if p.sim and not done:
 			var victim := _proj_victim(int(p.owner), prev, nxt)
@@ -962,7 +1060,7 @@ func _step_projs(delta: float) -> void:
 			if hit:
 				nxt = hit.position
 				done = true
-				_proj_poof(nxt, false)
+				_proj_poof(nxt, false, String(p.wk), int(p.c))
 		p.pos = nxt
 		if p.node:
 			(p.node as Node3D).position = nxt
@@ -992,38 +1090,47 @@ func _proj_victim(owner_slot: int, a: Vector3, b: Vector3) -> Fighter:
 	return best
 
 
-## 권한 쪽: 맞음 → 하트 -1 (기절한 사람은 그대로), 0 이 되면 기절
+## 권한 쪽: 맞음 → 솜뭉치 하트 -1, 물풍선 -2 (헬멧이 있으면 헬멧이 대신 깨짐), 물감총은 무늬만. 기절한 사람은 그대로
 func _on_proj_hit(p: Dictionary, victim: Fighter, pos: Vector3) -> void:
-	_emit(["phit", int(p.id), victim.slot, pos])
+	var wk := String(p.get("wk", "sock"))
+	_emit(["phit", int(p.id), victim.slot, pos, wk, int(p.get("c", 0))])
 	var att := _fighter_at(int(p.owner))
+	if wk == "paint":
+		_add_mark(victim, int(p.get("c", 0)))
+		return
 	if _bots.has(victim.slot):
 		_bots[victim.slot].on_hit(att)
 	if victim.downed or phase != "evening":
 		return
-	var h := int(_hearts.get(victim.slot, HEARTS)) - 1
+	var push := Vector3((p.vel as Vector3).x, 0.0, (p.vel as Vector3).z).normalized() * 4.0 + Vector3(0, 1.5, 0)
+	if _bag_take(victim.slot, "helmet"):
+		_send_bag(victim)
+		_emit(["helmet_break", victim.slot])
+		_apply_push(victim, push * 0.5, 0.15, att)
+		return
+	var h := int(_hearts.get(victim.slot, HEARTS)) - int(WEAPONS[wk].dmg)
 	_hearts[victim.slot] = maxi(h, 0)
 	_emit_to(victim, ["hp", maxi(h, 0), ""])
-	var push := Vector3((p.vel as Vector3).x, 0.0, (p.vel as Vector3).z).normalized() * 4.0 + Vector3(0, 1.5, 0)
 	_apply_push(victim, push, 0.25, att)
 	if h <= 0:
 		_emit(["down", victim.slot, true])
 
 
-## 솜뭉치가 터지는 모습 (보기만)
-func _proj_poof(pos: Vector3, big: bool) -> void:
+## 터지는 모습 (보기만): 솜뭉치 = 흰 솜, 물풍선 = 파란 물, 물감 = 그 색
+func _proj_poof(pos: Vector3, big: bool, wk: String = "sock", col: int = 0) -> void:
 	if is_server():
 		return
 	var parts := CPUParticles3D.new()
 	parts.one_shot = true
 	parts.emitting = true
-	parts.amount = 14 if big else 7
+	parts.amount = (14 if big else 7) * (2 if wk == "balloon" else 1)
 	parts.lifetime = 0.5
 	parts.explosiveness = 1.0
 	parts.direction = Vector3.UP
 	parts.spread = 180.0
 	parts.initial_velocity_min = 1.5
-	parts.initial_velocity_max = 3.5
-	parts.gravity = Vector3(0, -4, 0)
+	parts.initial_velocity_max = 3.5 if wk != "balloon" else 5.0
+	parts.gravity = Vector3(0, -4 if wk == "sock" else -9, 0)
 	parts.scale_amount_min = 0.5
 	parts.scale_amount_max = 1.0
 	var sm := SphereMesh.new()
@@ -1032,7 +1139,15 @@ func _proj_poof(pos: Vector3, big: bool) -> void:
 	sm.radial_segments = 6
 	sm.rings = 3
 	parts.mesh = sm
-	parts.material_override = _proj_mat
+	if wk == "sock":
+		parts.material_override = _proj_mat
+	else:
+		var c: Color = Color(0.4, 0.65, 1.0) if wk == "balloon" else GEAR.PAINT_COLORS[clampi(col, 0, 3)]
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.emission_enabled = true
+		m.emission = c * 0.5
+		parts.material_override = m
 	parts.position = pos
 	add_child(parts)
 	get_tree().create_timer(1.0).timeout.connect(parts.queue_free)
@@ -1059,18 +1174,68 @@ func _apply_down(f: Fighter, on: bool) -> void:
 
 
 # ================================================================ 사탕 (회복 사탕 · 좀비 사탕)
-## 이 PC: F = 앞 사람에게 회복 사탕 (앞에 없으면 나에게), R = 나에게, Z = 좀비 사탕 (좀비 동료면 넘겨주기·받기)
+## 이 PC 키: 1·2 = 칸 고르기, F = 고른 아이템 쓰기 (회복 사탕 → 앞 사람·없으면 나 / 손전등 켜고 끄기),
+## R = 나에게 (회복 사탕·물감총), G = 버리기, Z = 좀비 사탕 (좀비 동료면 넘겨주기·받기)
+## 물풍선·물감총은 고른 채 조준해서 왼쪽 클릭
 func _unhandled_input(event: InputEvent) -> void:
 	if human == null or Settings.popup_open:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match (event as InputEventKey).physical_keycode:
+			KEY_1:
+				select_slot(0)
+			KEY_2:
+				select_slot(1)
 			KEY_F:
-				use_candy("heal", false)
+				use_selected(false)
 			KEY_R:
-				use_candy("heal", true)
+				use_selected(true)
+			KEY_G:
+				drop_selected()
 			KEY_Z:
 				use_candy("zombie", false)
+
+
+func select_slot(i: int) -> void:
+	if human == null or human.dead:
+		return
+	sel = i
+	_send_or_do(["sel", i])
+
+
+## 고른 칸 쓰기 (터치 '쓰기' 버튼도). to_self = R
+func use_selected(to_self: bool) -> void:
+	if human == null or human.dead or phase != "evening":
+		return
+	var k := String((bag[sel] as Dictionary).get("k", ""))
+	match k:
+		"light":
+			human.light_on = not human.light_on
+			Sfx.play("pickup", -12.0, 1.6)
+		"paint":
+			if to_self:
+				_send_or_do(["paintself"])
+			elif hud:
+				hud.toast("물감총: 조준(오른쪽 클릭)하고 왼쪽 클릭으로 쏴요 · R = 나에게")
+		"balloon":
+			if hud:
+				hud.toast("물풍선: 조준(오른쪽 클릭)하고 왼쪽 클릭으로 던져요")
+		"helmet":
+			if hud:
+				hud.toast("헬멧은 가방에 있으면 저절로 한 번 막아 줘요")
+		_:
+			# 고른 칸이 사탕이 아니어도 가방에 사탕이 있으면 사탕
+			if candies > 0:
+				use_candy("heal", to_self)
+			elif hud and k == "":
+				hud.toast("빈 칸이에요 (1·2 로 칸 고르기)")
+
+
+func drop_selected() -> void:
+	if human == null or human.dead or phase != "evening" or (bag[sel] as Dictionary).is_empty():
+		return
+	human.light_on = false
+	_send_or_do(["drop"])
 
 
 ## 앞(FEED_REACH 안, 앞쪽)의 사람. downed_first 면 기절한 사람 먼저
@@ -1141,6 +1306,48 @@ func _send_or_do(msg: Array) -> void:
 		send_to_server(msg)
 	elif human:
 		_on_feed_msg(human, msg)
+		_on_item_msg(human, msg)
+
+
+## 권한 쪽: 가방 요청 (칸 고르기·버리기·줍기·물감 나에게)
+func _on_item_msg(f: Fighter, msg: Array) -> void:
+	match String(msg[0]):
+		"sel":
+			if msg.size() >= 2:
+				_do_select(f, int(msg[1]))
+		"drop":
+			_do_drop(f)
+		"pick":
+			if msg.size() >= 2:
+				_do_pick(f, int(msg[1]))
+		"paintself":
+			_do_paint_self(f)
+
+
+## 클라이언트: 바닥 아이템 그리기 (빛나는 작은 상자 + 이름)
+func _floor_add(id: int, it: Dictionary, pos: Vector3) -> void:
+	if floor_items.has(id):
+		return
+	var e := {"item": it, "pos": pos, "node": null}
+	if not is_server():
+		var root := Node3D.new()
+		root.position = pos + Vector3(0, 0.25, 0)
+		add_child(root)
+		var g := GEAR.new()
+		root.add_child(g)
+		g.position = Vector3(-0.36, -0.95, 0.3)       # 들고 있는 모양을 바닥 위에 그대로
+		g.set_held(String(it.get("k", "")), int(it.get("c", 0)))
+		var lb := Label3D.new()
+		lb.text = item_label(it)
+		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lb.font_size = 32
+		lb.outline_size = 8
+		lb.pixel_size = 0.005
+		lb.position = Vector3(0, 0.45, 0)
+		lb.no_depth_test = false
+		root.add_child(lb)
+		e.node = root
+	floor_items[id] = e
 
 
 ## 이 PC: 먹이는 중 — 움직이거나 맞거나 상대가 멀어지면 취소, 상대가 기절·회복하면 처음부터
@@ -1199,9 +1406,8 @@ func _do_feed(f: Fighter, kind: String, slot: int) -> void:
 	if t != f and f.global_position.distance_to(t.global_position) > FEED_REACH + 1.2:
 		return
 	if kind == "heal":
-		if int(_candy.get(f.slot, 0)) <= 0:
+		if not _bag_take(f.slot, "candy"):
 			return
-		_candy[f.slot] = int(_candy[f.slot]) - 1
 	elif kind == "zombie":
 		if roles.get(f.slot, "") != "zombie" or _zc_holder != f.slot or t == f:
 			return
@@ -1242,37 +1448,233 @@ func _do_zgive(f: Fighter, slot: int) -> void:
 	_emit_to(to, ["toast", "좀비 사탕을 받았어요"])
 
 
-## 권한 쪽: 가진 사탕을 그 사람에게만 알림
+# ================================================================ 가방 · 아이템 (원안 8장)
+func _bag_of(slot: int) -> Array:
+	if not _bag.has(slot):
+		_bag[slot] = [{}, {}]
+	return _bag[slot]
+
+
+func _bag_count(slot: int, k: String) -> int:
+	var n := 0
+	for it in _bag_of(slot):
+		if String((it as Dictionary).get("k", "")) == k:
+			n += 1
+	return n
+
+
+func _bag_free(slot: int) -> int:
+	var b := _bag_of(slot)
+	var s0 := int(_sel.get(slot, 0))
+	if (b[s0] as Dictionary).is_empty():
+		return s0
+	for i in BAG:
+		if (b[i] as Dictionary).is_empty():
+			return i
+	return -1
+
+
+func _bag_add(slot: int, it: Dictionary) -> bool:
+	var i := _bag_free(slot)
+	if i < 0:
+		return false
+	_bag_of(slot)[i] = it.duplicate()
+	return true
+
+
+## k 종류 하나를 꺼냄 (고른 칸 먼저)
+func _bag_take(slot: int, k: String) -> bool:
+	var b := _bag_of(slot)
+	var s0 := int(_sel.get(slot, 0))
+	for i in [s0, 1 - s0]:
+		if String((b[i] as Dictionary).get("k", "")) == k:
+			b[i] = {}
+			return true
+	return false
+
+
+static func make_item(k: String, rng: RandomNumberGenerator) -> Dictionary:
+	match k:
+		"balloon":
+			return {"k": k, "n": BALLOON_AMMO}
+		"paint":
+			return {"k": k, "n": PAINT_AMMO, "c": rng.randi_range(0, 3)}
+	return {"k": k}
+
+
+static func item_label(it: Dictionary) -> String:
+	var k := String(it.get("k", ""))
+	if k == "":
+		return ""
+	var nm := String(ITEM_NAMES.get(k, k))
+	match k:
+		"balloon":
+			return "%s ×%d" % [nm, int(it.get("n", 0))]
+		"paint":
+			return "%s %s ×%d" % [nm, String(GEAR.PAINT_NAMES[clampi(int(it.get("c", 0)), 0, 3)]), int(it.get("n", 0))]
+	return nm
+
+
+## 권한 쪽: 가방을 그 사람에게만 알리고, 겉모습(든 것·헬멧)은 모두에게
+func _send_bag(f: Fighter) -> void:
+	if f == null:
+		return
+	var b := _bag_of(f.slot)
+	var s0 := int(_sel.get(f.slot, 0))
+	_emit_to(f, ["bag", b.duplicate(true), s0, _zc_holder == f.slot])
+	var held: Dictionary = b[s0]
+	_emit(["held", f.slot, String(held.get("k", "")), int(held.get("c", 0)), _bag_count(f.slot, "helmet") > 0])
+
+
+## 예전 이름 (좀비 사탕 넘겨주기 등)
 func _send_inv(f: Fighter) -> void:
-	if f:
-		_emit_to(f, ["inv", int(_candy.get(f.slot, 0)), _zc_holder == f.slot])
+	_send_bag(f)
 
 
-## 권한 쪽 저녁 시작: 회복 사탕을 모자란 만큼 가구에 숨기고, 좀비 사탕을 좀비 한 명에게
-func _stock_candies() -> void:
+## 권한 쪽: 칸 고르기
+func _do_select(f: Fighter, i: int) -> void:
+	if i < 0 or i >= BAG or f.dead:
+		return
+	_sel[f.slot] = i
+	_send_bag(f)
+
+
+## 권한 쪽: 고른 칸을 발밑에 버림 (다른 사람이 주울 수 있음)
+func _do_drop(f: Fighter) -> void:
+	if f.dead or phase != "evening":
+		return
+	var b := _bag_of(f.slot)
+	var i := int(_sel.get(f.slot, 0))
+	var it: Dictionary = b[i]
+	if it.is_empty():
+		return
+	b[i] = {}
+	_place_floor(it, f.global_position + f.facing() * 0.7)
+	_send_bag(f)
+
+
+func _place_floor(it: Dictionary, pos: Vector3) -> void:
+	_floor_seq += 1
+	_floor[_floor_seq] = {"item": it.duplicate(), "pos": pos}
+	_emit(["fl+", _floor_seq, it, pos])
+
+
+## 권한 쪽: 바닥 아이템 줍기
+func _do_pick(f: Fighter, id: int) -> void:
+	if f.dead or f.downed or phase != "evening" or not _floor.has(id):
+		return
+	var fl: Dictionary = _floor[id]
+	if f.global_position.distance_to(fl.pos) > PICK_REACH + 1.2:
+		return
+	if not _bag_add(f.slot, fl.item):
+		_emit_to(f, ["toast", "가방이 꽉 찼어요 (G 로 하나 버리기)"])
+		return
+	_floor.erase(id)
+	_emit(["fl-", id])
+	_send_bag(f)
+
+
+## 권한 쪽: 탈락하면 가방 아이템이 그 자리에 떨어짐 (간식·좀비 사탕은 아님)
+func _drop_all(f: Fighter) -> void:
+	var b := _bag_of(f.slot)
+	var k := 0
+	for i in BAG:
+		var it: Dictionary = b[i]
+		if not it.is_empty():
+			var a := TAU * k / 3.0
+			_place_floor(it, f.global_position + Vector3(cos(a), 0, sin(a)) * 0.6)
+			k += 1
+		b[i] = {}
+	f.light_on = false
+	_emit(["held", f.slot, "", 0, false])
+
+
+## 권한 쪽: 물감 무늬 — 다음 날 낮이 끝날 때까지 (같은 색을 또 맞으면 기간만 늘어남)
+func _add_mark(f: Fighter, col: int) -> void:
+	if f.dead:
+		return
+	if not _marks.has(f.slot):
+		_marks[f.slot] = {}
+	_marks[f.slot][clampi(col, 0, 3)] = day + 1
+	_emit(["marks", f.slot, (_marks[f.slot] as Dictionary).keys()])
+
+
+func _expire_marks() -> void:
+	for slot in _marks.keys():
+		var m: Dictionary = _marks[slot]
+		var changed := false
+		for c in m.keys():
+			if int(m[c]) <= day:
+				m.erase(c)
+				changed = true
+		if changed:
+			_emit(["marks", int(slot), m.keys()])
+
+
+## 권한 쪽: 물감총을 나에게 (R)
+func _do_paint_self(f: Fighter) -> void:
+	if f.dead or f.downed or phase != "evening":
+		return
+	var b := _bag_of(f.slot)
+	var i := int(_sel.get(f.slot, 0))
+	var it: Dictionary = b[i]
+	if String(it.get("k", "")) != "paint" or int(it.get("n", 0)) <= 0:
+		return
+	it.n = int(it.n) - 1
+	_add_mark(f, int(it.get("c", 0)))
+	if int(it.n) <= 0:
+		b[i] = {}
+	_send_bag(f)
+
+
+## 권한 쪽 저녁 시작: 아이템을 모자란 만큼 가구에 숨기고 (가방·바닥·가구 속 모두 셈), 좀비 사탕을 좀비 한 명에게
+func _stock_items() -> void:
 	var alive := alive_fighters()
-	var held := 0
+	var n := alive.size()
+	var have := {}
 	for f in alive:
-		held += int(_candy.get(f.slot, 0))
-	var goal := ceili(alive.size() * CANDY_RATE)
-	var add := maxi(goal - held - _candy_in.size(), 0)
+		for it in _bag_of(f.slot):
+			var k := String((it as Dictionary).get("k", ""))
+			if k != "":
+				have[k] = int(have.get(k, 0)) + 1
+	for fl in _floor.values():
+		var k2 := String((fl.item as Dictionary).get("k", ""))
+		have[k2] = int(have.get(k2, 0)) + 1
+	for it2 in _item_in.values():
+		var k3 := String((it2 as Dictionary).get("k", ""))
+		have[k3] = int(have.get(k3, 0)) + 1
 	var pool: Array = []
 	for c in mansion.containers:
-		if int(c.room) >= 0 and not _candy_in.has(int(c.id)) and not _food.has(int(c.id)):
+		if int(c.room) >= 0 and not _item_in.has(int(c.id)) and not _food.has(int(c.id)):
 			pool.append(int(c.id))
-	for k in mini(add, pool.size()):
-		var j := _rng.randi_range(k, pool.size() - 1)
-		var tmp = pool[k]
-		pool[k] = pool[j]
+	for i in pool.size():
+		var j := _rng.randi_range(i, pool.size() - 1)
+		var tmp = pool[i]
+		pool[i] = pool[j]
 		pool[j] = tmp
-		_candy_in[int(pool[k])] = true
-	if OS.get_environment("SPW_MANOR_CANDY") != "":          # 개발용: 모두에게 회복 사탕
-		for f in alive:
-			_candy[f.slot] = clampi(int(OS.get_environment("SPW_MANOR_CANDY")), 0, BAG)
+	var pi := 0
+	for k in ITEM_RATES:
+		var goal := floori(n * float(ITEM_RATES[k])) if k == "helmet" else ceili(n * float(ITEM_RATES[k]))
+		var add := maxi(goal - int(have.get(k, 0)), 0)
+		for a in add:
+			if pi >= pool.size():
+				break
+			_item_in[int(pool[pi])] = make_item(k, _rng)
+			pi += 1
+	# 개발용: 모두에게 아이템 (SPW_MANOR_CANDY=개수, SPW_MANOR_ITEM=balloon,paint …)
+	var ev_c := OS.get_environment("SPW_MANOR_CANDY")
+	var ev_i := OS.get_environment("SPW_MANOR_ITEM")
+	for f in alive:
+		if ev_c != "":
+			for x in clampi(int(ev_c), 0, BAG):
+				_bag_add(f.slot, make_item("candy", _rng))
+		if ev_i != "":
+			for k4 in ev_i.split(","):
+				_bag_add(f.slot, make_item(k4.strip_edges(), _rng))
 	var zs: Array = alive.filter(func(f): return roles.get(f.slot, "") == "zombie")
 	_zc_holder = int(zs[_rng.randi_range(0, zs.size() - 1)].slot) if not zs.is_empty() else -1
 	for f in fighters:
-		_send_inv(f)
+		_send_bag(f)
 
 
 ## 권한 쪽 저녁 시작: 지난 저녁 좀비 사탕을 먹은 잠복 좀비가 좀비로 (본인에게만 알림, 동료 목록도 새로)
@@ -1315,17 +1717,16 @@ func _do_search(f: Fighter, c: int) -> void:
 			_food.erase(c)
 			_fed[f.slot] = true
 			result = "food"
-	# 회복 사탕 (가방 2칸이 차 있으면 그대로 둠)
-	var candy := ""
-	if _candy_in.has(c):
-		if int(_candy.get(f.slot, 0)) < BAG:
-			_candy_in.erase(c)
-			_candy[f.slot] = int(_candy.get(f.slot, 0)) + 1
-			candy = "got"
-			_send_inv(f)
+	# 아이템 (가방 2칸이 차 있으면 그대로 둠)
+	var got := ""
+	if _item_in.has(c):
+		if _bag_add(f.slot, _item_in[c]):
+			got = item_label(_item_in[c])
+			_item_in.erase(c)
+			_send_bag(f)
 		else:
-			candy = "full"
-	_emit_to(f, ["found", c, result, candy])
+			got = "full"
+	_emit_to(f, ["found", c, result, got])
 	_emit(["open", c])
 	if result == "food":
 		_emit(["food", _fed.size(), _food_n, true])
@@ -1436,7 +1837,15 @@ func on_client_message(pid: int, msg: Array) -> void:
 			if _started and f:
 				send_to_peer(pid, ["ph", phase, day, phase_t0, phase_t1])
 				send_to_peer(pid, ["role", "zombie" if roles.get(f.slot, "") == "zombie" else "human", _allies_of(f)])
-				send_to_peer(pid, ["inv", int(_candy.get(f.slot, 0)), _zc_holder == f.slot])
+				send_to_peer(pid, ["bag", _bag_of(f.slot).duplicate(true), int(_sel.get(f.slot, 0)), _zc_holder == f.slot])
+				for id in _floor:
+					send_to_peer(pid, ["fl+", id, _floor[id].item, _floor[id].pos])
+				for o in fighters:
+					var ob := _bag_of(o.slot)
+					var oh: Dictionary = ob[int(_sel.get(o.slot, 0))]
+					send_to_peer(pid, ["held", o.slot, String(oh.get("k", "")), int(oh.get("c", 0)), _bag_count(o.slot, "helmet") > 0])
+					if _marks.has(o.slot):
+						send_to_peer(pid, ["marks", o.slot, (_marks[o.slot] as Dictionary).keys()])
 				send_to_peer(pid, ["food", _fed.size(), _food_n, true])
 				for i in mansion.doors.size():
 					if bool(mansion.doors[i].open):
@@ -1459,10 +1868,13 @@ func on_client_message(pid: int, msg: Array) -> void:
 				_take_vote(f, int(msg[1]))
 		"throw":
 			if f and msg.size() >= 4 and msg[2] is Vector3 and msg[3] is Vector3:
-				_server_receive_throw(f, pid, int(msg[1]), msg[2], msg[3])
+				_server_receive_throw(f, pid, int(msg[1]), msg[2], msg[3], String(msg[4]) if msg.size() > 4 else "sock")
 		"feed0", "feed", "zgive":
 			if f:
 				_on_feed_msg(f, msg)
+		"sel", "drop", "pick", "paintself":
+			if f:
+				_on_item_msg(f, msg)
 		"push":
 			if f and msg.size() >= 4 and is_playing():
 				_server_receive_push(f, int(msg[1]), msg[2], float(msg[3]))
@@ -1471,16 +1883,18 @@ func on_client_message(pid: int, msg: Array) -> void:
 				broadcast(["pop", String(msg[1]), msg[2], msg[3]], true, pid)
 
 
-## 서버: 던지기 요청 검사 (저녁, 안 기절, 쿨타임, 손 위치, 속도)
-func _server_receive_throw(f: Fighter, pid: int, id: int, origin: Vector3, vel: Vector3) -> void:
+## 서버: 던지기 요청 검사 (저녁, 안 기절, 쿨타임, 손 위치, 속도), 물풍선·물감총은 가방에서 한 발
+func _server_receive_throw(f: Fighter, pid: int, id: int, origin: Vector3, vel: Vector3, wk: String) -> void:
 	if f.dead or f.downed or phase != "evening" or id / 100000 != f.slot:
 		return
+	if not WEAPONS.has(wk):
+		wk = "sock"
 	var now := net_now()
-	if now - float(_last_throw.get(f.slot, -10.0)) < THROW_CD * 0.75:
+	if now - float(_last_throw.get(f.slot, -10.0)) < float(WEAPONS[wk].cd) * 0.75:
 		return
 	if origin.distance_to(f.global_position + Vector3(0, 1.4, 0)) > 2.5:
 		return
-	_authority_throw(f, id, origin, vel.limit_length(PROJ_SPEED * 1.3), pid)
+	_authority_throw_checked(f, id, origin, vel.limit_length(float(WEAPONS[wk].speed) * 1.3), wk, pid)
 
 
 func _allies_of(f: Fighter) -> Array:
@@ -1627,9 +2041,38 @@ func on_server_message(msg: Array) -> void:
 			my_allies = msg[2] if msg.size() > 2 and msg[2] is Array else []
 			if msg.size() > 3 and bool(msg[3]) and was != "zombie" and hud:
 				hud.became_zombie()
-		"inv":
-			candies = int(msg[1])
-			zcandy = bool(msg[2])
+		"bag":
+			bag = msg[1] if msg[1] is Array and (msg[1] as Array).size() == BAG else [{}, {}]
+			sel = int(msg[2])
+			zcandy = bool(msg[3])
+			candies = 0
+			for it in bag:
+				if String((it as Dictionary).get("k", "")) == "candy":
+					candies += 1
+			if human and String((bag[sel] as Dictionary).get("k", "")) != "light":
+				human.light_on = false
+		"held":
+			var g = _gear.get(int(msg[1]))
+			if g:
+				g.set_held(String(msg[2]), int(msg[3]))
+				g.set_helmet(bool(msg[4]))
+		"marks":
+			var g2 = _gear.get(int(msg[1]))
+			if g2:
+				g2.set_marks(msg[2])
+		"helmet_break":
+			var hf := _fighter_at(int(msg[1]))
+			if hf and human and hf.global_position.distance_to(human.global_position) < 15.0:
+				Sfx.play("bump", -2.0, 1.6)
+				popup_text(hf.global_position + Vector3(0, 2.0, 0), "헬멧이 막았어요!", Color(1.0, 0.8, 0.3))
+		"fl+":
+			_floor_add(int(msg[1]), msg[2], msg[3])
+		"fl-":
+			var fi := int(msg[1])
+			if floor_items.has(fi):
+				if floor_items[fi].node:
+					(floor_items[fi].node as Node).queue_free()
+				floor_items.erase(fi)
 		"toast":
 			if hud:
 				hud.toast(String(msg[1]))
@@ -1662,16 +2105,16 @@ func on_server_message(msg: Array) -> void:
 			var tf := _fighter_at(int(msg[2]))
 			if tf and tf.remote:
 				tf.push_anim = 0.3
-			_spawn_proj(int(msg[1]), int(msg[2]), msg[3], msg[4], false)
+			_spawn_proj(int(msg[1]), int(msg[2]), msg[3], msg[4], false, String(msg[5]) if msg.size() > 5 else "sock", int(msg[6]) if msg.size() > 6 else 0)
 		"phit":
 			var pid_ := int(msg[1])
 			for p in _projs:
 				if int(p.id) == pid_:
-					p.t = PROJ_LIFE + 1.0           # 다음 프레임에 사라짐
+					p.t = 99.0                      # 다음 프레임에 사라짐
 					if p.node:
 						(p.node as Node3D).visible = false
 			var vf := _fighter_at(int(msg[2]))
-			_proj_poof(msg[3], true)
+			_proj_poof(msg[3], true, String(msg[4]) if msg.size() > 4 else "sock", int(msg[5]) if msg.size() > 5 else 0)
 			if vf and human and vf.global_position.distance_to(human.global_position) < 18.0:
 				Sfx.play("swat", -8.0 if vf != human else 0.0, 1.3)
 				if vf.remote:
@@ -1702,14 +2145,14 @@ func on_server_message(msg: Array) -> void:
 		"found":
 			var res := String(msg[2])
 			var cnd := String(msg[3]) if msg.size() > 3 else ""
-			if cnd == "got":
+			if cnd != "" and cnd != "full":
 				Sfx.play("pickup", -4.0, 1.2)
 				if hud:
-					hud.toast("회복 사탕을 찾았어요! (F = 앞 사람에게 · R = 나에게)" if res != "food" else "간식과 회복 사탕을 찾았어요!")
+					hud.toast(("%s 을(를) 찾았어요!" % cnd) if res != "food" else ("간식과 %s 을(를) 찾았어요!" % cnd))
 				if res != "food":
 					return
 			elif cnd == "full" and hud and res != "food":
-				hud.toast("회복 사탕이 있지만 가방이 꽉 찼어요 (2개까지)")
+				hud.toast("뭔가 있지만 가방이 꽉 찼어요 (G 로 하나 버리기)")
 				return
 			if res == "food":
 				fed = true

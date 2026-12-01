@@ -35,7 +35,12 @@ var _spec_label: Label
 var _hit_t := 0.0
 var _down_label: Label
 var _aim_tip: Label
-var _candy_btn: Button              ## 회복 사탕 (터치: 누르면 앞 사람에게 · 앞에 없으면 나에게)
+var _slot_btns: Array = []           ## 가방 2칸 (누르면 고르기, 고른 칸을 또 누르면 쓰기)
+var _bag_keys: Label                ## PC 키 안내 / 터치 쓰기·버리기 버튼 줄
+var _use_btn: Button
+var _drop_btn: Button
+var _slot_sel: StyleBox = UI.box(UI.YELLOW, 12, 10, UI.INK, 3, 0)
+var _slot_off: StyleBox = UI.box(Color(0.12, 0.12, 0.2, 0.78), 12, 10, Color(1, 1, 1, 0.5), 2, 0)
 var _zc_btn: Button                 ## 좀비 사탕 (좀비만)
 var _zombie_t := -1.0               ## 잠복 → 좀비 알림을 띄울 때까지 (저녁 배너 뒤에)
 var _vote_box: PanelContainer       ## 투표 (후보 버튼 + 기권)
@@ -104,15 +109,35 @@ void fragment() {
 	_hint = UI.yellow_button("")
 	_hint.focus_mode = Control.FOCUS_NONE
 	_hint.pressed.connect(func():
-		if _hint.text.begins_with("회복 사탕") or _hint.text.begins_with("F  "):
+		if _hint.text.begins_with("회복 사탕 먹이기") or _hint.text.begins_with("F  "):
 			game.use_candy("heal", false)
 		else:
 			game.try_interact(game.human))
-	_candy_btn = UI.plain_button("")
-	_candy_btn.focus_mode = Control.FOCUS_NONE
-	_candy_btn.add_theme_font_size_override("font_size", 16)
-	_candy_btn.pressed.connect(func(): game.use_candy("heal", false))
-	add_child(_candy_btn)
+	for i in game.BAG:
+		var sb := Button.new()
+		sb.focus_mode = Control.FOCUS_NONE
+		sb.add_theme_font_size_override("font_size", 16)
+		sb.custom_minimum_size = Vector2(230, 40)
+		sb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var idx: int = i
+		sb.pressed.connect(func():
+			if int(game.sel) == idx:
+				game.use_selected(false)
+			else:
+				game.select_slot(idx))
+		add_child(sb)
+		_slot_btns.append(sb)
+	_bag_keys = UI.label("1·2 고르기 · F 쓰기 · R 나에게 · G 버리기", 14, UI.CREAM)
+	UI.outline(_bag_keys, 5)
+	add_child(_bag_keys)
+	_use_btn = UI.plain_button("쓰기")
+	_use_btn.focus_mode = Control.FOCUS_NONE
+	_use_btn.pressed.connect(func(): game.use_selected(false))
+	add_child(_use_btn)
+	_drop_btn = UI.plain_button("버리기")
+	_drop_btn.focus_mode = Control.FOCUS_NONE
+	_drop_btn.pressed.connect(func(): game.drop_selected())
+	add_child(_drop_btn)
 	_zc_btn = UI.plain_button("")
 	_zc_btn.focus_mode = Control.FOCUS_NONE
 	_zc_btn.add_theme_font_size_override("font_size", 16)
@@ -414,17 +439,44 @@ func _process(delta: float) -> void:
 		_vote_box.position = Vector2((scr.x - _vote_box.size.x) * 0.5, scr.y * 0.5 - _vote_box.size.y * 0.35)
 	# 사탕 (하트 아래)
 	var me_ok: bool = game.human != null and not game.human.dead and p in ["evening", "day", "vote", "revote", "verdict"]
-	_candy_btn.visible = me_ok
+	var y := 126.0
+	for i in _slot_btns.size():
+		var sb: Button = _slot_btns[i]
+		sb.visible = me_ok
+		if not me_ok:
+			continue
+		var it: Dictionary = game.bag[i]
+		var lbl: String = game.item_label(it)
+		var lit: bool = String(it.get("k", "")) == "light" and game.human.light_on
+		sb.text = "%d  %s%s" % [i + 1, lbl if lbl != "" else "(빈 칸)", "  · 켜짐" if lit else ""]
+		var on := int(game.sel) == i
+		sb.add_theme_stylebox_override("normal", _slot_sel if on else _slot_off)
+		sb.add_theme_stylebox_override("hover", _slot_sel if on else _slot_off)
+		sb.add_theme_stylebox_override("pressed", _slot_sel)
+		sb.add_theme_color_override("font_color", UI.INK if on else UI.CREAM)
+		sb.add_theme_color_override("font_hover_color", UI.INK if on else UI.CREAM)
+		sb.position = Vector2(20, y)
+		sb.reset_size()
+		y += sb.size.y + 6
+	_bag_keys.visible = me_ok and not _touch
+	_use_btn.visible = me_ok and _touch
+	_drop_btn.visible = me_ok and _touch
 	if me_ok:
-		_candy_btn.text = ("회복 사탕 ×%d" % int(game.candies)) + ("" if _touch else "   F 앞 사람 · R 나")
-		_candy_btn.modulate.a = 1.0 if int(game.candies) > 0 else 0.55
-		_candy_btn.reset_size()
-		_candy_btn.position = Vector2(20, 126)
+		if _touch:
+			_use_btn.position = Vector2(20, y)
+			_use_btn.reset_size()
+			_drop_btn.position = Vector2(30 + _use_btn.size.x, y)
+			_drop_btn.reset_size()
+			y += _use_btn.size.y + 6
+		else:
+			_bag_keys.position = Vector2(22, y)
+			_bag_keys.reset_size()
+			y += _bag_keys.size.y + 6
 	_zc_btn.visible = me_ok and game.my_role == "zombie" and bool(game.zcandy)
 	if _zc_btn.visible:
 		_zc_btn.text = "좀비 사탕" + ("" if _touch else "   Z (동료에게 주기도)")
 		_zc_btn.reset_size()
-		_zc_btn.position = Vector2(20, 126 + _candy_btn.size.y + 8)
+		_zc_btn.position = Vector2(20, y)
 	if _zombie_t >= 0.0:
 		_zombie_t -= delta
 		if _zombie_t < 0.0:

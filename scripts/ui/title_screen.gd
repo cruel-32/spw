@@ -526,17 +526,18 @@ func _exit_tree() -> void:
     Net.login_result.disconnect(_on_login_result)
 
 
-## 게임이 하나면 바로 시작, 여러 개면 고르는 메뉴
+## 고르는 메뉴 (파티 게임들 + 깜깜 저택)
 func _on_offline_pressed(btn: Button) -> void:
     var mods: Array = GameRegistry.all()
-    if mods.size() == 1:
-        app.start_offline_practice(mods[0].id)
-        return
     var menu := PopupMenu.new()
     menu.add_theme_font_size_override("font_size", 20)
     for i in mods.size():
         menu.add_item(mods[i].display_name, i)
-    menu.id_pressed.connect(func(i): app.start_offline_practice(mods[i].id))
+    # 깜깜 저택 (파티 게임 목록엔 없는 단독 판): 봇 7명과 혼자 연습
+    menu.add_separator()
+    menu.add_item("깜깜 저택 (봇과 연습)", 1000)
+    menu.id_pressed.connect(func(i):
+        app.start_offline_practice("dark_manor" if i == 1000 else mods[i].id))
     add_child(menu)
     menu.popup(Rect2i(Vector2i(btn.global_position + Vector2(0, btn.size.y)), Vector2i(int(btn.size.x), 0)))
 

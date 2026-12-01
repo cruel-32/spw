@@ -120,7 +120,8 @@ var aiming := false                    ## 조준 중: 몸이 카메라 정면을
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
 var _ghost_node: Node3D
-var feeding := false                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
+var feeding := false
+var light_on := false                  ## 손전등 켬 (깜깜 저택, F_LIGHT 로 남에게도)                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
 var _aim_k := 0.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
@@ -1567,7 +1568,7 @@ func set_ghost(on: bool) -> void:
     if on and _ghost_node == null:
         _ghost_node = _build_ghost()
     for c in visual.get_children():
-        if c is Node3D:
+        if c is Node3D and not c.has_meta(&"keep"):          # keep: 게임이 붙인 겉모습 (잠옷이어도 보임)
             (c as Node3D).visible = (c == _ghost_node) == on
     if helmet_mi:
         helmet_mi.visible = not on and helmets > 0

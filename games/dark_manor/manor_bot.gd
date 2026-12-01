@@ -155,6 +155,12 @@ func _decide() -> void:
 		else:
 			has_goal = false
 		return
+	# 봇은 손전등·물감총을 안 씀 → 가방 자리를 비움 (바닥에 두면 다른 사람이 주움)
+	var b: Array = game._bag_of(f.slot)
+	for i in game.BAG:
+		if String((b[i] as Dictionary).get("k", "")) in ["light", "paint"]:
+			game._do_select(f, i)
+			game._do_drop(f)
 	var zombie := _role() == "zombie"
 	var left: float = game.time_left()
 	var hungry := not _fed()
@@ -172,7 +178,7 @@ func _decide() -> void:
 	target = null
 	# 사탕: 좀비 사탕 → 기절한 사람 / 회복 사탕 → (사람 봇) 기절한 누구나·(좀비 봇) 기절한 동료 / 하트 2 이하면 스스로
 	var has_zc: bool = game._zc_holder == f.slot
-	var n_candy := int(game._candy.get(f.slot, 0))
+	var n_candy: int = game._bag_count(f.slot, "candy")
 	if zombie and has_zc:
 		var v := _nearest(func(o): return o.downed and String(game.roles.get(o.slot, "")) == "human", 12.0, true)
 		if v:
