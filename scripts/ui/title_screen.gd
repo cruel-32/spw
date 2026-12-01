@@ -12,6 +12,8 @@ var _server: OptionButton
 var _servers: Array = []
 var _status: Label
 var _buttons: Array[Button] = []
+var _connect_btn: Button
+var _busy := false
 var _pending_nick := ""
 var _retry_left := 0
 var _retry_url := ""
@@ -124,6 +126,9 @@ func _ready() -> void:
     _account_row = UI.hbox(10)
     cv.add_child(_account_row)
     Account.changed.connect(_refresh_account)
+    Account.changed.connect(_update_connect_btn)
+    Account.login_waiting.connect(func(_p): _update_connect_btn())
+    Account.login_failed.connect(func(_m): _update_connect_btn())
     Account.providers_loaded.connect(func(_l): _refresh_account())
     Account.login_waiting.connect(func(_p): _refresh_account())
     Account.login_failed.connect(func(m):
@@ -147,6 +152,8 @@ func _ready() -> void:
     connect_btn.pressed.connect(_on_connect_pressed)
     entry.add_child(connect_btn)
     _buttons.append(connect_btn)
+    _connect_btn = connect_btn
+    _update_connect_btn()
     if UI.WebText.needed():
         # 사파리·아이폰 웹: 글자 입력은 브라우저 입력 창으로 받는다 (Godot 웹 입력이 WebKit 에서 안 먹는 경우가 있음)
         var tip := UI.label("사파리·아이폰에서는 닉네임 칸을 누르면 입력 창이 떠요. 그래도 입력이 안 되면 크롬 브라우저나 PC 버전을 써 주세요.", 14, UI.MUTED)
@@ -647,11 +654,28 @@ func _on_login_result(ok: bool, message: String) -> void:
 
 
 func _set_busy(busy: bool) -> void:
+    _busy = busy
     for b in _buttons:
         if is_instance_valid(b):
             b.disabled = busy
     _nick.editable = not busy
     _server.disabled = busy
+    _update_connect_btn()
+
+
+## 출발 버튼: 로그인 결과를 기다리는 동안(브라우저에서 로그인 → 앱이 확인하기까지)은 "확인 중" 으로 못 누르게
+##   (예전: 로그인 직후 바로 누르면 아직 로그인 전 상태라 "로그인해 주세요" 가 나왔음)
+func _update_connect_btn() -> void:
+    if not is_instance_valid(_connect_btn):
+        return
+    if Account.is_waiting():
+        _connect_btn.text = "확인 중…"
+        _connect_btn.disabled = true
+        _connect_btn.add_theme_font_size_override("font_size", 24)
+    else:
+        _connect_btn.text = "출발!"
+        _connect_btn.disabled = _busy
+        _connect_btn.add_theme_font_size_override("font_size", 30)
 
 
 func _set_status(text: String, color: Color) -> void:

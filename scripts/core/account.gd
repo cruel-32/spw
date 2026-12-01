@@ -54,6 +54,9 @@ func is_logged_in() -> bool:
     return token != ""
 
 
+var _kick := false
+
+
 func is_waiting() -> bool:
     return _login_id != ""
 
@@ -128,11 +131,28 @@ func start_login(provider: String) -> void:
 
 func cancel_login() -> void:
     _login_id = ""
+    changed.emit()
+
+
+## 로그인 결과를 지금 바로 확인 (브라우저에서 돌아왔을 때 등 — 다음 확인 시각까지 기다리지 않게)
+func poll_now() -> void:
+    _kick = true
+
+
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
+        if is_waiting():
+            poll_now()
 
 
 func _poll(id: String) -> void:
     while _login_id == id:
-        await get_tree().create_timer(POLL_SEC).timeout
+        # POLL_SEC 마다 확인. 앱으로 돌아오면(poll_now) 바로
+        var waited := 0.0
+        while waited < POLL_SEC and not _kick and _login_id == id:
+            await get_tree().create_timer(0.1).timeout
+            waited += 0.1
+        _kick = false
         if _login_id != id:
             return
         if Time.get_ticks_msec() / 1000.0 - _poll_started > POLL_MAX_SEC:
