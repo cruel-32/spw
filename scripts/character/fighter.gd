@@ -909,6 +909,8 @@ func _unhandled_input(event: InputEvent) -> void:
         return      # 터치 기기: 시점·버튼은 TouchControls 가 처리 (터치가 흉내 낸 마우스 입력은 무시)
     if event is InputEventMouseMotion and captured:
         var motion := event as InputEventMouseMotion
+        if _mouse_spike(motion.relative):
+            return
         apply_look(motion.relative * Settings.mouse_sensitivity())
     elif event is InputEventMouseButton and event.pressed:
         var mb := event as InputEventMouseButton
@@ -923,6 +925,30 @@ func _unhandled_input(event: InputEvent) -> void:
         cycle_view()
     elif event.is_action_pressed(&"ui_cancel"):
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## 마우스 튐 거르기: 브라우저(특히 크롬)의 포인터 잠금은 가끔 마우스를 한 번에 창 절반만큼 움직인 것처럼
+## 엉뚱한 값을 한 번 보낸다(마우스를 한쪽으로 오래 돌릴 때 잘 생김). 그대로 쓰면 시야가 '확' 돌아감
+## → 바로 앞 움직임보다 터무니없이 큰 값 한 번은 버림. 진짜 빠른 휙 돌리기는 다음 값부터 그대로 받음
+## 마우스를 가둔 직후 잠깐(0.12초)도 버림 (가두는 순간 커서가 가운데로 옮겨지며 큰 값이 옴)
+const SPIKE_MIN_PX := 70.0
+var _look_avg := 0.0
+var _spike_dropped := false
+var _was_captured := false
+var _capture_guard_ms := 0
+
+
+func _mouse_spike(rel: Vector2) -> bool:
+    var now := Time.get_ticks_msec()
+    if now < _capture_guard_ms:
+        return true
+    var l := rel.length()
+    if l > SPIKE_MIN_PX and l > maxf(_look_avg, 8.0) * 7.0 and not _spike_dropped:
+        _spike_dropped = true
+        return true
+    _spike_dropped = false
+    _look_avg = lerpf(_look_avg, l, 0.35)
+    return false
 
 
 ## 시점 3단계 거리: 기본 / 기본과 최대의 중간 / 최대 (마우스 휠로 끝까지 민 거리)
@@ -1169,6 +1195,13 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
     _check_cheer()
+    if is_human:
+        var cap := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+        if cap and not _was_captured:
+            _capture_guard_ms = Time.get_ticks_msec() + 120
+            _look_avg = 0.0
+        _was_captured = cap
+        _look_avg *= exp(-6.0 * delta)          # 멈춰 있으면 평균이 줄어듦 (멈춘 뒤 갑자기 튀는 값도 거름)
     if camera:
         var sk := shake if Settings.get_b("shake") else 0.0     # 옵션: 화면 흔들림 끄기
         # 조준 어깨 너머 + 흔들림 (예전엔 흔들림이 조준 값을 매 화면 덮어써서 조준 중 화면이 떨렸음)
