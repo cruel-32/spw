@@ -31,7 +31,10 @@ const REPORT_KEEP_DAYS = 30;            // 신고(채팅 기록 포함) 보관 �
 const REPORT_REASONS = ["abuse", "spam", "nickname", "cheat", "other"];
 const SANCTION_KINDS = ["mute", "ban"];
 const ACTIVITY_KEEP_DAYS = 30;          // 접속·플레이 기록 보관 기간 — 개인정보처리방침과 같아야 함
-const ACTIVITY_KINDS = ["login", "logout", "room_create", "room_join", "room_leave", "game_start", "game_end", "game_quit"];
+const ACTIVITY_KINDS = ["login", "logout", "room_create", "room_join", "room_leave", "game_start", "game_end", "game_quit",
+    "app_open", "app_close", "solo_start", "solo_end", "solo_quit"];
+// 게임(앱)이 직접 보내는 기록 (/api/activity): 앱 켬·끔, 혼자 하기 시작·끝·도중에 나감. 온라인 기록은 게임 서버만
+const CLIENT_ACTIVITY_KINDS = ["app_open", "app_close", "solo_start", "solo_end", "solo_quit"];
 
 // ---------------------------------------------------------------- DB
 export function openDb(file) {
@@ -219,12 +222,12 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
     // ---- 접속·플레이 기록: 사람 = 계정 번호(있으면) 아니면 기기 ID. key = "a:계정" / "d:기기"
     const userKey = "CASE WHEN account != '' THEN 'a:' || account ELSE 'd:' || device END";
 
-    function addActivity(events) {
+    function addActivity(events, kinds = ACTIVITY_KINDS) {
         const ins = db.prepare("INSERT INTO activity (at, kind, account, device, nick, room, game, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
         let n = 0;
         const oldest = Date.now() - ACTIVITY_KEEP_DAYS * 864e5;
         for (const e of events.slice(0, 500)) {
-            if (!ACTIVITY_KINDS.includes(e.kind)) continue;
+            if (!kinds.includes(e.kind)) continue;
             const acc = account(e.account), dev = device(e.device);
             if (!acc && !dev) continue;
             const t = Number(e.t) > 0 ? new Date(Number(e.t) * 1000) : new Date();
@@ -249,9 +252,11 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
             SELECT ${userKey} AS user, MAX(account) AS account, MAX(device) AS device,
                 MIN(at) AS first_at, MAX(at) AS last_at,
                 SUM(kind = 'login') AS logins, SUM(kind = 'game_start') AS games, SUM(kind = 'game_end') AS finished,
+                SUM(kind = 'app_open') AS app_opens, SUM(kind = 'solo_start') AS solo_games, SUM(kind = 'solo_end') AS solo_finished,
+                SUM(CASE WHEN kind = 'app_close' THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS app_secs,
                 SUM(kind = 'room_join' OR kind = 'room_create') AS rooms,
                 COUNT(DISTINCT substr(at, 1, 10)) AS days,
-                SUM(CASE WHEN kind IN ('game_end', 'game_quit') THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS play_secs,
+                SUM(CASE WHEN kind IN ('game_end', 'game_quit', 'solo_end', 'solo_quit') THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS play_secs,
                 SUM(CASE WHEN kind = 'logout' THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS online_secs
             FROM activity GROUP BY user
             HAVING user IN (SELECT ${userKey} FROM activity WHERE nick LIKE ? OR account LIKE ? OR device LIKE ?)
@@ -267,10 +272,10 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
 
     function activityOf(user, limit = 2000) {
         const rows = db.prepare(`SELECT id, at, kind, nick, room, game, detail FROM activity WHERE ${userKey} = ? ORDER BY at DESC, id DESC LIMIT ?`).all(String(user), limit);
-        const games = db.prepare(`SELECT game, COUNT(*) AS n,
+        const games = db.prepare(`SELECT game, SUM(kind IN ('game_end', 'game_quit')) AS n, SUM(kind IN ('solo_end', 'solo_quit')) AS solo,
                 SUM(CASE WHEN json_extract(detail, '$.rank') = 1 THEN 1 ELSE 0 END) AS wins,
                 SUM(COALESCE(json_extract(detail, '$.secs'), 0)) AS secs
-            FROM activity WHERE ${userKey} = ? AND kind IN ('game_end', 'game_quit') GROUP BY game ORDER BY n DESC`).all(String(user));
+            FROM activity WHERE ${userKey} = ? AND kind IN ('game_end', 'game_quit', 'solo_end', 'solo_quit') GROUP BY game ORDER BY COUNT(*) DESC`).all(String(user));
         return { events: rows.map((r) => ({ ...r, detail: JSON.parse(r.detail || "{}") })), games };
     }
 
@@ -307,6 +312,19 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
         };
     }
 
+    // 기기마다 1분에 20번까지 (/api/activity)
+    const clientActivityHits = new Map();
+    function clientActivityAllowed(dev, now = Date.now()) {
+        const minute = Math.floor(now / 60e3);
+        const h = clientActivityHits.get(dev);
+        if (!h || h.minute !== minute) {
+            if (clientActivityHits.size > 20000) clientActivityHits.clear();
+            clientActivityHits.set(dev, { minute, n: 1 });
+            return true;
+        }
+        return ++h.n <= 20;
+    }
+
     // ---- 라우팅
     async function handle(req, res) {
         const url = new URL(req.url, "http://x");
@@ -325,6 +343,17 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
             return json(res, 200, { maintenance: maintenance() }, true);
         }
         if (p === "/api/health") return json(res, 200, { ok: true });
+        // 게임(앱)이 보내는 기록: 앱 켬·끔, 혼자 하기. 기기 ID 필수, 로그인했으면 Bearer 로 계정을 붙임 (몸에 적힌 계정은 믿지 않음)
+        if (p === "/api/activity" && m === "POST") {
+            const b = await readJson(req);
+            const dev = device(b.device);
+            if (!dev) return json(res, 400, { error: "기기 ID 가 없어요" });
+            if (!clientActivityAllowed(dev)) return json(res, 429, { error: "잠시 뒤에 다시 보내 주세요" });
+            const h = String(req.headers.authorization || "");
+            const acc = h.startsWith("Bearer ") ? accounts.accountByToken(h.slice(7).trim()) : null;
+            const evs = (Array.isArray(b.events) ? b.events : []).slice(0, 100).map((e) => ({ ...(e && typeof e === "object" ? e : {}), account: acc ? acc.public_id : "", device: dev, room: "" }));
+            return json(res, 200, { added: addActivity(evs, CLIENT_ACTIVITY_KINDS) });
+        }
 
         // 게임 서버 전용 (같은 도커 네트워크·호스트에서만). 리버스 프록시를 거친 요청은 거절
         if (p.startsWith("/internal/")) {

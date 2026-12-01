@@ -227,13 +227,13 @@ th { font-size: 12px; color: var(--muted); }
       <h2>접속·플레이 기록 <span class="muted" id="u-keep"></span></h2>
       <div class="act"><input type="text" id="u-q" placeholder="닉네임·계정 번호로 찾기" style="flex:1;min-width:200px"><button id="u-search">찾기</button><button class="ghost" id="u-reload">새로고침</button></div>
       <div class="msg" id="u-msg"></div>
-      <table><thead><tr><th>사람</th><th>마지막 기록</th><th>접속</th><th>게임</th><th>플레이 시간</th><th>접속한 날</th></tr></thead><tbody id="u-list"></tbody></table>
+      <table><thead><tr><th>사람</th><th>마지막 기록</th><th>앱 실행</th><th>온라인 접속</th><th>게임</th><th>플레이 시간</th><th>기록 있는 날</th></tr></thead><tbody id="u-list"></tbody></table>
     </div>
     <div class="card hidden" id="u-detail">
       <h2 id="u-title"></h2>
       <div class="muted" id="u-sub"></div>
       <h3 style="font-size:15px;margin:14px 0 4px">게임별</h3>
-      <table><thead><tr><th>게임</th><th>판</th><th>1등</th><th>시간</th></tr></thead><tbody id="u-games"></tbody></table>
+      <table><thead><tr><th>게임</th><th>온라인</th><th>혼자</th><th>1등</th><th>시간</th></tr></thead><tbody id="u-games"></tbody></table>
       <h3 style="font-size:15px;margin:14px 0 4px">기록 (최근 것부터)</h3>
       <div id="u-events"></div>
     </div>
@@ -526,13 +526,13 @@ th { font-size: 12px; color: var(--muted); }
   function who(u) { return u.account ? "계정 " + u.account : "기기 " + String(u.device).slice(0, 10) + "… (로그인 안 함)"; }
   function loadUsers() {
     api("GET", "/admin/api/activity/users?q=" + encodeURIComponent($("u-q").value)).then(function (d) {
-      $("u-keep").textContent = "(" + d.keep_days + "일 보관, 사람 = 계정 번호 · 로그인 안 한 서버면 기기)";
+      $("u-keep").textContent = "(" + d.keep_days + "일 보관, 사람 = 계정 번호 · 로그인 안 했으면 기기. 앱 실행·혼자 하기는 인터넷이 될 때 모아서 들어와요)";
       $("u-list").innerHTML = d.users.map(function (u) {
         return "<tr style='cursor:pointer' data-user='" + esc(u.user) + "'><td><b>" + esc(u.nick || "?") + "</b>" + (u.online ? " <span class='tag' style='background:var(--teal)'>접속 중</span>" : "") +
           "<div class='muted'>" + esc(who(u)) + (u.nicks.length > 1 ? " · 다른 닉네임: " + esc(u.nicks.filter(function (n) { return n !== u.nick; }).join(", ")) : "") + "</div></td>" +
-          "<td class='muted'>" + fmt(u.last_at) + "<br>처음 " + fmt(u.first_at) + "</td><td>" + u.logins + "번<div class='muted'>" + dur(u.online_secs) + "</div></td>" +
-          "<td>" + u.games + "판<div class='muted'>끝까지 " + u.finished + "판 · 방 " + u.rooms + "번</div></td><td>" + dur(u.play_secs) + "</td><td>" + u.days + "일</td></tr>";
-      }).join("") || "<tr><td colspan='6' class='muted'>기록이 없어요</td></tr>";
+          "<td class='muted'>" + fmt(u.last_at) + "<br>처음 " + fmt(u.first_at) + "</td><td>" + u.app_opens + "번<div class='muted'>" + dur(u.app_secs) + "</div></td><td>" + u.logins + "번<div class='muted'>" + dur(u.online_secs) + "</div></td>" +
+          "<td>온라인 " + u.games + "판 · 혼자 " + u.solo_games + "판<div class='muted'>끝까지 " + u.finished + "+" + u.solo_finished + "판 · 방 " + u.rooms + "번</div></td><td>" + dur(u.play_secs) + "</td><td>" + u.days + "일</td></tr>";
+      }).join("") || "<tr><td colspan='7' class='muted'>기록이 없어요</td></tr>";
     }).catch(function (e) { guard(e, $("u-msg")); });
   }
   $("u-search").onclick = loadUsers;
@@ -555,6 +555,11 @@ th { font-size: 12px; color: var(--muted); }
       case "game_start": return "▶ 게임 시작: <b>" + g + "</b> <span class='muted'>(방 '" + esc(e.room) + "', 라운드 " + (d.round || "?") + "/" + (d.total || "?") + ", 사람 " + (d.players || "?") + "명)</span>";
       case "game_end": return "🏁 게임 끝: " + g + " — <b>" + (d.rank || "?") + "위</b>" + (d.of ? "/" + d.of : "") + " <span class='muted'>(" + dur(d.secs) + ")</span>";
       case "game_quit": return "✖ 게임 도중 나감: " + g + " <span class='muted'>(" + dur(d.secs) + ")</span>";
+      case "app_open": return "📱 앱 켬" + (d.resume ? " (다시 돌아옴)" : "") + " <span class='muted'>(" + [d.platform, d.ver ? "버전 " + d.ver : ""].filter(Boolean).map(esc).join(" · ") + ")</span>";
+      case "app_close": return "📴 앱 끔" + (d.why === "background" ? " (다른 앱으로)" : "") + (d.secs ? " <span class='muted'>(" + dur(d.secs) + ")</span>" : "");
+      case "solo_start": return "🤖 혼자 하기 시작: <b>" + g + "</b>" + (d.bots !== undefined ? " <span class='muted'>(봇 " + d.bots + "명)</span>" : "");
+      case "solo_end": return "🏁 혼자 하기 끝: " + g + (d.rank ? " — <b>" + d.rank + "위</b>" + (d.of ? "/" + d.of : "") : "") + " <span class='muted'>(" + dur(d.secs) + ")</span>";
+      case "solo_quit": return "✖ 혼자 하기 도중 나감: " + g + " <span class='muted'>(" + dur(d.secs) + ")</span>";
     }
     return esc(e.kind);
   }
@@ -565,8 +570,8 @@ th { font-size: 12px; color: var(--muted); }
     $("u-games").innerHTML = d.games.map(function (g) {
       var name = "";
       for (var i = 0; i < d.events.length; i++) if (d.events[i].game === g.game && d.events[i].detail.gname) { name = d.events[i].detail.gname; break; }
-      return "<tr><td>" + esc(name || g.game) + "</td><td>" + g.n + "</td><td>" + g.wins + "</td><td>" + dur(g.secs) + "</td></tr>";
-    }).join("") || "<tr><td colspan='4' class='muted'>끝까지 하거나 도중에 나간 게임이 없어요</td></tr>";
+      return "<tr><td>" + esc(name || g.game) + "</td><td>" + (g.n || 0) + "</td><td>" + (g.solo || 0) + "</td><td>" + g.wins + "</td><td>" + dur(g.secs) + "</td></tr>";
+    }).join("") || "<tr><td colspan='5' class='muted'>끝까지 하거나 도중에 나간 게임이 없어요</td></tr>";
     var html = "", day = "";
     d.events.forEach(function (e) {
       var dt = new Date(e.at);

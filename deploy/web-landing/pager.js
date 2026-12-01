@@ -12,7 +12,9 @@
   var CSS = "" +
     ".sw{position:relative}" +
     ".sw-tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;margin:0 0 6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}" +
-    ".sw-tabs.center{justify-content:center}" +
+    // 넓은 화면: 탭을 여러 줄로 감싸 모두 보이게. 좁은 화면(720px 이하): 옆으로 밀기 — 가운데 맞춤은 margin auto 로 (justify-content:center 는 넘칠 때 왼쪽이 잘려 못 봄)
+    ".sw-tabs.center>.sw-tab:first-child{margin-left:auto}.sw-tabs.center>.sw-tab:last-child{margin-right:auto}" +
+    "@media (min-width:721px){.sw-tabs{flex-wrap:wrap;overflow-x:visible}.sw-tabs.center{justify-content:center}.sw-tabs.center>.sw-tab{margin:0!important}}" +
     ".sw-tab{flex:0 0 auto;font:inherit;font-family:'Jua',system-ui,sans-serif;font-size:16px;cursor:pointer;border:2.5px solid #1d3557;background:#fffdf6;color:#1d3557;border-radius:999px;padding:6px 16px 7px;box-shadow:3px 3px 0 rgba(29,53,87,.18);white-space:nowrap}" +
     ".sw-tab[aria-selected=true]{background:#1d3557;color:#fff7e8}" +
     ".sw-view{overflow:hidden;touch-action:pan-y}" +
@@ -120,7 +122,10 @@
       next.disabled = i === slides.length - 1;
       if (tabs[i] && tabBar) {
         var t = tabs[i];
-        tabBar.scrollLeft = t.offsetLeft - (tabBar.clientWidth - t.offsetWidth) / 2;
+        if (tabBar.scrollWidth > tabBar.clientWidth + 1) {
+          var tb = tabBar.getBoundingClientRect(), r = t.getBoundingClientRect();
+          tabBar.scrollLeft += (r.left + r.width / 2) - (tb.left + tb.width / 2);
+        }
       }
       // 긴 글 쪽을 넘기면 그 쪽 처음이 보이도록 (탭 바로 위로)
       if (!quiet && opt.scrollTop) {

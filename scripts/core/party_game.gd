@@ -214,6 +214,8 @@ static func mixed_spots(teams_of: Array) -> Array:
 ##   placements = [{"rank": 1, "members": [participant(f)], "team": ""}, ...]
 ##   팀 게임은 한 항목의 members 에 팀원 전부를 넣고 team 에 팀 이름. 동점은 같은 rank
 func report_result(placements: Array, players: Array = []) -> void:
+    if net_role == NetRole.OFFLINE:
+        _solo_places = placements          # 혼자 하기 기록 (순위)
     if is_server():
         if players.is_empty():
             players = individual_rows()
@@ -271,6 +273,61 @@ func leave_to_menu() -> void:
     if is_online_match():
         Net.return_to_room()
     get_tree().change_scene_to_file(MENU_SCENE)
+
+
+# ---------------------------------------------------------------- 혼자 하기 기록 (Activity → 관리 페이지 '접속 기록')
+## 시작·끝(내 순위·걸린 시간)·도중에 나감(다시 하기·메뉴로·앱 끔). 게임마다 따로 할 일 없음:
+##   끝 = state 가 ENDED 가 된 때, 순위 = report_result 로 받은 것 또는 _placements()
+var _solo_t := 0.0
+var _solo_done := false
+var _solo_places: Array = []
+
+
+func _notification(what: int) -> void:
+    if net_role != NetRole.OFFLINE or not is_instance_valid(Activity) or not Activity.enabled:
+        return
+    if what == NOTIFICATION_READY:
+        _solo_t = Time.get_unix_time_from_system()
+        Activity.track("solo_start", module_id, {"gname": _solo_gname()})
+        get_tree().process_frame.connect(_solo_watch)
+    elif what == NOTIFICATION_EXIT_TREE and _solo_t > 0.0 and not _solo_done:
+        _solo_done = true
+        Activity.track("solo_quit", module_id, {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t)})
+        Activity.flush()
+
+
+func _solo_gname() -> String:
+    return String(Net._game_name(module_id))
+
+
+func _solo_watch() -> void:
+    if _solo_done or state != State.ENDED:
+        return
+    _solo_done = true
+    if get_tree().process_frame.is_connected(_solo_watch):
+        get_tree().process_frame.disconnect(_solo_watch)
+    var places: Array = _solo_places
+    if places.is_empty() and has_method(&"_placements"):
+        places = call(&"_placements")
+    var d := {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t), "bots": 0}
+    for f in fighters:
+        if is_instance_valid(f) and f.peer_id == 0:
+            d.bots = int(d.bots) + 1
+    var of := 0
+    var my_key := ""
+    if is_instance_valid(human):
+        my_key = String(participant(human).key)
+    for p in places:
+        of = maxi(of, int(p.get("rank", 0)))
+        for mem in p.get("members", []):
+            if my_key != "" and String(mem.get("key", "")) == my_key:
+                d["rank"] = int(p.get("rank", 0))
+                if String(p.get("team", "")) != "":
+                    d["team"] = String(p.team)
+    if of > 0:
+        d["of"] = of
+    Activity.track("solo_end", module_id, d)
+    Activity.flush()
 
 
 func restart_offline() -> void:
