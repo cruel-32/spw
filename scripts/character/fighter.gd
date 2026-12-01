@@ -120,9 +120,15 @@ var aiming := false                    ## 조준 중: 몸이 카메라 정면을
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
 var _ghost_node: Node3D
+var _ghost_head: Node3D
 var feeding := false
 var light_on := false                  ## 손전등 켬 (깜깜 저택, F_LIGHT 로 남에게도)                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
 var _aim_k := 0.0
+var _aim_h := 0.0                      ## 조준 카메라 옆으로 비킴 (흔들림과 더해서 _process 가 넣음)
+var _aim_v := 0.0
+var cam_rig: Node3D                    ## 카메라 받침 (스프링 팔과 같은 자리)
+var _cam_d := 4.0                      ## 카메라가 실제로 있는 거리 (스프링 팔 길이를 부드럽게 따라감)
+const SHOULDER_X := 0.55
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
 const WAIST := 0.45                    # 허리 관절 높이
@@ -870,11 +876,19 @@ func _build_camera() -> void:
     spring_arm.add_excluded_object(get_rid())
     pitch_pivot.add_child(spring_arm)
 
+    # 카메라는 스프링 팔에 바로 달지 않고 같은 자리의 받침(cam_rig)에 단다:
+    # 스프링 팔이 벽에 닿아 길이가 확 바뀌어도 카메라는 빠르게(당길 때)·천천히(물러날 때) 따라가서 휙휙 튀지 않게
+    cam_rig = Node3D.new()
+    cam_rig.name = "CamRig"
+    cam_rig.position = spring_arm.position
+    pitch_pivot.add_child(cam_rig)
     camera = Camera3D.new()
     camera.fov = 70.0
     camera.far = 600.0
     camera.current = true
-    spring_arm.add_child(camera)
+    camera.position = Vector3(0, 0, spring_arm.spring_length)
+    cam_rig.add_child(camera)
+    _cam_d = spring_arm.spring_length
 
 
 # ================================================================ 입력 (사람)
@@ -986,8 +1000,8 @@ func _update_aim_camera(delta: float) -> void:
     _aim_k = move_toward(_aim_k, 1.0 if aiming and aim_enabled and not spectating else 0.0, delta * 7.0)
     var e := _aim_k * _aim_k * (3.0 - 2.0 * _aim_k)
     camera.fov = lerpf(70.0, 54.0, e)
-    camera.h_offset = 0.6 * e
-    camera.v_offset = 0.12 * e
+    _aim_h = 0.6 * e
+    _aim_v = 0.12 * e
 
 
 ## 화면 가운데(조준점)를 지나는 시선: [시작점, 방향]
@@ -1150,8 +1164,10 @@ func _process(delta: float) -> void:
     _check_cheer()
     if camera:
         var sk := shake if Settings.get_b("shake") else 0.0     # 옵션: 화면 흔들림 끄기
-        camera.h_offset = randf_range(-1.0, 1.0) * sk * 0.15
-        camera.v_offset = randf_range(-1.0, 1.0) * sk * 0.15
+        # 조준 어깨 너머 + 흔들림 (예전엔 흔들림이 조준 값을 매 화면 덮어써서 조준 중 화면이 떨렸음)
+        camera.h_offset = _aim_h + randf_range(-1.0, 1.0) * sk * 0.15
+        camera.v_offset = _aim_v + randf_range(-1.0, 1.0) * sk * 0.15
+        _update_cam_distance(delta)
     if pitch_pivot and pitch_pivot.top_level:
         # 관전: 카메라 받침대가 다른 캐릭터를 부드럽게 따라간다 (시점 회전은 그대로 내 마우스·터치)
         var who: Node3D = spectating if is_instance_valid(spectating) else self
@@ -1159,6 +1175,28 @@ func _process(delta: float) -> void:
             who = cam_follow
         var goal := who.global_position + Vector3(0, 1.3, 0)
         pitch_pivot.global_position = pitch_pivot.global_position.lerp(goal, 1.0 - exp(-10.0 * delta))
+
+
+## 카메라 거리: 벽에 막히면 빠르게 당기고(조금 늦게 따라가 휙 튀지 않게), 비면 천천히 물러남 (들락날락 깜빡임 방지)
+## 어깨 쪽(오른쪽 0.55m)이 벽 속이면 그만큼 가운데로 당김 — 벽 속에서 시작한 스프링 팔이 0 이 되며 튀던 것
+func _update_cam_distance(delta: float) -> void:
+    if spring_arm == null or cam_rig == null:
+        return
+    var want_x := SHOULDER_X
+    if is_human and is_inside_tree():
+        var from := pitch_pivot.global_position
+        var to := pitch_pivot.global_transform * Vector3(SHOULDER_X + 0.25, 0, 0)
+        var q := PhysicsRayQueryParameters3D.create(from, to, 1)
+        q.exclude = [get_rid()]
+        var hit := get_world_3d().direct_space_state.intersect_ray(q)
+        if hit:
+            want_x = maxf(from.distance_to(hit.position) - 0.3, 0.0)
+    spring_arm.position.x = move_toward(spring_arm.position.x, want_x, delta * 3.0) if want_x > spring_arm.position.x else want_x
+    cam_rig.position = spring_arm.position
+    var target := spring_arm.get_hit_length()
+    var rate := 22.0 if target < _cam_d else 3.0
+    _cam_d = lerpf(_cam_d, target, 1.0 - exp(-rate * delta))
+    camera.position = Vector3(0, 0, _cam_d)
 
 
 ## 관전: 내 카메라가 다른 캐릭터를 따라가게 한다. null 이나 자기 자신이면 내 캐릭터로 돌아옴
@@ -1587,7 +1625,11 @@ func _build_ghost() -> Node3D:
     body.radial_segments = 20
     body.rings = 1
     _part(g, body, Vector3(0, 0.66, 0), cloth)
-    _part(g, _sphere(0.4), Vector3(0, 1.3, 0), cloth)
+    # 머리 (목 관절에 달아서 엎드려도 고개를 들 수 있게)
+    _ghost_head = Node3D.new()
+    _ghost_head.position = Vector3(0, 1.05, 0)
+    g.add_child(_ghost_head)
+    _part(_ghost_head, _sphere(0.4), Vector3(0, 0.25, 0), cloth)
     # 아래 자락: 물결 모양
     for i in 10:
         var a := TAU * i / 10.0
@@ -1595,7 +1637,7 @@ func _build_ghost() -> Node3D:
         lump.scale = Vector3(1.0, 0.7, 1.0)
     # 눈 구멍 둘 (얼굴은 -Z)
     for side: float in [-1.0, 1.0]:
-        var eye := _part(g, _sphere(0.075), Vector3(side * 0.14, 1.36, -0.35), ink)
+        var eye := _part(_ghost_head, _sphere(0.075), Vector3(side * 0.14, 0.31, -0.35), ink)
         eye.scale = Vector3(0.8, 1.25, 0.45)
     return g
 
@@ -1772,20 +1814,25 @@ func _animate(delta: float) -> void:
     var head_x := 0.0
     var breathe := sin(_t * 2.2) * 0.012 * (1.0 - clampf(_anim_amp * 3.0, 0.0, 1.0))
 
+    var vz := 0.0
     if downed:
-        # 기절: 엎드려 팔다리로 엉금엉금
-        var cr := sin(_anim_time * 0.8) * minf(_anim_amp * 2.0, 1.0)
-        la = 2.6 + cr * 0.5
-        ra = 2.6 - cr * 0.5
-        arm_spread = 0.35
-        el = 0.2
-        er = 0.2
-        lean = -1.35
-        bend = 0.0
-        twist = cr * 0.2
-        crouch = 0.25
-        head_x = -0.9
-        s = cr * 0.4
+        # 기절: 배를 깔고 엎드려 (몸 가운데가 제자리), 고개는 들어 앞을 보고, 팔을 번갈아 앞으로 뻗어 끌고 다리는 버둥
+        var amt := clampf(hspeed / 1.2, 0.0, 1.0)
+        var ph := _t * 5.0 if amt > 0.05 else 0.0
+        var cr := sin(ph) * amt
+        la = 2.3 + cr * 0.7                # 한 팔은 앞으로 뻗고
+        ra = 2.3 - cr * 0.7                # 다른 팔은 당김
+        arm_spread = 0.3
+        el = 0.35 + maxf(-cr, 0.0) * 0.6
+        er = 0.35 + maxf(cr, 0.0) * 0.6
+        lean = -1.48                       # 거의 수평으로 엎드림
+        bend = 0.22                        # 윗몸을 살짝 들어 올림
+        twist = cr * 0.18
+        wobble = cr * 0.07                 # 뻗는 쪽으로 몸이 살짝 기욺
+        crouch = 0.3
+        vz = 0.7                           # 발이 아니라 몸 가운데가 캐릭터 자리에 오게 뒤로
+        head_x = 1.0                       # 고개를 들어 앞(기어가는 쪽)을 봄
+        s = sin(ph + 1.2) * amt * 0.35
         k = maxf(k, clampf(delta * 8.0, 0.0, 1.0))
     elif feeding and not is_stunned():
         la = 1.25
@@ -1905,13 +1952,15 @@ func _animate(delta: float) -> void:
     right_arm.rotation.z = lerpf(right_arm.rotation.z, arm_spread, k)
     visual.rotation.x = lerpf(visual.rotation.x, lean, k)
     visual.rotation.z = lerpf(visual.rotation.z - _bank, wobble, k)     # _bank 는 _animate_motion 이 따로 더함
-    visual.position = Vector3(jitter, crouch, 0.0)
+    visual.position = Vector3(jitter, crouch, lerpf(visual.position.z, vz, k))
     torso.rotation.x = lerpf(torso.rotation.x, bend, k)
     torso.rotation.y = lerpf(torso.rotation.y, twist, k)
     torso.position.y = WAIST + breathe
     left_fore.rotation.x = lerpf(left_fore.rotation.x, el, k)
     right_fore.rotation.x = lerpf(right_fore.rotation.x, er, k)
     head.rotation.x = lerpf(head.rotation.x, head_x - bend * 0.5, k)
+    if _ghost_head:
+        _ghost_head.rotation.x = head.rotation.x + torso.rotation.x
     head.rotation.z = lerpf(head.rotation.z, sin(_anim_time * 0.5) * 0.08 * _anim_amp + wobble * 0.6, k)
     _animate_motion(delta, grounded, hspeed)
 
