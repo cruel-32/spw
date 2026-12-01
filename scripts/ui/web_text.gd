@@ -1,8 +1,8 @@
 extends RefCounted
-## 웹(사파리·아이폰/아이패드의 모든 브라우저 = WebKit)에서 글자 입력 대신 쓰는 HTML 입력 창
+## 웹(사파리·아이폰/아이패드의 모든 브라우저 = WebKit, 카카오톡 등 앱 안 브라우저)에서 글자 입력 대신 쓰는 HTML 입력 창
 ##   Godot 웹의 글자 입력(LineEdit)은 WebKit 에서 키 입력·한글 조합이 들어오지 않는 경우가 있어서,
 ##   입력칸을 누르면 브라우저의 진짜 <input> 을 화면 가운데 띄워 받고, 확인하면 LineEdit 에 넣는다.
-##   다른 브라우저(크롬·엣지·파이어폭스·안드로이드)는 원래대로 LineEdit 에 바로 입력.
+##   다른 브라우저(크롬·엣지·파이어폭스·안드로이드 크롬)는 원래대로 LineEdit 에 바로 입력.
 ##   사용: UI.line_edit 가 저절로 붙임 (attach). 개발용: 환경과 상관없이 쓰려면 force = true
 
 static var force := false
@@ -11,7 +11,7 @@ static var _cb: JavaScriptObject          # JS → Godot 콜백 (참조를 들�
 static var _target: LineEdit
 
 
-## 이 기기에서 HTML 입력 창을 써야 하나 (웹 + WebKit)
+## 이 기기에서 HTML 입력 창을 써야 하나 (웹 + WebKit, 또는 앱 안 브라우저)
 static func needed() -> bool:
     if not OS.has_feature("web"):
         return false
@@ -20,10 +20,24 @@ static func needed() -> bool:
     var ua := str(JavaScriptBridge.eval("navigator.userAgent || ''", true))
     var plat := str(JavaScriptBridge.eval("navigator.platform || ''", true))
     var touch := int(JavaScriptBridge.eval("navigator.maxTouchPoints || 0", true))
+    return needed_for(ua, plat, touch)
+
+
+## 판정만 따로 (테스트용)
+##   아이폰·아이패드(모든 브라우저가 WebKit) · 맥 사파리
+##   + 앱 안 브라우저(카카오톡·네이버·인스타그램·페이스북·라인·다음 등, 안드로이드 WebView "; wv)")
+##     — 안드로이드 WebView 도 Godot 입력칸에 키보드·한글 조합이 들어오지 않아서 같은 입력 창을 씀
+static func needed_for(ua: String, plat: String, touch: int) -> bool:
     var ios := ua.contains("iPhone") or ua.contains("iPad") or ua.contains("iPod") or (plat == "MacIntel" and touch > 1)
     var safari := ua.contains("Safari") and not ua.contains("Chrome") and not ua.contains("Chromium") \
             and not ua.contains("CriOS") and not ua.contains("Android") and not ua.contains("Edg") and not ua.contains("Firefox")
-    return ios or safari
+    var u := ua.to_lower()
+    var inapp := false
+    for k in ["kakaotalk", "kakaostory", "naver(inapp", "instagram", "fban", "fbav", "fb_iab", "line/", "daumapps", "everytimeapp", "band/", "; wv)"]:
+        if u.contains(k):
+            inapp = true
+            break
+    return ios or safari or inapp
 
 
 ## LineEdit 에 붙이기: 누르면 HTML 입력 창이 뜨고, LineEdit 에는 직접 입력하지 않음
