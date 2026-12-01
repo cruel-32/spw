@@ -49,7 +49,8 @@ const BAG := 2                       ## 회복 사탕 최대 개수 (가방 2칸
 const CANDY_RATE := 0.65             ## 저녁마다 회복 사탕 목표 수 = ceil(살아 있는 수 × 0.65) — 모자란 만큼만 가구에 숨김
 const DOWNED_SPEED := 1.2
 const AIM_ASSIST_DEG := 7.0          ## 터치: 조준점 가까이(이 각도 안) 보이는 상대 쪽으로 살짝 보정
-const BOT_COUNT := 7                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
+const BOT_COUNT := 7
+const ZOMBIE_EYE := 15.0             ## 좀비 눈: 저녁에 벽·닫힌 문 없이 보이는 상대의 이름·편 (이 거리까지)                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
 
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
@@ -108,6 +109,7 @@ var _proj_mesh: Mesh
 var _proj_mat: Material
 var _bots := {}                      ## (혼자 연습) slot -> 봇 머리
 var nav_ready := false
+var _eye_t := 0.0
 var _nav_iter0 := -1
 
 
@@ -582,10 +584,29 @@ func _process(delta: float) -> void:
 	var want := 1.0 if phase == "evening" else 0.0
 	night_k = move_toward(night_k, want, delta / 2.0)
 	_apply_lighting(night_k)
-	# 저녁엔 다른 사람 이름표를 숨김 (누군지 모르게)
+	# 저녁: 모두 유령 잠옷, 이름표 숨김 (누군지 모르게). 좀비 눈 — 좀비에겐 보이는 상대의 이름·편
+	var eve := phase == "evening"
+	_eye_t -= delta
+	var refresh := _eye_t <= 0.0
+	if refresh:
+		_eye_t = 0.3
+	var zeye := eve and human != null and my_role == "zombie" and not human.dead
 	for f in fighters:
-		if f.name_tag and f != human:
-			f.name_tag.visible = phase != "evening" and not f.dead
+		f.set_ghost(eve and not f.dead)
+		if f.name_tag == null or f == human:
+			continue
+		if not zeye:
+			f.name_tag.visible = not eve and not f.dead
+			if f.name_tag.text != f.display_name:
+				f.name_tag.text = f.display_name
+				f.name_tag.modulate = Color.WHITE
+		elif refresh:
+			var seen := not f.dead and can_see(human, f, ZOMBIE_EYE)
+			f.name_tag.visible = seen
+			if seen:
+				var ally := my_allies.has(f.display_name)
+				f.name_tag.text = "%s · %s" % [f.display_name, "동료" if ally else "사람"]
+				f.name_tag.modulate = Color(0.55, 1.0, 0.45) if ally else Color(1.0, 0.85, 0.8)
 	# 가구 뒤지기 (1초) — 다 뒤지면 서버에 알림
 	if searching >= 0:
 		search_t += delta
@@ -1065,9 +1086,9 @@ func _do_feed(f: Fighter, kind: String, slot: int) -> void:
 	elif kind == "zombie":
 		if roles.get(f.slot, "") != "zombie" or _zc_holder != f.slot or t == f:
 			return
+		_zc_holder = -1                              # 이미 감염된 사람에게 써도 사라짐
 		if roles.get(slot, "") == "human":
 			roles[slot] = "latent"                   # 본인도 모름. 다음 저녁에 좀비로
-			_zc_holder = -1
 			if is_server():
 				print("[manor] #%d 좀비 사탕 성공" % room_id())
 	else:

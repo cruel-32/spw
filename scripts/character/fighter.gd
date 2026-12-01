@@ -118,6 +118,8 @@ var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번�
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
+var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
+var _ghost_node: Node3D
 var feeding := false                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
 var _aim_k := 0.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
@@ -1550,11 +1552,51 @@ func _look_index() -> int:
 
 
 func voice_type() -> int:
-    return int(LOOK_VOICE[_look_index()][0])
+    return 0 if ghost else int(LOOK_VOICE[_look_index()][0])
 
 
 func voice_pitch() -> float:
-    return float(LOOK_VOICE[_look_index()][1])
+    return 1.0 if ghost else float(LOOK_VOICE[_look_index()][1])
+
+
+## 유령 잠옷 켜기·끄기: 몸(머리·옷·팔다리·헬멧)을 숨기고 흰 천을 씌움. visual 아래라 숙이기·눕기(기절)는 그대로 따라감
+func set_ghost(on: bool) -> void:
+    if on == ghost or visual == null:
+        return
+    ghost = on
+    if on and _ghost_node == null:
+        _ghost_node = _build_ghost()
+    for c in visual.get_children():
+        if c is Node3D:
+            (c as Node3D).visible = (c == _ghost_node) == on
+    if helmet_mi:
+        helmet_mi.visible = not on and helmets > 0
+
+
+func _build_ghost() -> Node3D:
+    var g := Node3D.new()
+    g.name = "Ghost"
+    visual.add_child(g)
+    var cloth := Toon.make(Color(0.93, 0.94, 0.98), {"rim_strength": 0.45, "shade_softness": 0.25})
+    var ink := Toon.make(Color(0.08, 0.08, 0.12), {"rim_strength": 0.0, "shade_softness": 0.3})
+    var body := CylinderMesh.new()
+    body.top_radius = 0.3
+    body.bottom_radius = 0.5
+    body.height = 1.2
+    body.radial_segments = 20
+    body.rings = 1
+    _part(g, body, Vector3(0, 0.66, 0), cloth)
+    _part(g, _sphere(0.4), Vector3(0, 1.3, 0), cloth)
+    # 아래 자락: 물결 모양
+    for i in 10:
+        var a := TAU * i / 10.0
+        var lump := _part(g, _sphere(0.12), Vector3(cos(a) * 0.45, 0.09, sin(a) * 0.45), cloth)
+        lump.scale = Vector3(1.0, 0.7, 1.0)
+    # 눈 구멍 둘 (얼굴은 -Z)
+    for side: float in [-1.0, 1.0]:
+        var eye := _part(g, _sphere(0.075), Vector3(side * 0.14, 1.36, -0.35), ink)
+        eye.scale = Vector3(0.8, 1.25, 0.45)
+    return g
 
 
 ## kind: VOICE_COUNT 의 종류. 같은 종류는 0.4초 안에 두 번 내지 않음
