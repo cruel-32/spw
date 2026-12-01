@@ -116,18 +116,18 @@ var air_carry := Vector3.ZERO           ## 발사대 등으로 날아갈 때 땅
 var _air_carry_t := 0.0
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
-var lift_mode := 0                     ## 헬창 3대 측정: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
+var lift_mode := 0                     ## 헬창 3대 측정날: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
 var lift_p := 0.0                      ## 들어 올린 정도 0(바닥·가슴) ~ 1(다 듦)
 var lift_tilt := 0.0                   ## 바 기울기 -1~1 (+ = 오른쪽이 높음) — 몸이 따라 기울고 버팀
 var lift_strain := 0.0                 ## 힘쓰는 정도 0~1 (부르르 떨림)
-var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정 보조)
+var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정날 보조)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
-var flinch_t := 0.0                    ## 맞아서 움찔 (물틀그라운드: 맞을 때마다 잠깐 뒤로 젖혀짐)
+var flinch_t := 0.0                    ## 맞아서 움찔 (워터그라운드: 맞을 때마다 잠깐 뒤로 젖혀짐)
 var flinch_amt := 1.0
-var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (물틀그라운드)
+var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (워터그라운드)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
 var _ghost_node: Node3D
@@ -325,7 +325,7 @@ func can_act() -> bool:
         return false
     if game == null or game.is_playing():
         return true
-    # 카운트다운에도 움직이게 하는 게임 (물틀그라운드: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
+    # 카운트다운에도 움직이게 하는 게임 (워터그라운드: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
     return game.has_method(&"countdown_move") and bool(game.countdown_move(self))
 
 
@@ -1006,6 +1006,8 @@ func _wheel_step() -> float:
 ## 휴대폰·태블릿인가 (모바일 앱, 안드로이드/iOS 웹, iPad 웹)
 ## 터치스크린 노트북은 제외 — 마우스 조작을 유지한다
 static func touch_device() -> bool:
+    if OS.get_environment("SPW_TOUCH") == "1":
+        return true                    # 개발용: PC 에서 터치 화면 배치 확인
     if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
         return true
     # iPad Safari 는 macOS 로 보고되지만 Mac 에는 터치스크린이 없다
@@ -1994,7 +1996,7 @@ func _animate(delta: float) -> void:
         lean = 0.0
         k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
     elif lift_mode > 0:
-        # 헬창 3대 측정: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
+        # 헬창 3대 측정날: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
         var q := 1.0 - clampf(lift_p, 0.0, 1.0)
         var shake_amt := lift_strain * (0.5 + 0.5 * q)
         jitter = sin(_t * 47.0) * 0.022 * shake_amt

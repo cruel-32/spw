@@ -1,5 +1,5 @@
 extends SceneTree
-## 물틀그라운드 무기 아이콘 다시 만들기 (개발용, 빌드에서 제외):
+## 워터그라운드 무기 아이콘 다시 만들기 (개발용, 빌드에서 제외):
 ##   xvfb-run -a godot --path . --rendering-method gl_compatibility -s tools/render_weapon_icons.gd
 ## → games/water_battle/icons/<무기>.png (256×128, 배경 투명, 총구가 오른쪽). 모양은 water_game._gun_model 그대로
 

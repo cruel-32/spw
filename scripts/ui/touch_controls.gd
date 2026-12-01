@@ -59,14 +59,14 @@ func _jump_center() -> Vector2:
     return Vector2(s.x - 255, s.y - 85)
 
 
-## 조준 버튼 (게임이 touch_aim_button 을 켠 경우): 밀치기 버튼 위. 누를 때마다 조준 모드 켜기·끄기
+## 조준 버튼 (게임이 touch_aim_button 을 켠 경우): 왼쪽 이동 스틱 위 (오른쪽에 버튼이 몰리지 않게). 누를 때마다 조준 모드 켜기·끄기
 func _has_aim() -> bool:
     return bool(game.get("touch_aim_button")) if game.get("touch_aim_button") != null else false
 
 
 func _aim_center() -> Vector2:
     var s := _scr()
-    return Vector2(s.x - 110, s.y - 262)
+    return Vector2(150, s.y - 150 - STICK_RADIUS - 74)       # 스틱 기본 자리(150, 아래 150) 바로 위
 
 
 func _push_radius() -> float:
@@ -95,7 +95,7 @@ func _input(event: InputEvent) -> void:
             _update_stick()
         elif d.index == _look_index:
             _look(d.position - last)
-        elif d.index == _push_index or d.index == _jump_index or d.index == _aim_index:
+        elif d.index == _push_index or d.index == _jump_index:
             # 버튼을 누른 채 끌기 → 시점 회전 (조금 움직인 뒤부터)
             if not _button_looking.get(d.index, false):
                 if d.position.distance_to(_press_pos.get(d.index, d.position)) < BUTTON_LOOK_SLOP:
@@ -220,7 +220,7 @@ func _draw() -> void:
         draw_line(ac + Vector2(10, 0), ac + Vector2(26, 0), Color.WHITE, 3.0)
         draw_line(ac + Vector2(0, -26), ac + Vector2(0, -10), Color.WHITE, 3.0)
         draw_line(ac + Vector2(0, 10), ac + Vector2(0, 26), Color.WHITE, 3.0)
-        _draw_label(ac + Vector2(0, 62), "조준 끄기" if on else "조준", 17)
+        _draw_label(ac + Vector2(96 if on else 80, 0), "조준 끄기" if on else "조준", 17)      # 오른쪽 옆에 (위는 체력 막대)
 
     # 점프 버튼
     var jc := _jump_center()

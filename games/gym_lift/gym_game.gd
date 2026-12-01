@@ -1,5 +1,5 @@
 extends PartyGame
-## 헬창 3대 측정 — 스쿼트 → 벤치프레스 → 데드리프트 차례로 1RM 도전
+## 헬창 3대 측정날 — 스쿼트 → 벤치프레스 → 데드리프트 차례로 1RM 도전
 ##
 ## 종목마다: 무게 정하기(기본 무게 + 0~100kg, 5kg 씩 — 올릴수록 어려움) → 3초 준비 → 미니게임(lift_logic.gd) → 결과
 ## 미니게임 판정은 각자 기기에서 (누르는 타이밍이 중요해서). 서버는 무게·결과를 모으고 순서를 진행한다
@@ -20,9 +20,9 @@ const Teams := preload("res://scripts/core/teams.gd")
 const Settings := preload("res://scripts/core/settings.gd")
 
 const LIFTS := [
-	{"name": "스쿼트", "short": "S", "base": 180},
-	{"name": "벤치프레스", "short": "B", "base": 120},
-	{"name": "데드리프트", "short": "D", "base": 200},
+	{"name": "스쿼트", "short": "S", "base": 130},
+	{"name": "벤치프레스", "short": "B", "base": 70},
+	{"name": "데드리프트", "short": "D", "base": 150},
 ]
 const MAX_ADD := 100
 const STEP := 5
@@ -201,7 +201,7 @@ func _build_scene() -> void:
 	_box(Vector3(0, h + 2.4, -4.42), Vector3(floor_w - 1.0, 2.2, 0.05), Color(0.75, 0.88, 0.95))
 	_box(Vector3(0, h + 4.0, -4.4), Vector3(floor_w, 0.5, 0.12), Color(0.85, 0.25, 0.22))
 	var sign_l := Label3D.new()
-	sign_l.text = "헬창 3대 측정"
+	sign_l.text = "헬창 3대 측정날"
 	sign_l.font_size = 140
 	sign_l.outline_size = 24
 	sign_l.pixel_size = 0.004
@@ -326,7 +326,7 @@ func _set_plates(bar: Node3D, kg: int) -> void:
 	bar.set_meta("kg", kg)
 	for c in plates.get_children():
 		c.queue_free()
-	var n := clampi(1 + (kg - 100) / 40, 1, 6)
+	var n := clampi(1 + (kg - 60) / 40, 1, 6)
 	var cols := [Color(0.85, 0.2, 0.2), Color(0.2, 0.4, 0.85), Color(0.95, 0.8, 0.2), Color(0.25, 0.65, 0.3), Color(0.9, 0.9, 0.9), Color(0.2, 0.2, 0.22)]
 	for s: float in [-1.0, 1.0]:
 		for i in n:

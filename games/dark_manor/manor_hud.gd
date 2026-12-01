@@ -519,7 +519,7 @@ func _process(delta: float) -> void:
 		else:
 			_aim_tip.text = ("조준 버튼 → 솜뭉치 던지기" if _touch else "오른쪽 클릭을 누르고 있으면 조준")
 		_aim_tip.reset_size()
-		_aim_tip.position = Vector2(20, scr.y - _aim_tip.size.y - (220.0 if _touch else 20.0))
+		_aim_tip.position = Vector2(20, scr.y - _aim_tip.size.y - (430.0 if _touch else 20.0))      # 터치: 왼쪽 조준 버튼(스틱 위) 위로
 	_hit_t = maxf(_hit_t - delta, 0.0)
 	_ov.queue_redraw()
 	# 관전

@@ -1,5 +1,5 @@
 extends PartyGame
-## 물틀그라운드 — 무기를 하나 골라 쏘는 3인칭 슈팅 (깜깜 저택과 같은 조작: 오른쪽 클릭 조준, 왼쪽 클릭 쏘기)
+## 워터그라운드 — 무기를 하나 골라 쏘는 3인칭 슈팅 (깜깜 저택과 같은 조작: 오른쪽 클릭 조준, 왼쪽 클릭 쏘기)
 ##
 ## 흐름: 카운트다운(무기 고르기 — 고르면 바로 움직일 수 있고, 쏘기는 시작 뒤) → 180초 동안 쓰러뜨리기
 ##       → 쓰러지면 3초 뒤 가장자리에서 다시 (그때 고른 무기로)
@@ -33,7 +33,7 @@ const HIT_R := 0.5                     ## 물방울이 몸(세로 막대)에 이
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
-const COUNTDOWN := 8.0
+const COUNTDOWN := 10.0
 const ITEM_R := 1.4                    ## 이만큼 가까이 가면 주움
 const ITEM_RESPAWN_MIN := 8.0          ## 주운 뒤 새 아이템이 (아무 빈 자리에) 나오기까지 8~18초
 const ITEM_RESPAWN_MAX := 18.0

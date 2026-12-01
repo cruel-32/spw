@@ -1,5 +1,5 @@
 extends "res://games/rock_dodge/hud.gd"
-## 물틀그라운드 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 시점·채팅·옵션·다시 하기·나가기 버튼,
+## 워터그라운드 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 시점·채팅·옵션·다시 하기·나가기 버튼,
 ## 끝나면 결과 버튼 / 온라인은 라운드 결과 패널 — 돌피하기 화면 것을 그대로 씀)
 ##   위 가운데: 남은 시간 · 오른쪽: 내 순위·쓰러뜨림 알림 · 왼쪽 아래: 체력·우비·운동화/거품 · 오른쪽 아래: 든 총·탄, 다른 총
 ##   가운데: 조준점(퍼짐·맞힘·저격 조준경·밀치기 차징), 카운트다운·쓰러짐 글, 무기 고르기 창, Tab 점수표
@@ -282,7 +282,7 @@ func _process(delta: float) -> void:
 	_feed.position = Vector2(scr.x - 420, top_y + _rank.size.y + 14.0)
 	# 체력 · 상태
 	var alive: bool = me != null and not game.is_ko(me)
-	var touch_up := 190.0 if _touch else 0.0
+	var touch_up := 330.0 if _touch else 0.0        # 터치: 왼쪽 스틱·조준 버튼 위로
 	_hp_label.visible = me != null
 	_hp_label.text = "체력 %d" % int(ceil(game.my_hp)) + ("   우비 %d" % int(ceil(game.my_armor)) if game.my_armor > 0.0 else "")
 	_hp_label.reset_size()
@@ -480,7 +480,7 @@ func _draw_ov() -> void:
 		_ov.draw_rect(Rect2(Vector2.ZERO, scr), Color(0.2, 0.45, 0.9, k * 0.5))
 	# 체력 막대 (+ 우비 막대)
 	var bw := 260.0
-	var by := scr.y - 46 - (190.0 if _touch else 0.0)
+	var by := scr.y - 46 - (330.0 if _touch else 0.0)
 	_ov.draw_rect(Rect2(28, by, bw, 18), Color(0, 0, 0, 0.5))
 	var hpk := clampf(float(game.my_hp) / 100.0, 0.0, 1.0)
 	_ov.draw_rect(Rect2(28, by, bw * hpk, 18), Color(0.35, 0.8, 1.0) if hpk > 0.35 else Color(1.0, 0.45, 0.4))

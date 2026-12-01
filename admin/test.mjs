@@ -250,9 +250,9 @@ test("접속·플레이 기록: 받기·사람별 요약·자세히·30일 정�
         const ev = (dt, kind, extra = {}) => ({ t: t - 3600 + dt, kind, account: "ABCDEF123456", device: dev, nick: "철수", ...extra });
         const r = await call("POST", "/internal/activity", { events: [
             ev(0, "login", { detail: { ver: "0.44.0" } }),
-            ev(5, "room_create", { room: "방 (#1)", game: "water_battle", detail: { gname: "물틀그라운드" } }),
-            ev(10, "game_start", { room: "방 (#1)", game: "water_battle", detail: { gname: "물틀그라운드", round: 1, total: 3, players: 2 } }),
-            ev(190, "game_end", { room: "방 (#1)", game: "water_battle", detail: { rank: 1, of: 6, secs: 180, gname: "물틀그라운드" } }),
+            ev(5, "room_create", { room: "방 (#1)", game: "water_battle", detail: { gname: "워터그라운드" } }),
+            ev(10, "game_start", { room: "방 (#1)", game: "water_battle", detail: { gname: "워터그라운드", round: 1, total: 3, players: 2 } }),
+            ev(190, "game_end", { room: "방 (#1)", game: "water_battle", detail: { rank: 1, of: 6, secs: 180, gname: "워터그라운드" } }),
             ev(300, "logout", { detail: { secs: 300 } }),
             { t, kind: "login", device: "b".repeat(32), nick: "손님" },
             { t, kind: "hack", account: "ABCDEF123456" },                          // 모르는 종류
