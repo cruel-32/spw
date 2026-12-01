@@ -130,6 +130,10 @@ var cam_rig: Node3D                    ## 카메라 받침 (스프링 팔과 같
 var _cam_d := 4.0                      ## 카메라가 실제로 있는 거리 (스프링 팔 길이를 부드럽게 따라감)
 const SHOULDER_X := 0.55
 var _cam_hid := false
+var _cam_shape: SphereShape3D
+var cam_room_clamp := false            ## 실내 게임(깜깜 저택): 천장·바닥까지 남은 높이만큼만 위아래로 돌게 (카메라가 천장·바닥에 부딪혀 확 당겨지지 않게)
+var _pitch_lo := deg_to_rad(-70.0)
+var _pitch_hi := deg_to_rad(50.0)
 var _cam_r := 1.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
@@ -974,8 +978,7 @@ func apply_look(delta_rad: Vector2) -> void:
         delta_rad.y = -delta_rad.y     # 옵션: 위아래 시점 반전
     # 마우스·터치는 카메라만 돌린다. 캐릭터는 이동(방향키) 방향을 바라본다
     pitch_pivot.rotation.y -= delta_rad.x
-    pitch_pivot.rotation.x = clampf(pitch_pivot.rotation.x - delta_rad.y,
-            deg_to_rad(-70.0), deg_to_rad(50.0))
+    pitch_pivot.rotation.x = clampf(pitch_pivot.rotation.x - delta_rad.y, _pitch_lo, _pitch_hi)
 
 
 ## 카메라가 바라보는 수평 방향 (방향키는 이 기준). 카메라 받침대는 몸의 자식이라 몸 회전 + 받침대 회전
@@ -1186,9 +1189,18 @@ func _update_cam_distance(delta: float) -> void:
     if spring_arm == null or cam_rig == null:
         return
     var full := maxf(spring_arm.spring_length, 0.01)
-    var target := spring_arm.get_hit_length()
-    var rate := 18.0 if target < _cam_d else 3.0
+    if cam_room_clamp and is_human and not pitch_pivot.top_level:
+        _update_pitch_room(full, delta)
+    # 지금 방향 + 좌우(±15°)·위아래(±11°)로 조금 돌린 방향까지 미리 재서, 돌리다 벽을 만나기 전에 서서히 당김
+    # 지금 방향으로 잰 거리(actual)보다 멀리는 절대 안 감 → 벽 뒤(옆방)가 비치지 않음
+    var actual := _cam_cast(0.0, full)
+    var target := actual
+    if is_human and not pitch_pivot.top_level:
+        var near := minf(minf(_cam_cast(0.26, full), _cam_cast(-0.26, full)), minf(_cam_cast(0.0, full, 0.2), _cam_cast(0.0, full, -0.2)))
+        target = minf(target, near + 0.35)
+    var rate := 10.0 if target < _cam_d else 2.5
     _cam_d = lerpf(_cam_d, target, 1.0 - exp(-rate * delta))
+    _cam_d = minf(_cam_d, actual)
     var r := clampf(_cam_d / full, 0.0, 1.0)
     _cam_r = r
     cam_rig.position = Vector3(SHOULDER_X * r, 0, 0)
@@ -1200,6 +1212,62 @@ func _update_cam_distance(delta: float) -> void:
     elif visual and not hide and _cam_hid:
         visual.visible = true                   # 카메라 때문에 숨긴 것만 되돌림 (게임이 숨긴 건 그대로)
         _cam_hid = false
+
+
+## 카메라 받침에서 뒤로(yaw·pitch 만큼 돌려) 구를 밀어 벽까지 거리 (스프링 팔과 같은 구·여유)
+func _cam_cast(yaw: float, arm: float, pitch: float = 0.0) -> float:
+    var pv := pitch_pivot.global_position
+    var b := pitch_pivot.global_transform.basis
+    var dir := b.z.normalized()
+    if pitch != 0.0:
+        dir = dir.rotated(b.x.normalized(), pitch)
+    if yaw != 0.0:
+        dir = dir.rotated(Vector3.UP, yaw)
+    if _cam_shape == null:
+        _cam_shape = SphereShape3D.new()
+        _cam_shape.radius = 0.2
+    var q := PhysicsShapeQueryParameters3D.new()
+    q.shape = _cam_shape
+    q.transform = Transform3D(Basis(), pv)
+    q.motion = dir * arm
+    q.collision_mask = spring_arm.collision_mask
+    var ex: Array[RID] = [get_rid()]
+    if spectating and is_instance_valid(spectating):
+        ex.append(spectating.get_rid())
+    q.exclude = ex
+    var r := get_world_3d().direct_space_state.cast_motion(q)
+    if r.size() < 1 or float(r[0]) >= 1.0:
+        return arm
+    return maxf(arm * float(r[0]) - 0.15, 0.0)
+
+
+## 실내: 머리 위 천장·발밑 바닥까지 남은 높이로 위아래 시점 범위를 정함
+## 내려다보면 카메라가 올라가 천장에, 올려다보면 내려가 바닥에 닿아 확 당겨지던 것 → 닿기 전까지만 돎
+func _update_pitch_room(arm: float, delta: float) -> void:
+    var pv := pitch_pivot.global_position
+    var space := get_world_3d().direct_space_state
+    var up := 99.0
+    var down := 99.0
+    var q := PhysicsRayQueryParameters3D.create(pv, pv + Vector3(0, 4.0, 0), 1)
+    q.exclude = [get_rid()]
+    var hit := space.intersect_ray(q)
+    if hit:
+        up = hit.position.y - pv.y
+    q = PhysicsRayQueryParameters3D.create(pv, pv - Vector3(0, 4.0, 0), 1)
+    q.exclude = [get_rid()]
+    hit = space.intersect_ray(q)
+    if hit:
+        down = pv.y - hit.position.y
+    const GAP := 0.45                       # 카메라 구(0.2)+여유
+    var lo := -asin(clampf((up - GAP) / arm, 0.0, 1.0))         # 내려다보는 한계 (음수)
+    var hi := asin(clampf((down - GAP) / arm, 0.0, 1.0))        # 올려다보는 한계
+    _pitch_lo = maxf(deg_to_rad(-70.0), minf(lo, deg_to_rad(-15.0)))
+    _pitch_hi = minf(deg_to_rad(50.0), maxf(hi, deg_to_rad(5.0)))
+    # 범위 밖이면 부드럽게 안으로 (방을 옮겨 천장이 낮아졌을 때 등)
+    var px := pitch_pivot.rotation.x
+    var cl := clampf(px, _pitch_lo, _pitch_hi)
+    if cl != px:
+        pitch_pivot.rotation.x = lerpf(px, cl, 1.0 - exp(-12.0 * delta))
 
 
 ## 관전: 내 카메라가 다른 캐릭터를 따라가게 한다. null 이나 자기 자신이면 내 캐릭터로 돌아옴

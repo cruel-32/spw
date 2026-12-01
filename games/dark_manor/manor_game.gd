@@ -172,6 +172,7 @@ func _ready() -> void:
 		human.cam_default_len = 3.0
 		if human.spring_arm:
 			human.spring_arm.spring_length = 3.0
+			human.cam_room_clamp = true
 		_my_light = OmniLight3D.new()
 		_my_light.position = Vector3(0, 1.8, 0)
 		_my_light.omni_range = 6.5
