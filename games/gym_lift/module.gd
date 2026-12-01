@@ -5,7 +5,7 @@ extends "res://scripts/core/game_module.gd"
 func _init() -> void:
 	id = "gym_lift"
 	display_name = "헬창 3대 측정날"
-	description = "오늘은 3대 측정날! 스쿼트 → 벤치프레스 → 데드리프트 무게를 정하고(기본 130·70·150kg, +5kg 마다 어려워짐, 최대 +100) 미니게임으로 1RM 도전. 성공한 무게를 더한 3대 합계가 가장 무거운 사람이 1등"
+	description = "오늘은 3대 측정날! 스쿼트 → 벤치프레스 → 데드리프트 무게를 정하고(기본 130·70·150kg, +5kg 마다 어려워짐, 최대 +150, 3대 합계 350~800kg) 미니게임으로 1RM 도전. 성공한 무게를 더한 3대 합계가 가장 무거운 사람이 1등"
 	min_players = 2
 	max_players = 8
 	supports_bots = true

@@ -24,7 +24,7 @@ const LIFTS := [
 	{"name": "벤치프레스", "short": "B", "base": 70},
 	{"name": "데드리프트", "short": "D", "base": 150},
 ]
-const MAX_ADD := 100
+const MAX_ADD := 150
 const STEP := 5
 const SETUP_SEC := 15.0
 const COUNT_SEC := 3.0

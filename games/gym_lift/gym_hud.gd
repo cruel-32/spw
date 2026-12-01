@@ -115,15 +115,15 @@ func _build_setup() -> void:
 static func diff_name(add: int) -> String:
 	if add <= 0:
 		return "기본 무게 — 가볍게 몸풀기"
-	if add <= 20:
+	if add <= 30:
 		return "조금 무겁다"
-	if add <= 45:
-		return "빡세다"
 	if add <= 70:
+		return "빡세다"
+	if add <= 105:
 		return "지옥 난이도"
-	if add < 100:
+	if add < 150:
 		return "인간 한계 도전"
-	return "+100 — 전설의 헬창 (거의 불가능)"
+	return "+150 — 전설의 헬창 (거의 불가능)"
 
 
 func _process(delta: float) -> void:
@@ -171,7 +171,7 @@ func _process(delta: float) -> void:
 	if show_setup:
 		var add := int(game.adds[me][l])
 		var rd: bool = game.ready_.has(me)
-		_setup_title.text = "%s 무게를 정하세요 (기본 %dkg, 5kg 씩 최대 +100)" % [lname, int(game.LIFTS[l].base)]
+		_setup_title.text = "%s 무게를 정하세요 (기본 %dkg, 5kg 씩 최대 +150)" % [lname, int(game.LIFTS[l].base)]
 		_setup_kg.text = "%dkg  (+%d)" % [int(game.LIFTS[l].base) + add, add]
 		_setup_diff.text = diff_name(add) + ("  ·  준비 완료! 다른 사람을 기다려요" if rd else "")
 		_ready_btn.text = "준비 취소" if rd else "준비 완료"

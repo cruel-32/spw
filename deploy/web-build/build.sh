@@ -28,7 +28,7 @@ test -f /tmp/web/play/index.wasm || { echo "[web-build] 실패: index.wasm 없�
 echo "[web-build] 안내 페이지"
 L=/game/deploy/web-landing
 mkdir -p /tmp/web/assets
-cp "$L/index.html" "$L/links.json" /tmp/web/
+cp "$L/index.html" "$L/links.json" "$L/og.jpg" /tmp/web/   # og.jpg = 링크 공유 미리보기 (1200x630)
 cp /game/fonts/Jua-Regular.ttf /game/ui/portraits/slot_*.png /tmp/web/assets/
 cp /game/icons/icon.png /tmp/web/assets/icon.png
 cp "$L/pager.js" /tmp/web/assets/pager.js        # 소개·약관 페이지 좌우 슬라이드
