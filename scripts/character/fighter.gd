@@ -116,11 +116,11 @@ var air_carry := Vector3.ZERO           ## 발사대 등으로 날아갈 때 땅
 var _air_carry_t := 0.0
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
-var lift_mode := 0                     ## 헬창 3대 측정날: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
+var lift_mode := 0                     ## 헬창 3대 측정하기: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
 var lift_p := 0.0                      ## 들어 올린 정도 0(바닥·가슴) ~ 1(다 듦)
 var lift_tilt := 0.0                   ## 바 기울기 -1~1 (+ = 오른쪽이 높음) — 몸이 따라 기울고 버팀
 var lift_strain := 0.0                 ## 힘쓰는 정도 0~1 (부르르 떨림)
-var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정날 보조)
+var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정하기 보조)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
@@ -1996,7 +1996,7 @@ func _animate(delta: float) -> void:
         lean = 0.0
         k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
     elif lift_mode > 0:
-        # 헬창 3대 측정날: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
+        # 헬창 3대 측정하기: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
         var q := 1.0 - clampf(lift_p, 0.0, 1.0)
         var shake_amt := lift_strain * (0.5 + 0.5 * q)
         jitter = sin(_t * 47.0) * 0.022 * shake_amt

@@ -1,5 +1,5 @@
 extends "res://games/rock_dodge/hud.gd"
-## 헬창 3대 측정날 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 채팅·옵션·다시 하기·나가기, 끝나면 결과)
+## 헬창 3대 측정하기 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 채팅·옵션·다시 하기·나가기, 끝나면 결과)
 ##   위 가운데: 종목·단계·남은 시간 · 오른쪽: 3대 기록표 · 아래 가운데: 무게 정하기
 ##   미니게임: 스쿼트 = 양쪽 표식(초록 ↑ 올려! / 빨강 ✕ 참아!) · 벤치 = 양쪽 원형 게이지 · 데드 = 연타 게이지
 ##   왼쪽·오른쪽 큰 버튼 (마우스·터치), 키보드 A/← · D/→
@@ -140,19 +140,21 @@ func _process(delta: float) -> void:
 	var lname: String = game.LIFTS[l].name
 	var left := maxf(float(game.phase_end) - now, 0.0)
 	var lg = game.logic if game.logic and game._logic_lift == l else null
+	var att: int = int(game.attempt)
+	var ln := "%d/3 %s %d차 시도" % [l + 1, lname, att + 1]
 	match ph:
 		"setup":
-			_title.text = "%d/3 %s · 무게 정하기 %d초" % [l + 1, lname, ceili(left)]
+			_title.text = "%s · 무게 정하기 %d초" % [ln, ceili(left)]
 		"count":
-			_title.text = "%d/3 %s · 준비" % [l + 1, lname]
+			_title.text = "%s · 준비" % ln
 		"lift":
-			_title.text = "%d/3 %s · 남은 시간 %.1f초" % [l + 1, lname, lg.time_left() if lg else left]
+			_title.text = "%s · 남은 시간 %.1f초" % [ln, lg.time_left() if lg else left]
 		"result":
-			_title.text = "%d/3 %s · 결과" % [l + 1, lname]
+			_title.text = "%s · 결과" % ln
 		"done":
-			_title.text = "3대 측정날 끝!"
+			_title.text = "3대 측정 끝!"
 		_:
-			_title.text = "헬창 3대 측정날"
+			_title.text = "헬창 3대 측정하기"
 	_place_centered(_title, 14)
 	# 기록표
 	_fill_board()
@@ -171,7 +173,12 @@ func _process(delta: float) -> void:
 	if show_setup:
 		var add := int(game.adds[me][l])
 		var rd: bool = game.ready_.has(me)
-		_setup_title.text = "%s 무게를 정하세요 (기본 %dkg, 5kg 씩 최대 +150)" % [lname, int(game.LIFTS[l].base)]
+		if att == 0:
+			_setup_title.text = "%s 1차 시도 무게를 정하세요 (기본 %dkg, 5kg 씩 최대 +150)" % [lname, int(game.LIFTS[l].base)]
+		else:
+			var prev: Dictionary = game.tries[me][l][0]
+			var pt := ("1차 %dkg 성공 — 더 무겁게 도전해도 1차 기록은 남아요" % int(prev.kg)) if bool(prev.get("ok", false)) else "1차 실패 — 한 번 더 기회!"
+			_setup_title.text = "%s 2차 시도 (%s)" % [lname, pt]
 		_setup_kg.text = "%dkg  (+%d)" % [int(game.LIFTS[l].base) + add, add]
 		_setup_diff.text = diff_name(add) + ("  ·  준비 완료! 다른 사람을 기다려요" if rd else "")
 		_ready_btn.text = "준비 취소" if rd else "준비 완료"
@@ -201,10 +208,14 @@ func _process(delta: float) -> void:
 				sub = lg.why
 		"result":
 			if me >= 0:
-				var r: Dictionary = game.results[me][l]
+				var r: Dictionary = game.cur[me]
 				if not r.is_empty():
 					c = ("성공! %dkg" % int(r.kg)) if bool(r.ok) else "실패…"
-					sub = String(r.why) if not bool(r.ok) else "3대 합계 %dkg" % game.total_of(me)
+					if att == 0:
+						sub = ("2차 시도에서 더 무겁게 도전할 수 있어요" if bool(r.ok) else String(r.why) + " — 2차 시도에서 한 번 더!")
+					else:
+						var best: Dictionary = game.results[me][l]
+						sub = ("%s 기록 %dkg · 3대 합계 %dkg" % [lname, int(best.kg), game.total_of(me)]) if bool(best.get("ok", false)) else String(r.why)
 		"done":
 			c = ""
 			sub = String(game.winner_text)
@@ -234,10 +245,13 @@ func _fill_board() -> void:
 			if not r.is_empty():
 				t = str(r.kg) if bool(r.ok) else "✗"
 				cc = Color(0.55, 1.0, 0.6) if bool(r.ok) else Color(1.0, 0.5, 0.5)
-			elif l == game.lift and game.phase == "setup":
-				t = ("%d✓" if game.ready_.has(f.slot) else "%d…") % game.weight_of(f.slot, l)
-			elif l == game.lift and (game.phase == "count" or game.phase == "lift"):
-				t = "%d" % game.weight_of(f.slot, l)
+			# 지금 종목의 이번 시도 (아직 결과 전): 시도 무게. 2차면 1차 기록 옆에
+			var pre := (t + "→") if not r.is_empty() else ""
+			if l == game.lift and (game.cur[f.slot] as Dictionary).is_empty():
+				if game.phase == "setup":
+					t = pre + ("%d✓" if game.ready_.has(f.slot) else "%d…") % game.weight_of(f.slot, l)
+				elif game.phase == "count" or game.phase == "lift":
+					t = pre + "%d" % game.weight_of(f.slot, l)
 			_grid.add_child(UI.label(t, 16, cc))
 		_grid.add_child(UI.label("%d" % game.total_of(f.slot), 16, col))
 

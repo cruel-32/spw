@@ -286,8 +286,8 @@ test("접속·플레이 기록: 받기·사람별 요약·자세히·30일 정�
         assert.equal((await pub({ events: [{ t, kind: "app_open" }] })).status, 400);
         const c = await pub({ device: cdev, events: [
             { t: t - 100, kind: "app_open", nick: "영희", detail: { ver: "0.46.0", platform: "android" } },
-            { t: t - 90, kind: "solo_start", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정날" } },
-            { t: t - 30, kind: "solo_end", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정날", rank: 1, of: 4, secs: 60 } },
+            { t: t - 90, kind: "solo_start", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정하기" } },
+            { t: t - 30, kind: "solo_end", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정하기", rank: 1, of: 4, secs: 60 } },
             { t: t - 20, kind: "solo_start", nick: "영희", game: "bomber", detail: { gname: "크레이지 봄버" } },
             { t: t - 10, kind: "solo_quit", nick: "영희", game: "bomber", detail: { gname: "크레이지 봄버", secs: 10 } },
             { t: t - 5, kind: "app_close", nick: "영희", detail: { secs: 95 } },

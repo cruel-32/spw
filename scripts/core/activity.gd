@@ -5,7 +5,7 @@ extends Node
 ##   - 인터넷이 안 되거나 서버가 꺼져 있으면 조용히 두었다가 나중에 다시 보냄 — 사용자에게는 아무것도 알리지 않는다
 ##   - 기기 ID(Net.device_id) 필수, 로그인했으면 토큰으로 계정이 붙음. 29일 지난 것·500개 넘는 것은 버림
 ##   - 서버(--server)·헤드리스·에디터 실행(개발·테스트)에서는 꺼짐. 에디터에서 켜려면 환경 변수 SPW_TRACK=1
-## 사용: Account.activity.track("solo_start", "gym_lift", {"gname": "헬창 3대 측정날"})
+## 사용: Account.activity.track("solo_start", "gym_lift", {"gname": "헬창 3대 측정하기"})
 
 const FILE := "user://activity_queue.json"
 const MAX_QUEUE := 500

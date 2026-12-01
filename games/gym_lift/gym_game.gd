@@ -1,17 +1,18 @@
 extends PartyGame
-## 헬창 3대 측정날 — 스쿼트 → 벤치프레스 → 데드리프트 차례로 1RM 도전
+## 헬창 3대 측정하기 — 스쿼트 → 벤치프레스 → 데드리프트 차례로 1RM 도전
 ##
-## 종목마다: 무게 정하기(기본 무게 + 0~100kg, 5kg 씩 — 올릴수록 어려움) → 3초 준비 → 미니게임(lift_logic.gd) → 결과
+## 종목마다 기회 2번(ATTEMPTS): 무게 정하기(기본 무게 + 0~150kg, 5kg 씩 — 올릴수록 어려움) → 3초 준비 → 미니게임(lift_logic.gd) → 결과
+##   종목 기록 = 두 번 중 성공한 가장 무거운 무게 (1차 성공 뒤 2차에서 더 무겁게 도전해도, 실패하면 1차 기록이 남음)
 ## 미니게임 판정은 각자 기기에서 (누르는 타이밍이 중요해서). 서버는 무게·결과를 모으고 순서를 진행한다
 ## 순위 = 성공한 무게의 합(3대 합계), 같으면 더 빨리·정확히 든 사람(quality)
 ##
 ## 메시지 (서버 → 모두)
-##   ["ph", 종목, 단계, 단계 끝(서버 시계), 시작 시각 go_t, 씨앗]   단계 = setup · count · lift · result
+##   ["ph", 종목, 단계, 단계 끝(서버 시계), 시작 시각 go_t, 씨앗, 시도(0·1)]   단계 = setup · count · lift · result
 ##   ["kg", slot, 종목, 더한 무게, 준비]                           무게 정하기
-##   ["r", slot, 종목, 성공, kg, quality, 이유]                    한 사람 결과 (바로 보조 캐릭터가 반응)
+##   ["r", slot, 종목, 성공, kg, quality, 이유, 시도]               한 사람 결과 (바로 보조 캐릭터가 반응)
 ##   ["v", slot, 들어 올린 정도, 기울기, 기분] · ["vb", {slot: [p, tilt, mood]}]   다른 사람·봇의 동작 (0.1초마다)
 ##   ["end", 순위표, 우승 문구]
-## 메시지 (클라이언트 → 서버): ["loaded"], ["kg", 종목, 더한 무게, 준비], ["res", 종목, 성공, quality, 이유], ["v", p, tilt, mood]
+## 메시지 (클라이언트 → 서버): ["loaded"], ["kg", 종목, 더한 무게, 준비], ["res", 종목, 성공, quality, 이유, 시도], ["v", p, tilt, mood]
 
 const Logic := preload("res://games/gym_lift/lift_logic.gd")
 const HUD_SCRIPT := preload("res://games/gym_lift/gym_hud.gd")
@@ -27,6 +28,8 @@ const LIFTS := [
 const MAX_ADD := 150
 const STEP := 5
 const SETUP_SEC := 15.0
+const SETUP_SEC_2 := 10.0                   ## 2차 시도 무게 정하기
+const ATTEMPTS := 2                         ## 종목마다 기회
 const COUNT_SEC := 3.0
 const RESULT_SEC := 4.5
 const START_DELAY := 1.0
@@ -44,7 +47,10 @@ var go_t := 0.0
 var lift_seed := 0
 var adds := {}                              ## slot -> [스쿼트, 벤치, 데드] 더한 무게
 var ready_ := {}                            ## slot -> true (이번 종목 무게 확정)
-var results := {}                           ## slot -> [{ok, kg, q, why} | {}] ×3
+var results := {}                           ## slot -> [{ok, kg, q, why} | {}] ×3  종목 기록 (두 번 중 가장 좋은 것)
+var tries := {}                             ## slot -> [[1차, 2차] ×3]  시도마다 결과
+var cur := {}                               ## slot -> 이번 시도 결과 ({} = 아직)
+var attempt := 0                            ## 지금 시도 (0 = 1차, 1 = 2차)
 var vis := {}                               ## slot -> [p, tilt, mood] (나 말고)
 var my_slot := -1
 var logic                                   ## 이 PC 의 지금 미니게임
@@ -147,6 +153,8 @@ func _spawn() -> void:
 		fighters.append(f)
 		adds[i] = [0, 0, 0]
 		results[i] = [{}, {}, {}]
+		tries[i] = [[{}, {}], [{}, {}], [{}, {}]]
+		cur[i] = {}
 		if int(e.peer) == 0 and not mine:
 			_bot[i] = {"skill": _rng.randf_range(0.3, 0.9)}
 	for f in fighters:
@@ -201,7 +209,7 @@ func _build_scene() -> void:
 	_box(Vector3(0, h + 2.4, -4.42), Vector3(floor_w - 1.0, 2.2, 0.05), Color(0.75, 0.88, 0.95))
 	_box(Vector3(0, h + 4.0, -4.4), Vector3(floor_w, 0.5, 0.12), Color(0.85, 0.25, 0.22))
 	var sign_l := Label3D.new()
-	sign_l.text = "헬창 3대 측정날"
+	sign_l.text = "헬창 3대 측정하기"
 	sign_l.font_size = 140
 	sign_l.outline_size = 24
 	sign_l.pixel_size = 0.004
@@ -360,7 +368,7 @@ func _physics_process(delta: float) -> void:
 				return
 		t0 = now + START_DELAY
 		state = State.PLAYING
-		_begin_setup(0, t0)
+		_begin_setup(0, t0, 0)
 		return
 	match phase:
 		"setup":
@@ -370,7 +378,7 @@ func _physics_process(delta: float) -> void:
 			if now >= go_t:
 				phase = "lift"
 				phase_end = go_t + Logic.DUR[lift] + 1.0
-				_emit(["ph", lift, phase, phase_end, go_t, lift_seed])
+				_emit(["ph", lift, phase, phase_end, go_t, lift_seed, attempt])
 		"lift":
 			_bots_tick(now)
 			if now >= phase_end or _all_results():
@@ -378,8 +386,10 @@ func _physics_process(delta: float) -> void:
 		"result":
 			_bots_tick(now)
 			if now >= phase_end:
-				if lift < 2:
-					_begin_setup(lift + 1, now)
+				if attempt + 1 < ATTEMPTS:
+					_begin_setup(lift, now, attempt + 1)
+				elif lift < 2:
+					_begin_setup(lift + 1, now, 0)
 				else:
 					_end()
 	if phase == "count" or phase == "lift" or phase == "result":
@@ -389,17 +399,27 @@ func _physics_process(delta: float) -> void:
 			_send_bot_vis(now)
 
 
-func _begin_setup(l: int, at: float) -> void:
+func _begin_setup(l: int, at: float, att: int) -> void:
 	lift = l
+	attempt = att
 	ready_.clear()
 	phase = "setup"
-	phase_end = at + SETUP_SEC
+	phase_end = at + (SETUP_SEC if att == 0 else SETUP_SEC_2)
 	lift_seed = _rng.randi() % 1000000
-	_emit(["ph", lift, phase, phase_end, 0.0, lift_seed])
+	_emit(["ph", lift, phase, phase_end, 0.0, lift_seed, attempt])
 	for slot in _bot:
 		var b: Dictionary = _bot[slot]
-		var dd := clampf(float(b.skill) * 0.75 + _rng.randf_range(-0.2, 0.15), 0.0, 1.0)
-		var a := int(round(dd * MAX_ADD / STEP)) * STEP
+		var a := 0
+		if att == 0:
+			var dd := clampf(float(b.skill) * 0.75 + _rng.randf_range(-0.2, 0.15), 0.0, 1.0)
+			a = int(round(dd * MAX_ADD / STEP)) * STEP
+		else:
+			# 2차: 1차에 성공했으면 조금 더 무겁게, 실패했으면 같거나 조금 가볍게
+			var prev: Dictionary = tries[slot][l][0]
+			if bool(prev.get("ok", false)):
+				a = mini(int(adds[slot][l]) + _rng.randi_range(1, 4) * STEP, MAX_ADD)
+			else:
+				a = maxi(int(adds[slot][l]) - _rng.randi_range(0, 3) * STEP, 0)
 		adds[slot][l] = a
 		ready_[slot] = true
 		_emit(["kg", slot, l, a, true])
@@ -413,7 +433,7 @@ func _begin_count() -> void:
 	phase = "count"
 	go_t = net_now() + COUNT_SEC
 	phase_end = go_t
-	_emit(["ph", lift, phase, phase_end, go_t, lift_seed])
+	_emit(["ph", lift, phase, phase_end, go_t, lift_seed, attempt])
 	# 봇 결과 미리 정함: 무거울수록 실패하기 쉬움
 	for slot in _bot:
 		var b: Dictionary = _bot[slot]
@@ -436,7 +456,7 @@ func _all_ready() -> bool:
 
 func _all_results() -> bool:
 	for f in fighters:
-		if (_is_live_human(f) or _bot.has(f.slot)) and (results[f.slot][lift] as Dictionary).is_empty():
+		if (_is_live_human(f) or _bot.has(f.slot)) and (cur[f.slot] as Dictionary).is_empty():
 			return false
 	return true
 
@@ -501,21 +521,35 @@ func _send_bot_vis(now: float) -> void:
 			vis[slot] = out[slot]
 
 
+## 이번 시도 결과 (한 번만). 저장은 on_server_message("r") 에서 — 서버·화면 같은 길
 func _set_result(slot: int, l: int, ok: bool, q: float, why: String) -> void:
-	if not (results[slot][l] as Dictionary).is_empty():
+	if l != lift or not (cur[slot] as Dictionary).is_empty():
 		return
-	var kg := weight_of(slot, l)
-	results[slot][l] = {"ok": ok, "kg": kg, "q": q, "why": why}
-	_emit(["r", slot, l, ok, kg, q, why])
+	_emit(["r", slot, l, ok, weight_of(slot, l), q, why, attempt])
+
+
+## 종목 기록: 성공한 시도 중 가장 무거운 것(같으면 quality), 성공이 없으면 마지막 실패
+func _best(slot: int, l: int) -> Dictionary:
+	var best: Dictionary = {}
+	var last_fail: Dictionary = {}
+	for t: Dictionary in tries[slot][l]:
+		if t.is_empty():
+			continue
+		if bool(t.ok):
+			if best.is_empty() or int(t.kg) > int(best.kg) or (int(t.kg) == int(best.kg) and float(t.q) > float(best.q)):
+				best = t
+		else:
+			last_fail = t
+	return best if not best.is_empty() else last_fail
 
 
 func _finalize_lift() -> void:
 	for f in fighters:
-		if (results[f.slot][lift] as Dictionary).is_empty():
+		if (cur[f.slot] as Dictionary).is_empty():
 			_set_result(f.slot, lift, false, 0.0, "기록 없음")
 	phase = "result"
 	phase_end = net_now() + RESULT_SEC
-	_emit(["ph", lift, phase, phase_end, go_t, lift_seed])
+	_emit(["ph", lift, phase, phase_end, go_t, lift_seed, attempt])
 
 
 func _order() -> Array:
@@ -602,7 +636,7 @@ func on_client_message(pid: int, msg: Array) -> void:
 					ready_.erase(slot)
 				_emit(["kg", slot, lift, a, bool(msg[3])])
 		"res":
-			if msg.size() >= 5 and int(msg[1]) == lift and (phase == "lift" or phase == "count"):
+			if msg.size() >= 6 and int(msg[1]) == lift and int(msg[5]) == attempt and (phase == "lift" or phase == "count"):
 				_set_result(slot, lift, bool(msg[2]), clampf(float(msg[3]), 0.0, 1.0), String(msg[4]).left(40))
 		"v":
 			if msg.size() >= 4:
@@ -619,12 +653,15 @@ func on_server_message(msg: Array) -> void:
 			phase_end = float(msg[3])
 			go_t = float(msg[4])
 			lift_seed = int(msg[5])
+			attempt = int(msg[6]) if msg.size() > 6 else 0
 			if t0 < 0.0:
 				t0 = maxf(net_now(), 0.01)
 			state = State.PLAYING
 			if phase == "setup":
 				ready_.clear()
 				_fail_drop.clear()
+				for slot in cur.keys():
+					cur[slot] = {}
 				for slot in vis.keys():
 					vis[slot] = [0.0, 0.0, 0.0]
 				if my_slot >= 0:
@@ -644,8 +681,13 @@ func on_server_message(msg: Array) -> void:
 		"r":
 			var rs := int(msg[1])
 			var rl := int(msg[2])
-			if rs >= 0 and rs < fighters.size():
-				results[rs][rl] = {"ok": bool(msg[3]), "kg": int(msg[4]), "q": float(msg[5]), "why": String(msg[6])}
+			var ra := clampi(int(msg[7]) if msg.size() > 7 else 0, 0, ATTEMPTS - 1)
+			if rs >= 0 and rs < fighters.size() and rl >= 0 and rl < 3:
+				var res := {"ok": bool(msg[3]), "kg": int(msg[4]), "q": float(msg[5]), "why": String(msg[6])}
+				tries[rs][rl][ra] = res
+				results[rs][rl] = _best(rs, rl)
+				if rl == lift and ra == attempt:
+					cur[rs] = res
 				if not bool(msg[3]):
 					_fail_drop[rs] = Time.get_ticks_msec() / 1000.0
 				if not is_server():
@@ -680,7 +722,7 @@ func _on_result_fx(slot: int, ok: bool) -> void:
 		if near:
 			f.voice("win", 0.0)
 		if not near:
-			popup_text(f.global_position + Vector3(0, 2.4, 0), "성공! %dkg" % int(results[slot][lift].kg), Color(1.0, 0.85, 0.3))
+			popup_text(f.global_position + Vector3(0, 2.4, 0), "성공! %dkg" % int((cur[slot] as Dictionary).get("kg", 0)), Color(1.0, 0.85, 0.3))
 	else:
 		if near:
 			Sfx.play("lose", -2.0)
@@ -777,7 +819,7 @@ func _process(delta: float) -> void:
 		if logic.done and not _sent_res:
 			_sent_res = true
 			if is_client():
-				send_to_server(["res", lift, logic.ok, logic.quality, logic.why])
+				send_to_server(["res", lift, logic.ok, logic.quality, logic.why, attempt])
 			else:
 				_set_result(my_slot, lift, logic.ok, logic.quality, logic.why)
 		if is_client() and (phase == "count" or phase == "lift" or phase == "result"):
@@ -825,7 +867,7 @@ func _animate_all(delta: float, now: float) -> void:
 		var p := 0.0
 		var tilt := 0.0
 		var mood := 0.0
-		var r: Dictionary = results[f.slot][lift] if phase != "done" else {}
+		var r: Dictionary = cur[f.slot] if phase != "done" else {}
 		if f.slot == my_slot and logic and _logic_lift == lift and lifting:
 			p = logic.progress()
 			tilt = logic.tilt()
