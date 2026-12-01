@@ -249,10 +249,14 @@ def make_kit(song_id, variant=0):
         for key in ("don", "ka"):
             kit[key] = list(base[key]) + [(a, b, c, d, e * VARIANT_GAIN) for (a, b, c, d, e) in v[key]]
     lens = kit.get("len", (0.42, 0.22))
+    # 딱도 둥만큼 묵직하게: 딱 소리 밑에 같은 세트의 중간 탐(47)을 깔고, 길이도 조금 길게 (0.33초 이상) — 크기는 아래에서 둥에 맞춤
+    first = kit["ka"][0]
+    ka_body = [("d", first[1] if first[0] == "d" else STD, 47, 112, KA_BODY_GAIN)]
+    lens = (lens[0], max(lens[1], KA_MIN_LEN))
     out = []
-    for key, length, peak in (("don", lens[0], 0.9), ("ka", lens[1], 0.8)):
+    for key, length, peak in (("don", lens[0], 0.9), ("ka", lens[1], 0.9)):
         x = None
-        for (kind, preset, note, vel, gain) in kit[key]:
+        for (kind, preset, note, vel, gain) in list(kit[key]) + (ka_body if key == "ka" else []):
             ch = 9 if kind == "d" else 5
             y = R.render([(0.0, 0.3, ch, note, vel)], {ch: (128 if kind == "d" else 0, preset)}, length + 0.3) * gain
             x = y if x is None else x + y
@@ -269,8 +273,23 @@ def make_kit(song_id, variant=0):
         fade = int(0.04 * R.SR)
         m[-fade:] *= np.linspace(1, 0, fade)
         m = m / (np.abs(m).max() + 1e-9) * peak
+        if key == "ka" and out:
+            # 딱의 처음 0.15초 소리 크기(RMS)를 둥의 KA_LOUD 배로 — 짧고 뾰족한 딱은 같은 최대값이어도 훨씬 작게 들림
+            #   크게 올린 만큼 꼭대기는 tanh 로 부드럽게 눌러 찢어지지 않게
+            n = int(0.15 * R.SR)
+            want = KA_LOUD * np.sqrt(np.mean(out[0][:n, 0] ** 2))
+            g = 1.0
+            for _ in range(6):            # tanh 로 줄어든 만큼 다시 올려서 맞춤
+                y = np.tanh(m * g / peak) * peak
+                g *= min(want / (np.sqrt(np.mean(y[:n] ** 2)) + 1e-9), 3.0)
+            m = np.tanh(m * g / peak) * peak
         out.append(np.stack([m, m], axis=1))
     return out[0], out[1]
+
+
+KA_BODY_GAIN = 0.55       # 딱 밑에 깔 탐 소리 크기
+KA_MIN_LEN = 0.33         # 딱 길이 (초) 최소
+KA_LOUD = 0.9             # 딱 소리 크기 = 둥의 이만큼 (처음 0.15초 RMS)
 
 
 def make_drums():

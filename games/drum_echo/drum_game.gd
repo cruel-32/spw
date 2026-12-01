@@ -38,6 +38,9 @@ const DON_COLOR := Color(0.96, 0.56, 0.16)
 const KA_COLOR := Color(0.60, 0.36, 0.86)
 const FEVER_COLOR := Color(1.0, 0.82, 0.2)
 const MUSIC_DB := 2.0
+const CLOCK_SLEW := 0.06            ## 화면 시계가 반주를 따라갈 때 속도를 최대 이만큼(6%)만 바꿈
+const MUSIC_RESEEK := 0.3           ## 반주가 시계와 이만큼(초) 넘게 어긋나면 반주를 시계로 옮김
+const CLOCK_SNAP := 2.0             ## 이만큼 넘게 어긋나면(앱 멈춤 등) 시계를 바로 맞춤
 const ROLL_DB := -9.0
 const DUCK_DB := 3.5                ## 내가 칠 때 반주를 이만큼 살짝 줄였다가(바로) 되돌림 — 내 북 소리가 앞에 들리게
 const DUCK_RELEASE := 0.16          ## 되돌아오는 시간(초)
@@ -139,7 +142,8 @@ func cycle_view() -> String:
 
 var _overview_look := Vector3.ZERO
 # 시간 (화면)
-var _mix_clock := -999.0            ## 반주 재생 위치로 맞춘 곡 시간 (지금 섞이는 소리)
+var _mix_clock := -999.0            ## 화면·판정 시계 (곡 시간). 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 천천히(최대 ±CLOCK_SLEW) 따라감 — 절대 튀지 않음
+var _lat := -1.0                    ## 소리 출력 지연 (부드럽게 — 웹 등에서 값이 출렁여도 노트가 흔들리지 않게)
 var _loop_base := 0                 ## 반주를 튼 회차 (반주 시계: 몇 바퀴째인지 직접 센다)
 var _loops := 0
 var _last_pos := 0.0
@@ -544,8 +548,7 @@ func mix_time() -> float:
 func heard_time() -> float:
     if t0 < 0.0:
         return -999.0
-    var lat := AudioServer.get_output_latency() if not is_server() else 0.0
-    return mix_time() - lat
+    return mix_time() - maxf(_lat, 0.0)
 
 
 ## 키를 누른 순간의 곡 시각: 화면 시계는 프레임마다 갱신되므로 마지막 갱신 뒤 흐른 시간을 더한다
@@ -995,15 +998,18 @@ func _shot_pose(age: float) -> Array:
 
 ## 반주가 기준 시계: 반주가 몇 바퀴째인지 직접 세서 곡 시간을 낸다 (화면·판정 모두 이것)
 ##   사운드카드 시계와 컴퓨터 시계는 조금씩 다르게 가서(0.1% 안팎) 곡 후반엔 차이가 쌓인다.
-##   예전엔 그 차이가 0.3초를 넘으면 반주를 컴퓨터 시계로 다시 맞춰서 노트가 순간이동했다 → 이제는 반주를 따라간다
-##   화면 시계는 실제 흐른 시간만큼 매끄럽게 가고, 반주 위치와의 작은 들쭉날쭉(오디오 버퍼 단위)은 천천히 흡수
-##   반주가 멈췄다 나오는 등 1초 넘게 어긋날 때만 다시 맞춘다
+##   화면·판정 시계(_mix_clock)는 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 속도를 최대 6%만 바꿔 천천히 따라간다
+##   → 노트는 정해진 시각에 정해진 자리를 지나가며 절대 순간이동하지 않는다 (연타로 소리가 몰려도, 웹에서 반주 위치가 들쭉날쭉해도)
+##   반주가 0.3초 넘게 어긋나면 노트가 아니라 반주를 시계 쪽으로 옮기고, 2초 넘게(앱 멈춤 등) 어긋날 때만 시계를 바로 맞춘다
+##   (예전: 0.25초 넘게 어긋나면 시계를 반주 위치로 바로 옮겨서 노트가 순간이동했음)
 func _sync_music(_delta: float) -> void:
     if _music == null or t0 < 0.0:
         return
     var now_us := Time.get_ticks_usec()
     var real_dt := 0.0 if _real_prev < 0 else (now_us - _real_prev) / 1000000.0
     _real_prev = now_us
+    var lat_now := AudioServer.get_output_latency()
+    _lat = lat_now if _lat < 0.0 else lerpf(_lat, lat_now, minf(real_dt * 0.5, 1.0))
     var t := song_time()
     var loop_len := 100000.0                    # 곡은 반복하지 않음 (한 바퀴 = 곡 전체)
     var song_len := float(Chart.song_data(song_id).length)
@@ -1014,23 +1020,32 @@ func _sync_music(_delta: float) -> void:
             _mix_clock = -999.0
         return
     if not _music.playing:
-        _start_music(t, loop_len)
+        if _mix_clock > -900.0 and absf(_mix_clock + real_dt - t) < CLOCK_SNAP:
+            _mix_clock += real_dt               # 반주가 끊겼다 → 시계는 그대로 가고 반주만 그 자리에서 다시
+            _start_music(_mix_clock, loop_len)
+        else:
+            _start_music(t, loop_len)
         return
     var pos := _music.get_playback_position()
     if pos < _last_pos - loop_len * 0.5:
         _loops += 1                         # 한 바퀴 돌았음
     _last_pos = pos
     var at := (_loop_base + _loops) * loop_len + pos + AudioServer.get_time_since_last_mix()
-    if absf(at - t) > 1.0:                  # 반주가 크게 어긋남(멈춤 등) → 다시 맞춤
+    if absf(at - t) > CLOCK_SNAP and absf(_mix_clock - t) > CLOCK_SNAP:   # 서버 시계와 아주 크게 어긋남(앱 멈춤 등) → 반주·시계를 다시 맞춤
         _music.stop()
         _start_music(t, loop_len)
         return
+    # 시계는 실제 흐른 시간만큼 간다. 반주 위치와의 차이는 속도를 살짝(최대 ±CLOCK_SLEW) 바꿔 천천히 따라감
+    #   (반주 위치는 웹 등에서 덩어리로 갱신돼 들쭉날쭉 → 그대로 쓰면 노트가 순간이동. 연타로 소리가 몰려 반주가 잠깐 밀려도 마찬가지)
     _mix_clock += real_dt
     var err := at - _mix_clock
-    if absf(err) > 0.25:
-        _mix_clock = at
+    if absf(err) > CLOCK_SNAP:
+        _mix_clock = at                     # 앱이 멈췄다 돌아오는 등 아주 크게 어긋날 때만
+    elif absf(err) > MUSIC_RESEEK:
+        _music.seek(maxf(_mix_clock - (_loop_base + _loops) * loop_len, 0.0))   # 반주를 시계에 맞춤 (노트는 그대로)
+        _last_pos = _music.get_playback_position()
     else:
-        _mix_clock += err * minf(real_dt * 1.2, 1.0)
+        _mix_clock += clampf(err * 2.0 * real_dt, -CLOCK_SLEW * real_dt, CLOCK_SLEW * real_dt)
 
 
 func _start_music(t: float, loop_len: float) -> void:
