@@ -4,7 +4,7 @@ extends RefCounted
 ##   press(side) 로 왼쪽(0)·오른쪽(1) 버튼, step(dt) 로 시간. 끝나면 done = true, ok = 성공 여부, why = 실패 이유
 ##   보기: progress() 0~1 (바를 들어 올린 정도), tilt() -1~1 (+ = 오른쪽이 높음), mood() -1(위험)~1(잘함)
 
-const DUR := [18.0, 22.0, 9.0]            ## 제한 시간 (초)
+const DUR := [18.0, 22.0, 8.0]            ## 제한 시간 (초)
 
 var kind := 0
 var d := 0.0
@@ -20,9 +20,11 @@ var rng := RandomNumberGenerator.new()
 var events: Array = []
 var ev_seq := 0
 
-# ---- 스쿼트: 양쪽 표식 (go = 눌러! / no = 누르지 마!)
-var sq_need := 5
-var sq_prog := [0.0, 0.0]
+# ---- 스쿼트: 양쪽 표식 (go = 눌러! / no = 누르지 마!) — 진행은 양쪽 합산 하나
+##   go 를 누르거나 no 를 참고 넘기면 한 칸 올라감. go 를 놓치면 한 칸 내려감. no 를 누르면 한 칸 내려가고 그쪽으로 바가 기욺
+var sq_need := 10                          ## 올라가야 할 칸 수 (양쪽 합)
+var sq_total := 0.0
+var sq_prog := [0.0, 0.0]                  ## 보기용 (둘 다 sq_total)
 var sq_imp := [0.0, 0.0]                   ## 잘못 눌러서 내려간 양 (서서히 회복)
 var sq_card: Array = [{}, {}]              ## side -> {type: "go"|"no", t0, life} (빈 것 = 표식 없음)
 var _sq_next := 0.8
@@ -50,13 +52,14 @@ func setup(k: int, difficulty: float, seed_v: int) -> void:
 	kind = k
 	d = clampf(difficulty, 0.0, 1.0)
 	rng.seed = seed_v
-	sq_need = 4 + int(round(d * 3.0))
+	sq_need = 8 + int(round(d * 8.0))
 	bp_speed = lerpf(210.0, 520.0, d)
 	bp_ok_w = lerpf(40.0, 10.0, d)
 	bp_ang = [rng.randf() * 360.0, rng.randf() * 360.0]
 	bp_zone = [_new_zone(bp_ang[0]), _new_zone(bp_ang[1])]
-	dl_fill = lerpf(0.034, 0.0165, d)
-	dl_decay = lerpf(0.05, 0.18, d)
+	# 필요한 연타 속도(번갈아, 초당): 기본 무게 약 7.5번 · +75 약 12번 · +150 약 20번
+	dl_fill = lerpf(0.03, 0.0165, d)
+	dl_decay = lerpf(0.10, 0.20, d)
 
 
 func duration() -> float:
@@ -126,38 +129,49 @@ func _sq_step(dt: float) -> void:
 		var c: Dictionary = sq_card[s]
 		if not c.is_empty() and t - float(c.t0) > float(c.life):
 			if String(c.type) == "go":
-				_ev(s, "late")                 # 놓침 (벌은 없음, 시간만 감)
+				sq_total = maxf(sq_total - 1.0 / sq_need, 0.0)     # '올려!' 를 놓침 → 한 칸 내려감 (가만히 있으면 못 들게)
+				sq_prog = [sq_total, sq_total]
+				_ev(s, "late")
+			else:
+				_sq_up()                       # '참아!' 를 참고 넘김 → 올라감
+				_ev(s, "pass")
 			sq_card[s] = {}
 	_sq_next -= dt
 	if _sq_next <= 0.0:
 		_sq_next = lerpf(0.85, 0.45, d) * rng.randf_range(0.8, 1.25)
-		var sides: Array = [rng.randi_range(0, 1)]
+		# 양쪽이 고르게: 표식이 덜 나온 쪽에 먼저
+		var sides: Array = [0 if _sq_count[0] < _sq_count[1] else (1 if _sq_count[1] < _sq_count[0] else rng.randi_range(0, 1))]
 		if rng.randf() < 0.3 + 0.2 * d:
 			sides = [0, 1]
 		for s in sides:
 			if not (sq_card[s] as Dictionary).is_empty():
 				continue
-			if float(sq_prog[s]) >= 1.0:
-				# 다 든 쪽에는 '누르지 마'만 (함정)
-				if rng.randf() < 0.5:
-					sq_card[s] = {"type": "no", "t0": t, "life": lerpf(1.0, 0.5, d)}
-				continue
 			var no := rng.randf() < lerpf(0.25, 0.5, d)
-			sq_card[s] = {"type": "no" if no else "go", "t0": t, "life": lerpf(1.1, 0.42, d) * rng.randf_range(0.9, 1.1)}
+			sq_card[s] = {"type": "no" if no else "go", "t0": t, "life": lerpf(1.1, 0.34, d) * rng.randf_range(0.9, 1.1)}
+			_sq_count[s] += 1
 	if absf(sq_tilt_raw()) >= 1.0:
 		_finish(false, "바가 기울어 무너졌어요")
-	elif float(sq_prog[0]) >= 1.0 and float(sq_prog[1]) >= 1.0:
+	elif sq_total >= 1.0 - 0.0001:
 		_finish(true)
+
+
+var _sq_count := [0, 0]                    ## 쪽마다 나온 표식 수 (고르게)
+
+
+func _sq_up() -> void:
+	sq_total = minf(sq_total + 1.0 / sq_need, 1.0)
+	sq_prog = [sq_total, sq_total]
 
 
 func _sq_press(s: int) -> void:
 	var c: Dictionary = sq_card[s]
 	if not c.is_empty() and String(c.type) == "go":
-		sq_prog[s] = minf(float(sq_prog[s]) + 1.0 / sq_need, 1.0)
+		_sq_up()
 		sq_card[s] = {}
 		_ev(s, "good")
 	elif not c.is_empty():
-		sq_prog[s] = maxf(float(sq_prog[s]) - 1.0 / sq_need, 0.0)
+		sq_total = maxf(sq_total - 1.0 / sq_need, 0.0)
+		sq_prog = [sq_total, sq_total]
 		sq_imp[s] = float(sq_imp[s]) + 0.38
 		sq_card[s] = {}
 		_ev(s, "bad")
@@ -168,7 +182,7 @@ func _sq_press(s: int) -> void:
 
 ## 잘못 누른 쪽이 내려가 바가 기욺 (+ = 오른쪽이 높음). ±1 이면 무너짐
 func sq_tilt_raw() -> float:
-	return (float(sq_imp[0]) - float(sq_imp[1])) + (float(sq_prog[1]) - float(sq_prog[0])) * 0.25
+	return float(sq_imp[0]) - float(sq_imp[1])
 
 
 # ================================================================ 벤치프레스
@@ -185,9 +199,9 @@ func _bp_step(dt: float) -> void:
 			bp_zone[bp_active] = _new_zone(float(bp_ang[bp_active]))
 			bp_active = 1 - bp_active
 			bp_last[bp_active] = ""
-	for s in 2:
-		if not (bp_hold > 0.0 and s == bp_active):
-			bp_ang[s] = fposmod(float(bp_ang[s]) + bp_speed * dt, 360.0)
+	# 바늘은 지금 누를 쪽만 돈다 (다른 쪽은 멈춤 — 누를 차례가 아닌 게 한눈에)
+	if bp_hold <= 0.0:
+		bp_ang[bp_active] = fposmod(float(bp_ang[bp_active]) + bp_speed * dt, 360.0)
 	if absf(bp_tilt_raw()) > 0.6:
 		_finish(false, "바가 한쪽으로 기울었어요")
 	elif float(bp_prog[0]) >= 1.0 and float(bp_prog[1]) >= 1.0:
@@ -250,13 +264,18 @@ func _dl_step(dt: float) -> void:
 		_finish(true)
 
 
+var _dl_last := -1                         ## 마지막으로 힘이 들어간 쪽
+
+
 func _dl_press(s: int) -> void:
 	(dl_taps[s] as Array).append(t)
 	var n0: int = dl_taps[0].size()
 	var n1: int = dl_taps[1].size()
-	if absi(n0 - n1) > 2:
-		_ev(s, "unbalanced")                # 한쪽만 누름 → 힘이 안 들어감
+	# 반드시 왼쪽·오른쪽 번갈아: 같은 쪽을 연달아 누르면 힘이 안 들어감
+	if absi(n0 - n1) > 2 or s == _dl_last:
+		_ev(s, "unbalanced")
 		return
+	_dl_last = s
 	dl_gauge = minf(dl_gauge + dl_fill, 1.0)
 	_ev(s, "tap")
 	if dl_gauge >= 1.0:

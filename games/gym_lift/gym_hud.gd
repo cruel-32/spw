@@ -197,9 +197,9 @@ func _process(delta: float) -> void:
 		"count":
 			var n := ceili(float(game.go_t) - now)
 			c = str(n) if n > 0 else "시작!"
-			sub = ["양쪽 표식: 초록 ↑ 이면 그쪽 버튼을 빨리! 빨강 ✕ 이면 누르면 안 돼요",
-				"바늘이 색칠된 곳(가운데일수록 좋음)에 올 때 그쪽 버튼! 왼쪽·오른쪽 번갈아",
-				"신호 뒤에 양쪽 버튼을 번갈아 연타! 미리 누르면 부정 출발, 한쪽만 누르면 힘이 안 들어가요"][l]
+			sub = ["초록 ↑ 이면 그쪽 버튼을 빨리! 빨강 ✕ 이면 참기 — 둘 다 한 칸씩 올라가요",
+				"바늘이 도는 쪽만! 색칠된 곳(가운데일수록 좋음)에 올 때 그쪽 버튼, 왼쪽·오른쪽 번갈아",
+				"신호 뒤에 왼쪽·오른쪽 번갈아 연타! 같은 쪽 연달아는 무효, 미리 누르면 부정 출발"][l]
 			if l == 2 and lg and lg.dl_false:
 				sub = "부정 출발! 게이지가 깎였어요"
 		"lift":
@@ -301,7 +301,7 @@ func _side_x(scr: Vector2, s: int) -> float:
 	return scr.x * (0.27 if s == 0 else 0.73)
 
 
-## 스쿼트: 양쪽 표식 카드 + 쪽마다 진행 막대
+## 스쿼트: 양쪽 표식 카드 + 가운데 진행 막대 하나 (양쪽 합산)
 func _draw_squat(lg, scr: Vector2) -> void:
 	for s in 2:
 		var cx := _side_x(scr, s)
@@ -329,15 +329,22 @@ func _draw_squat(lg, scr: Vector2) -> void:
 		# 최근 판정 반짝임
 		for e in lg.events:
 			if int(e[0]) == s and float(lg.t) - float(e[2]) < 0.3:
-				var col := Color(0.4, 1.0, 0.5, 0.5) if String(e[1]) == "good" else Color(1.0, 0.3, 0.3, 0.5)
+				var col := Color(0.4, 1.0, 0.5, 0.5) if String(e[1]) == "good" or String(e[1]) == "pass" else Color(1.0, 0.3, 0.3, 0.5)
 				_ov.draw_rect(box.grow(10), col, false, 8.0)
-		# 진행 막대 (세로)
-		var bx := cx + (110.0 if s == 1 else -130.0)
-		var h := 190.0
-		_ov.draw_rect(Rect2(bx, cy - 95, 20, h), Color(0, 0, 0, 0.45))
-		var pk := float(lg.sq_prog[s])
-		_ov.draw_rect(Rect2(bx, cy + 95 - h * pk, 20, h * pk), Color(1.0, 0.8, 0.3))
+			if String(e[1]) == "pass" and int(e[0]) == s and float(lg.t) - float(e[2]) < 0.5:
+				_ov.draw_string(_font, Vector2(cx - 80, cy + 10), "잘 참았어!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.5, 1.0, 0.6))
 		_ov.draw_string(_font, Vector2(cx - 80, cy - 110), ["왼쪽 (A·←)", "오른쪽 (D·→)"][s], HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color(1, 1, 1, 0.9))
+	# 진행 막대 하나 (위 가운데, 가로 — 인형을 가리지 않게): '올려!' 를 누르거나 '참아!' 를 참고 넘기면 한 칸씩
+	var bw := 420.0
+	var by := 112.0                         # 위 제목·시간 막대 밑 (아래 가운데는 바 기울기 표시)
+	var bx := (scr.x - bw) * 0.5
+	_ov.draw_rect(Rect2(bx, by, bw, 26), Color(0, 0, 0, 0.55))
+	var pk := float(lg.sq_total)
+	_ov.draw_rect(Rect2(bx, by, bw * pk, 26), Color(1.0, 0.8, 0.3))
+	for k in range(1, int(lg.sq_need)):
+		var xx := bx + bw * float(k) / float(lg.sq_need)
+		_ov.draw_line(Vector2(xx, by), Vector2(xx, by + 26), Color(0, 0, 0, 0.35), 2.0)
+	_ov.draw_string(_font, Vector2(scr.x * 0.5 - 150, by - 8), "들어 올리기 %d / %d" % [roundi(pk * float(lg.sq_need)), int(lg.sq_need)], HORIZONTAL_ALIGNMENT_CENTER, 300, 22, Color(1, 1, 1))
 
 
 ## 벤치프레스: 원형 게이지 둘 (색칠된 영역: 바깥 노랑·안 주황·가운데 빨강), 바늘, 지금 누를 쪽 강조
@@ -346,18 +353,27 @@ func _draw_bench(lg, scr: Vector2) -> void:
 		var c := Vector2(_side_x(scr, s), scr.y * 0.45)
 		var r := 95.0
 		var active: bool = lg.bp_active == s and lg.bp_hold <= 0.0
-		_ov.draw_circle(c, r + 14, Color(0, 0, 0, 0.45))
-		_ov.draw_arc(c, r, 0, TAU, 64, Color(1, 1, 1, 0.25), 18.0)
-		var zc := deg_to_rad(float(lg.bp_zone[s]) - 90.0)
-		var w := deg_to_rad(float(lg.bp_ok_w))
-		_ov.draw_arc(c, r, zc - w, zc + w, 32, Color(1.0, 0.85, 0.25), 18.0)
-		_ov.draw_arc(c, r, zc - w * 0.55, zc + w * 0.55, 24, Color(1.0, 0.55, 0.2), 18.0)
-		_ov.draw_arc(c, r, zc - w * 0.2, zc + w * 0.2, 12, Color(1.0, 0.2, 0.25), 18.0)
-		var na := deg_to_rad(float(lg.bp_ang[s]) - 90.0)
-		var tip := c + Vector2(cos(na), sin(na)) * (r + 10)
-		_ov.draw_line(c, tip, Color(0, 0, 0, 0.7), 8.0)
-		_ov.draw_line(c, tip, Color(1, 1, 1) if active else Color(1, 1, 1, 0.45), 4.0)
-		_ov.draw_circle(c, 9, Color(1, 1, 1))
+		var full: bool = float(lg.bp_prog[s]) >= 1.0
+		var judging: bool = lg.bp_active == s and lg.bp_hold > 0.0       # 방금 누른 쪽 (판정 보여 주는 중)
+		# 지금 누를 쪽만 또렷하게. 차례가 아닌 쪽·다 든 쪽은 흐리게 + 바늘 멈춤 (헷갈리지 않게)
+		var a: float = 1.0 if active or judging else 0.22
+		_ov.draw_circle(c, r + 14, Color(0, 0, 0, 0.45 if active else 0.6))
+		_ov.draw_arc(c, r, 0, TAU, 64, Color(1, 1, 1, 0.25 * a), 18.0)
+		if not full:
+			var zc := deg_to_rad(float(lg.bp_zone[s]) - 90.0)
+			var w := deg_to_rad(float(lg.bp_ok_w))
+			_ov.draw_arc(c, r, zc - w, zc + w, 32, Color(1.0, 0.85, 0.25, a), 18.0)
+			_ov.draw_arc(c, r, zc - w * 0.55, zc + w * 0.55, 24, Color(1.0, 0.55, 0.2, a), 18.0)
+			_ov.draw_arc(c, r, zc - w * 0.2, zc + w * 0.2, 12, Color(1.0, 0.2, 0.25, a), 18.0)
+			var na := deg_to_rad(float(lg.bp_ang[s]) - 90.0)
+			var tip := c + Vector2(cos(na), sin(na)) * (r + 10)
+			_ov.draw_line(c, tip, Color(0, 0, 0, 0.7 * a), 8.0)
+			_ov.draw_line(c, tip, Color(1, 1, 1, a), 4.0)
+			_ov.draw_circle(c, 9, Color(1, 1, 1, maxf(a, 0.4)))
+		if full:
+			_ov.draw_string(_font, c + Vector2(-80, 14), "완료 ✓", HORIZONTAL_ALIGNMENT_CENTER, 160, 36, Color(0.55, 1.0, 0.6))
+		elif not active and not judging:
+			_ov.draw_string(_font, c + Vector2(-80, r + 56), "기다려", HORIZONTAL_ALIGNMENT_CENTER, 160, 26, Color(1, 1, 1, 0.5))
 		if active:
 			_ov.draw_arc(c, r + 22, 0, TAU, 64, Color(0.4, 0.9, 1.0, 0.6 + 0.3 * sin(float(lg.t) * 10.0)), 5.0)
 			_ov.draw_string(_font, c + Vector2(-80, r + 56), "지금!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.5, 0.95, 1.0))
@@ -399,6 +415,6 @@ func _draw_dead(lg, scr: Vector2) -> void:
 		if String(e[1]) == "unbalanced" and float(lg.t) - float(e[2]) < 0.4:
 			unb = true
 	if unb:
-		_ov.draw_string(_font, Vector2(scr.x * 0.5 - 200, scr.y * 0.3), "양손을 고르게!", HORIZONTAL_ALIGNMENT_CENTER, 400, 34, Color(1.0, 0.45, 0.4))
+		_ov.draw_string(_font, Vector2(scr.x * 0.5 - 200, scr.y * 0.3), "왼쪽·오른쪽 번갈아!", HORIZONTAL_ALIGNMENT_CENTER, 400, 34, Color(1.0, 0.45, 0.4))
 	elif lg.started and not lg.done:
 		_ov.draw_string(_font, Vector2(scr.x * 0.5 - 200, scr.y * 0.3), "연타!! 연타!!", HORIZONTAL_ALIGNMENT_CENTER, 400, 30, Color(1.0, 0.9, 0.35))
