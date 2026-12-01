@@ -6,7 +6,7 @@ const UI := preload("res://scripts/ui/ui_kit.gd")
 const TITLE := preload("res://scripts/ui/title_screen.gd")
 const LOBBY := preload("res://scripts/ui/lobby_screen.gd")
 const ROOM := preload("res://scripts/ui/room_screen.gd")
-const MANOR_LOBBY := preload("res://scripts/ui/manor_lobby.gd")
+const MANOR_LOBBY_PATH := "res://scripts/ui/manor_lobby.gd"      ## 깜깜 저택 대기룸 (꺼져 있으면 안 불러옴 — 빌드에서 빠짐)
 const GAME_SCENE := "res://scenes/match.tscn"
 const LoadingOverlay := preload("res://scripts/ui/loading_overlay.gd")
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
@@ -104,7 +104,8 @@ func show_screen(screen: String) -> void:
         "lobby":
             s = LOBBY.new()
         "room":
-            s = MANOR_LOBBY.new() if String(Net.room.get("kind", "")) == "manor" else ROOM.new()
+            var manor := GameRegistry.MANOR_ENABLED and String(Net.room.get("kind", "")) == "manor"
+            s = load(MANOR_LOBBY_PATH).new() if manor else ROOM.new()
     s.set("app", self)
     s.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     add_child(s)

@@ -116,7 +116,9 @@ var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
+var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
+var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (물총 대작전)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
 var _ghost_node: Node3D
@@ -1004,7 +1006,7 @@ func _update_aim_camera(delta: float) -> void:
         return
     _aim_k = move_toward(_aim_k, 1.0 if aiming and aim_enabled and not spectating else 0.0, delta * 7.0)
     var e := _aim_k * _aim_k * (3.0 - 2.0 * _aim_k)
-    camera.fov = lerpf(70.0, 54.0, e)
+    camera.fov = lerpf(70.0, aim_fov, e)
     _aim_h = 0.6 * e
     _aim_v = 0.12 * e
 
@@ -1915,6 +1917,16 @@ func _animate(delta: float) -> void:
         lean = -0.1
         head_x = 0.25
         k = maxf(k, clampf(delta * 12.0, 0.0, 1.0))
+    elif gun_pose and not is_stunned():
+        # 물총: 두 손으로 가슴 앞에 들고 앞을 겨눔 (오른손은 손잡이, 왼손은 앞쪽을 받침)
+        ra = 1.25
+        er = 0.55
+        la = 1.5
+        el = 0.35
+        arm_spread = -0.42
+        twist = -0.12
+        bend = minf(bend, -0.04)
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
     elif aiming and push_anim <= 0.0 and not is_stunned():
         # 조준: 던질 손(오른손)을 머리 뒤로 들고, 왼손은 앞으로 뻗어 겨냥
         la = 1.45

@@ -28,7 +28,7 @@ const Teams := preload("res://scripts/core/teams.gd")
 const WordFilter := preload("res://scripts/core/word_filter.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
-const PROTOCOL_VERSION := 60
+const PROTOCOL_VERSION := 61
 const LOGIN_TIMEOUT := 6.0
 const DEFAULT_PORT := 7777
 const DEFAULT_TEAMS := 2                    # 새 방의 기본 모드: 2팀전 (0 = 개인전)
@@ -1016,6 +1016,9 @@ func c_return_to_room() -> void:
 func c_create_manor(room_name: String, max_players: int, is_private: bool) -> void:
     var id := _sender()
     if not is_server or id == 0:
+        return
+    if not GameRegistry.MANOR_ENABLED:
+        s_error.rpc_id(id, "깜깜 저택은 지금 쉬는 중이에요")
         return
     if maintenance.on:
         s_error.rpc_id(id, _maintenance_text())

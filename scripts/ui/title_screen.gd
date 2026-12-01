@@ -534,8 +534,9 @@ func _on_offline_pressed(btn: Button) -> void:
     for i in mods.size():
         menu.add_item(mods[i].display_name, i)
     # 깜깜 저택 (파티 게임 목록엔 없는 단독 판): 봇 7명과 혼자 연습
-    menu.add_separator()
-    menu.add_item("깜깜 저택 (실험 중 · 봇과 연습)", 1000)
+    if GameRegistry.MANOR_ENABLED:
+        menu.add_separator()
+        menu.add_item("깜깜 저택 (실험 중 · 봇과 연습)", 1000)
     menu.id_pressed.connect(func(i):
         app.start_offline_practice("dark_manor" if i == 1000 else mods[i].id))
     add_child(menu)

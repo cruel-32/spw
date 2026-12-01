@@ -80,6 +80,10 @@ func _ready() -> void:
     _tab_manor.custom_minimum_size = Vector2(170, 46)
     _tab_manor.pressed.connect(func(): _set_kind("manor"))
     tabs.add_child(_tab_manor)
+    _tab_manor.visible = GameRegistry.MANOR_ENABLED
+    _tab_party.visible = GameRegistry.MANOR_ENABLED       # 탭이 하나뿐이면 탭 줄을 안 보임
+    if not GameRegistry.MANOR_ENABLED:
+        kind = "party"
 
     # 본문 패널
     var panel := PanelContainer.new()
@@ -115,7 +119,11 @@ func _ready() -> void:
     var create := UI.cta_button("+  방 만들기")
     create.custom_minimum_size = Vector2(200, 54)
     create.add_theme_font_size_override("font_size", 23)
-    create.pressed.connect(func(): _pick.visible = true)
+    create.pressed.connect(func():
+        if GameRegistry.MANOR_ENABLED:
+            _pick.visible = true
+        else:
+            _open_dialog())
     bar.add_child(create)
 
     var scroll := ScrollContainer.new()
