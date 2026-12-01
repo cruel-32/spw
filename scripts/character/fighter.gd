@@ -129,6 +129,8 @@ var _aim_v := 0.0
 var cam_rig: Node3D                    ## 카메라 받침 (스프링 팔과 같은 자리)
 var _cam_d := 4.0                      ## 카메라가 실제로 있는 거리 (스프링 팔 길이를 부드럽게 따라감)
 const SHOULDER_X := 0.55
+var _cam_hid := false
+var _cam_r := 1.0
 var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
 var golf_swing := 0.0
 const WAIST := 0.45                    # 허리 관절 높이
@@ -866,7 +868,7 @@ func _build_camera() -> void:
     pitch_pivot.rotation.x = deg_to_rad(-12.0)
 
     spring_arm = SpringArm3D.new()
-    spring_arm.position = Vector3(0.55, 0, 0)
+    spring_arm.position = Vector3.ZERO     # 몸 가운데에서 뒤로 쏨 (어깨에서 쏘면 벽에 붙었을 때 시작점이 벽 속)
     spring_arm.spring_length = 4.0
     spring_arm.margin = 0.15
     spring_arm.collision_mask = 1          # 지형/오브젝트만 (벽·캐릭터는 통과)
@@ -1165,7 +1167,7 @@ func _process(delta: float) -> void:
     if camera:
         var sk := shake if Settings.get_b("shake") else 0.0     # 옵션: 화면 흔들림 끄기
         # 조준 어깨 너머 + 흔들림 (예전엔 흔들림이 조준 값을 매 화면 덮어써서 조준 중 화면이 떨렸음)
-        camera.h_offset = _aim_h + randf_range(-1.0, 1.0) * sk * 0.15
+        camera.h_offset = _aim_h * _cam_r + randf_range(-1.0, 1.0) * sk * 0.15
         camera.v_offset = _aim_v + randf_range(-1.0, 1.0) * sk * 0.15
         _update_cam_distance(delta)
     if pitch_pivot and pitch_pivot.top_level:
@@ -1178,25 +1180,26 @@ func _process(delta: float) -> void:
 
 
 ## 카메라 거리: 벽에 막히면 빠르게 당기고(조금 늦게 따라가 휙 튀지 않게), 비면 천천히 물러남 (들락날락 깜빡임 방지)
-## 어깨 쪽(오른쪽 0.55m)이 벽 속이면 그만큼 가운데로 당김 — 벽 속에서 시작한 스프링 팔이 0 이 되며 튀던 것
+## 어깨 너머로 비켜 선 정도(오른쪽 0.55m)는 거리에 비례 — 카메라가 가까워져도 캐릭터가 화면 옆으로 확 밀려나지 않음
+## 아주 가까워지면 내 캐릭터를 숨김 (몸 속이 보이거나 화면을 가리지 않게)
 func _update_cam_distance(delta: float) -> void:
     if spring_arm == null or cam_rig == null:
         return
-    var want_x := SHOULDER_X
-    if is_human and is_inside_tree():
-        var from := pitch_pivot.global_position
-        var to := pitch_pivot.global_transform * Vector3(SHOULDER_X + 0.25, 0, 0)
-        var q := PhysicsRayQueryParameters3D.create(from, to, 1)
-        q.exclude = [get_rid()]
-        var hit := get_world_3d().direct_space_state.intersect_ray(q)
-        if hit:
-            want_x = maxf(from.distance_to(hit.position) - 0.3, 0.0)
-    spring_arm.position.x = move_toward(spring_arm.position.x, want_x, delta * 3.0) if want_x > spring_arm.position.x else want_x
-    cam_rig.position = spring_arm.position
+    var full := maxf(spring_arm.spring_length, 0.01)
     var target := spring_arm.get_hit_length()
-    var rate := 22.0 if target < _cam_d else 3.0
+    var rate := 18.0 if target < _cam_d else 3.0
     _cam_d = lerpf(_cam_d, target, 1.0 - exp(-rate * delta))
+    var r := clampf(_cam_d / full, 0.0, 1.0)
+    _cam_r = r
+    cam_rig.position = Vector3(SHOULDER_X * r, 0, 0)
     camera.position = Vector3(0, 0, _cam_d)
+    var hide := is_human and _cam_d < 0.75 and not dead and not (pitch_pivot and pitch_pivot.top_level)
+    if visual and hide and visual.visible:
+        visual.visible = false
+        _cam_hid = true
+    elif visual and not hide and _cam_hid:
+        visual.visible = true                   # 카메라 때문에 숨긴 것만 되돌림 (게임이 숨긴 건 그대로)
+        _cam_hid = false
 
 
 ## 관전: 내 카메라가 다른 캐릭터를 따라가게 한다. null 이나 자기 자신이면 내 캐릭터로 돌아옴

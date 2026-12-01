@@ -5,7 +5,7 @@ extends "res://scripts/core/game_module.gd"
 
 func _init() -> void:
 	id = "dark_manor"
-	display_name = "깜깜 저택"
+	display_name = "깜깜 저택 (실험 중)"
 	description = "저녁이 되면 불이 꺼지는 저택. 그중 몇 명은 꼬마 좀비! 저녁마다 가구를 뒤져 간식을 찾아 먹고, 낮엔 투표로 수상한 사람을 처형해요"
 	min_players = 6
 	max_players = 12

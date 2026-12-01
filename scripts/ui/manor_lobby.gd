@@ -463,7 +463,7 @@ func _refresh_ui(r: Dictionary) -> void:
 	var need := int(r.get("min", Net.MANOR_MIN))
 	var n := ms.size()
 	var z := int(ZOMBIES.get(clampi(n, 6, 12), 1))
-	_board.text = "지금 %d명 (최대 %d명)\n%s\n이번 판 꼬마 좀비: %d명\n\n· 저녁마다 가구를 뒤져 간식 먹기\n· 낮엔 회의하고 투표로 처형\n· 탈락하면 관전만" % [
+	_board.text = "※ 실험 중 · 미완성 게임\n지금 %d명 (최대 %d명)\n%s\n이번 판 꼬마 좀비: %d명\n\n· 저녁마다 가구를 뒤져 간식 먹기\n· 낮엔 회의하고 투표로 처형\n· 탈락하면 관전만" % [
 			n, int(r.get("max", 10)), ("%d명 더 오면 시작할 수 있어요" % (need - n)) if n < need else "시작할 수 있는 인원이에요!", z]
 	var reason: String = Net.start_block_reason(r)
 	if n < need:

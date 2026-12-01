@@ -30,6 +30,7 @@ var _tab_party: Button
 var _tab_manor: Button
 var _code_btn: Button
 var _pick: Control                   ## 방 만들기 1단계: 어떤 방인지 고르기
+var _exp_note: Label                 ## 깜깜 저택 탭: 실험 중(미완성) 안내
 var _practice_btn: Button             ## 깜깜 저택 탭: 봇과 혼자 연습
 var _mdialog: Control                ## 깜깜 저택 방 만들기
 var _m_name: LineEdit
@@ -75,7 +76,7 @@ func _ready() -> void:
     _tab_party.custom_minimum_size = Vector2(170, 46)
     _tab_party.pressed.connect(func(): _set_kind("party"))
     tabs.add_child(_tab_party)
-    _tab_manor = UI.pill_button("깜깜 저택", Color(0.24, 0.16, 0.36))
+    _tab_manor = UI.pill_button("깜깜 저택 (실험 중)", Color(0.24, 0.16, 0.36))
     _tab_manor.custom_minimum_size = Vector2(170, 46)
     _tab_manor.pressed.connect(func(): _set_kind("manor"))
     tabs.add_child(_tab_manor)
@@ -90,6 +91,9 @@ func _ready() -> void:
 
     var bar := UI.hbox(10)
     v.add_child(bar)
+    _exp_note = UI.label("실험 중인 게임이에요 — 아직 미완성이라 규칙·밸런스가 바뀌고 버그가 있을 수 있어요", 17, Color(1.0, 0.78, 0.45))
+    _exp_note.visible = false
+    v.add_child(_exp_note)
     _count_label = UI.heading("방 목록", 30)
     bar.add_child(_count_label)
     bar.add_child(UI.spacer())
@@ -195,6 +199,7 @@ func _set_kind(k: String) -> void:
     _count_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55) if manor else UI.TEXT)
     _code_btn.visible = manor
     _practice_btn.visible = manor
+    _exp_note.visible = manor
     _tab_party.modulate = Color(1, 1, 1, 1.0 if not manor else 0.55)
     _tab_manor.modulate = Color(1, 1, 1, 1.0 if manor else 0.55)
     for c in _empty.get_children():
@@ -524,7 +529,7 @@ func _build_pick() -> void:
     row.add_child(_kind_card("파티 게임", "돌피하기·꽈당 레이스·골프…\n여러 라운드로 즐기는 미니게임\n2~12명 · 봇 채우기 · 팀전", UI.CREAM, UI.INK, func():
         _pick.visible = false
         _open_dialog()))
-    row.add_child(_kind_card("깜깜 저택", "밤이 되면 모두 유령 잠옷!\n숨은 꼬마 좀비를 찾아내는 마피아 게임\n6~12명 · 한 판 20~30분", Color(0.15, 0.12, 0.26), Color(1.0, 0.85, 0.5), func():
+    row.add_child(_kind_card("깜깜 저택", "밤이 되면 모두 유령 잠옷!\n숨은 꼬마 좀비를 찾아내는 마피아 게임\n6~12명 · 한 판 20~30분\n※ 실험 중 · 미완성 게임", Color(0.15, 0.12, 0.26), Color(1.0, 0.85, 0.5), func():
         _pick.visible = false
         _open_manor_dialog()))
     var cancel := UI.plain_button("취소")

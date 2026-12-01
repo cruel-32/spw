@@ -49,6 +49,7 @@ var _vote_grid: GridContainer
 var _vote_btns := {}                ## slot -> Button (-1 = 기권)
 var _vote_note: Label
 var _sel_box: StyleBox = UI.box(UI.YELLOW, 14, 10, UI.INK, 3, 0)
+var _exp: Label                     ## '실험 중 · 미완성' 표시 (위 가운데 시간 아래)
 var _ov: Control                    ## 하트·조준점을 그리는 맨 위 층 (밤 가장자리 어둠보다 위)
 
 
@@ -73,6 +74,9 @@ void fragment() {
 	_vignette.material = mat
 	add_child(_vignette)
 
+	_exp = UI.label("실험 중 · 미완성 게임", 14, Color(1.0, 0.8, 0.5))
+	UI.outline(_exp, 5)
+	add_child(_exp)
 	_top = UI.heading("", 26, UI.CREAM)
 	_top.add_theme_stylebox_override("normal", UI.box(UI.INK, 22, 22, UI.INK, 0, 4))
 	_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -343,6 +347,8 @@ func _process(delta: float) -> void:
 	_top.add_theme_stylebox_override("normal", UI.box(col, 22, 22, UI.INK, 0, 4))
 	_top.reset_size()
 	_top.position = Vector2((scr.x - _top.size.x) * 0.5, 16)
+	_exp.reset_size()
+	_exp.position = Vector2((scr.x - _exp.size.x) * 0.5, 16 + _top.size.y + 2)
 	# 남은 10초: 똑딱
 	if p in ["evening", "vote", "revote"] and secs <= 10 and secs != _last_tick and left > 0.0:
 		_last_tick = secs
