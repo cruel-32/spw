@@ -26,10 +26,12 @@ const SESSION_DAYS = 7;
 const COOKIE = "spw_admin";
 const KINDS = ["banner", "notice", "patch", "popup"];
 const PLATFORMS = ["pc", "android", "ios", "web"];
-const MAX_BODY = 64 * 1024;
+const MAX_BODY = 256 * 1024;
 const REPORT_KEEP_DAYS = 30;            // 신고(채팅 기록 포함) 보관 기간 — 개인정보처리방침과 같아야 함
 const REPORT_REASONS = ["abuse", "spam", "nickname", "cheat", "other"];
 const SANCTION_KINDS = ["mute", "ban"];
+const ACTIVITY_KEEP_DAYS = 30;          // 접속·플레이 기록 보관 기간 — 개인정보처리방침과 같아야 함
+const ACTIVITY_KINDS = ["login", "logout", "room_create", "room_join", "room_leave", "game_start", "game_end", "game_quit"];
 
 // ---------------------------------------------------------------- DB
 export function openDb(file) {
@@ -100,6 +102,20 @@ export function openDb(file) {
             added_by TEXT NOT NULL,
             added_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS activity (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            account TEXT NOT NULL DEFAULT '',
+            device TEXT NOT NULL DEFAULT '',
+            nick TEXT NOT NULL DEFAULT '',
+            room TEXT NOT NULL DEFAULT '',
+            game TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX IF NOT EXISTS activity_account ON activity (account, at);
+        CREATE INDEX IF NOT EXISTS activity_device ON activity (device, at);
+        CREATE INDEX IF NOT EXISTS activity_at ON activity (at);
         CREATE TABLE IF NOT EXISTS audit (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             at TEXT NOT NULL,
@@ -192,10 +208,70 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
         }));
     }
 
-    // 신고는 30일이 지나면 채팅 기록과 함께 지운다
+    // 신고(채팅 기록 포함)와 접속·플레이 기록은 30일이 지나면 지운다
     function purgeOld(now = Date.now()) {
         const cut = new Date(now - REPORT_KEEP_DAYS * 864e5).toISOString();
-        return Number(db.prepare("DELETE FROM reports WHERE created_at < ?").run(cut).changes);
+        const n = Number(db.prepare("DELETE FROM reports WHERE created_at < ?").run(cut).changes);
+        db.prepare("DELETE FROM activity WHERE at < ?").run(new Date(now - ACTIVITY_KEEP_DAYS * 864e5).toISOString());
+        return n;
+    }
+
+    // ---- 접속·플레이 기록: 사람 = 계정 번호(있으면) 아니면 기기 ID. key = "a:계정" / "d:기기"
+    const userKey = "CASE WHEN account != '' THEN 'a:' || account ELSE 'd:' || device END";
+
+    function addActivity(events) {
+        const ins = db.prepare("INSERT INTO activity (at, kind, account, device, nick, room, game, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        let n = 0;
+        const oldest = Date.now() - ACTIVITY_KEEP_DAYS * 864e5;
+        for (const e of events.slice(0, 500)) {
+            if (!ACTIVITY_KINDS.includes(e.kind)) continue;
+            const acc = account(e.account), dev = device(e.device);
+            if (!acc && !dev) continue;
+            const t = Number(e.t) > 0 ? new Date(Number(e.t) * 1000) : new Date();
+            if (isNaN(t) || t.getTime() < oldest || t.getTime() > Date.now() + 600e3) continue;
+            const d = e.detail && typeof e.detail === "object" ? e.detail : {};
+            const detail = {};
+            for (const k of Object.keys(d).slice(0, 12)) {
+                const v = d[k];
+                if (typeof v === "number" || typeof v === "boolean") detail[str(k, 20)] = v;
+                else detail[str(k, 20)] = str(v, 80);
+            }
+            ins.run(t.toISOString(), e.kind, acc, dev, str(e.nick, 24), str(e.room, 60), str(e.game, 30), JSON.stringify(detail));
+            n++;
+        }
+        return n;
+    }
+
+    // 사람별 요약 (최근 접속 순): 마지막 닉네임, 첫·마지막 기록, 접속 수, 게임 수, 접속한 날 수, 플레이 시간
+    function activityUsers(q, limit = 300) {
+        const like = "%" + String(q || "").trim().replace(/[%_]/g, "") + "%";
+        const rows = db.prepare(`
+            SELECT ${userKey} AS user, MAX(account) AS account, MAX(device) AS device,
+                MIN(at) AS first_at, MAX(at) AS last_at,
+                SUM(kind = 'login') AS logins, SUM(kind = 'game_start') AS games, SUM(kind = 'game_end') AS finished,
+                SUM(kind = 'room_join' OR kind = 'room_create') AS rooms,
+                COUNT(DISTINCT substr(at, 1, 10)) AS days,
+                SUM(CASE WHEN kind IN ('game_end', 'game_quit') THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS play_secs,
+                SUM(CASE WHEN kind = 'logout' THEN COALESCE(json_extract(detail, '$.secs'), 0) ELSE 0 END) AS online_secs
+            FROM activity GROUP BY user
+            HAVING user IN (SELECT ${userKey} FROM activity WHERE nick LIKE ? OR account LIKE ? OR device LIKE ?)
+            ORDER BY last_at DESC LIMIT ?`).all(like, like, like, limit);
+        const lastNick = db.prepare(`SELECT nick FROM activity WHERE ${userKey} = ? AND nick != '' ORDER BY at DESC, id DESC LIMIT 1`);
+        const nicks = db.prepare(`SELECT DISTINCT nick FROM activity WHERE ${userKey} = ? AND nick != '' LIMIT 6`);
+        const online = db.prepare(`SELECT kind FROM activity WHERE ${userKey} = ? AND kind IN ('login', 'logout') ORDER BY at DESC, id DESC LIMIT 1`);
+        return rows.map((r) => ({
+            ...r, nick: lastNick.get(r.user)?.nick || "", nicks: nicks.all(r.user).map((x) => x.nick),
+            online: online.get(r.user)?.kind === "login",
+        }));
+    }
+
+    function activityOf(user, limit = 2000) {
+        const rows = db.prepare(`SELECT id, at, kind, nick, room, game, detail FROM activity WHERE ${userKey} = ? ORDER BY at DESC, id DESC LIMIT ?`).all(String(user), limit);
+        const games = db.prepare(`SELECT game, COUNT(*) AS n,
+                SUM(CASE WHEN json_extract(detail, '$.rank') = 1 THEN 1 ELSE 0 END) AS wins,
+                SUM(COALESCE(json_extract(detail, '$.secs'), 0)) AS secs
+            FROM activity WHERE ${userKey} = ? AND kind IN ('game_end', 'game_quit') GROUP BY game ORDER BY n DESC`).all(String(user));
+        return { events: rows.map((r) => ({ ...r, detail: JSON.parse(r.detail || "{}") })), games };
     }
 
     function activeSanctions() {
@@ -259,6 +335,10 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
                     sanctions: activeSanctions().map((x) => ({ device: x.device, account: x.account, kind: x.kind, until: x.until, reason: x.reason })),
                     words: db.prepare("SELECT word FROM words ORDER BY word").all().map((w) => w.word),
                 });
+            }
+            if (p === "/internal/activity" && m === "POST") {
+                const b = await readJson(req);
+                return json(res, 200, { added: addActivity(Array.isArray(b.events) ? b.events : []) });
             }
             if (p === "/internal/reports" && m === "POST") {
                 const b = await readJson(req);
@@ -458,6 +538,16 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
             return json(res, 200, { ok: true });
         }
 
+        // 접속·플레이 기록 (30일)
+        if (p === "/admin/api/activity/users" && m === "GET") {
+            return json(res, 200, { users: activityUsers(url.searchParams.get("q") || ""), keep_days: ACTIVITY_KEEP_DAYS });
+        }
+        if (p === "/admin/api/activity" && m === "GET") {
+            const user = String(url.searchParams.get("user") || "");
+            if (!/^[ad]:[A-Za-z0-9_-]{8,64}$/.test(user)) return json(res, 400, { error: "사람을 골라 주세요" });
+            return json(res, 200, activityOf(user));
+        }
+
         if (p === "/admin/api/audit" && m === "GET") {
             return json(res, 200, { audit: db.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT 100").all() });
         }
@@ -473,7 +563,7 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
             json(res, 500, { error: "서버 오류" });
         }
     };
-    app.purgeOld = () => { accounts.purge(); return purgeOld(); };
+    app.purgeOld = (now) => { accounts.purge(now); return purgeOld(now); };
     app.accounts = accounts;
     return app;
 }

@@ -88,6 +88,9 @@ var _pending_logins := {}               # peer_id -> [nick] 계정 확인이 끝
 var _sanctions: Array = []              # 관리 서버의 제재 목록 [{device, kind, until, reason}]
 var _mod_http: HTTPRequest
 var _report_queue: Array = []           # 관리 서버로 보낼 신고 (차례로 전송)
+var _act_queue: Array = []              # 관리 서버로 보낼 접속·플레이 기록 (10초마다 모아서, 관리 서버가 30일 보관)
+var _act_http: HTTPRequest
+var _act_sending := 0
 var _report_http: HTTPRequest
 var _min_client_version := "0.0.0"     # release.json 의 min_supported (서버가 시작할 때 읽음)
 ## 점검 모드 (관리 서버 /api/status 를 주기적으로 읽음). 켜지면 새 로그인·방 만들기를 막는다
@@ -245,7 +248,8 @@ func _on_peer_disconnected(id: int) -> void:
     _pending_logins.erase(id)
     if _players.has(id):
         print("[server] 퇴장 %s (%d)" % [_players[id].nick, id])
-        _leave_room(id, "")
+        _leave_room(id, "접속 끊김")
+        _track(id, "logout", {"secs": int(Time.get_unix_time_from_system() - float(_players[id].get("login_t", Time.get_unix_time_from_system())))})
         _players.erase(id)
 
 
@@ -347,6 +351,8 @@ func _leave_room(pid: int, reason: String) -> void:
     if rid == 0 or not _rooms.has(rid):
         return
     var r: Dictionary = _rooms[rid]
+    _track_game_quit(pid)
+    _track(pid, "room_leave", {"reason": reason}, rid)
     r.members.erase(pid)
     r.ready.erase(pid)
     r.returned.erase(pid)
@@ -691,6 +697,8 @@ func _finish_login(id: int, nick: String) -> void:
     _players[id] = {"nick": nick, "room": 0, "dev": dev, "account": acc_id,
             "uid": (acc_id if acc_id != "" else dev).sha256_text().left(16)}
     print("[server] 로그인 %s (%d)" % [nick, id])
+    _players[id]["login_t"] = Time.get_unix_time_from_system()
+    _track(id, "login", {"ver": String(_client_versions.get(id, ""))})
     s_login_result.rpc_id(id, true, nick)
     s_room_list.rpc_id(id, _public_rooms())
 
@@ -736,6 +744,7 @@ func c_create_room(room_name: String, max_players: int, bot_fill: bool, game_id:
             r0.team.clear()
     _players[id].room = rid
     print("[server] 방 생성 #%d '%s' [%s] by %s" % [rid, room_name, module.id, _players[id].nick])
+    _track(id, "room_create", {"gname": String(module.display_name)}, rid)
     _send_room(rid)
     _room_system_chat(rid, "방이 만들어졌습니다")
     _broadcast_room_list()
@@ -772,6 +781,7 @@ func _join_room_as(id: int, rid: int) -> void:
     r.members.append(id)
     r.ready[id] = false
     _players[id].room = rid
+    _track(id, "room_join", {}, rid)
     _send_room(rid)
     _room_system_chat(rid, "%s 님이 들어왔습니다" % _players[id].nick)
     _broadcast_room_list()
@@ -1002,6 +1012,7 @@ func c_return_to_room() -> void:
     if rid == 0:
         return
     _rooms[rid].returned[id] = true
+    _track_game_quit(id)               # 경기 도중이었으면 '도중에 나감'
     _match_player_left(rid, id)        # 경기 도중 나가면 기권
     _series_drop(_rooms[rid], id)      # 남은 라운드에서도 빠짐
     _check_all_returned(rid)
@@ -1105,6 +1116,8 @@ func _start_manor(rid: int) -> void:
     snap["teams"] = 0
     snap["dolls"] = int(OS.get_environment("SPW_MANOR_DOLLS")) if OS.get_environment("SPW_MANOR_DOLLS") != "" else 0   # 개발용 인형 (클라이언트도 같은 수를 만듦)
     print("[server] 저택 시작 #%d %d명" % [rid, players.size()])
+    for pid in players:
+        _track_game_start(pid, rid, MANOR_GAME, {"round": 1, "total": 1, "players": players.size()})
     for pid in players:
         s_game_start.rpc_id(pid, snap)
     _create_match(rid, snap)
@@ -1381,6 +1394,11 @@ func _start_admin_poll() -> void:
     timer.timeout.connect(poll)
     poll.call()
     _start_moderation_poll(base)
+    var at := Timer.new()
+    at.wait_time = 10.0
+    at.autostart = true
+    add_child(at)
+    at.timeout.connect(_flush_activity)
 
 
 func _maintenance_text() -> String:
@@ -1418,6 +1436,8 @@ func _start_round(rid: int) -> void:
     else:
         snap["teams"] = 0
     print("[server] 라운드 %d/%d #%d [%s] %d명" % [s.round, s.total, rid, s.game, players.size()])
+    for pid in players:
+        _track_game_start(pid, rid, String(s.game), {"round": int(s.round), "total": int(s.total), "players": players.size()})
     _room_system_chat(rid, "라운드 %d/%d: %s" % [s.round, s.total, module.display_name])
     for pid in players:
         s_game_start.rpc_id(pid, snap)
@@ -1434,6 +1454,20 @@ func on_match_result(rid: int, placements: Array, players: Array = [], looks: Di
     if s.is_empty() or s.phase != "playing":
         return
     Series.apply_result(s, placements, players, looks)
+    # 기록: 이번 판 순위 (사람만, 끝까지 남은 사람)
+    var n_ranks := 0
+    for p in placements:
+        n_ranks = maxi(n_ranks, int(p.get("rank", 0)))
+    for p in placements:
+        for mem in p.get("members", []):
+            var key := String(mem.get("key", ""))
+            if key.begins_with("p:"):
+                var pid := int(key.substr(2))
+                if _players.has(pid) and float(_players[pid].get("game_t", 0.0)) > 0.0:
+                    _track(pid, "game_end", {"rank": int(p.get("rank", 0)), "of": n_ranks,
+                        "secs": int(Time.get_unix_time_from_system() - float(_players[pid].game_t)), "gname": _game_name(String(_players[pid].get("game", "")))},
+                        rid, String(_players[pid].get("game", "")))
+                    _players[pid].game_t = 0.0
     if s.phase == "between":
         s.next_at = server_now() + Series.BETWEEN_SEC
     var top: Array = s.last.rows.filter(func(row): return row.rank == 1)
@@ -1576,6 +1610,73 @@ func y_report(target: int, reason: String, detail: String) -> void:
     print("[server] 신고 %s → %s (%s)" % [_players[id].nick, _players[target].nick, reason])
     _send_next_report()
     s_chat.rpc_id(id, "", "%s 님 신고가 접수됐어요. 운영자가 확인할게요 (내용은 신고한 사람에게만 보여요)" % _players[target].nick, true)
+
+
+# ---- 접속·플레이 기록 (서버 → 관리 서버 /internal/activity, 10초마다 모아서). 관리 서버가 사람별로 30일 보관
+## 누가(계정 번호·기기 ID·닉네임) 언제 무엇을(접속·종료, 방 만들기·들어가기·나가기, 게임 시작·끝·도중에 나감) 했는지
+func _track(pid: int, kind: String, detail: Dictionary = {}, rid: int = 0, game: String = "") -> void:
+    if not is_server or not _players.has(pid) or OS.get_environment("ADMIN_URL") == "":
+        return
+    var pl: Dictionary = _players[pid]
+    if rid == 0:
+        rid = int(pl.get("room", 0))
+    var room := ""
+    if rid != 0 and _rooms.has(rid):
+        room = "%s (#%d)" % [String(_rooms[rid].name), rid]
+        if game == "":
+            game = String(_rooms[rid].get("game", ""))
+    var dev := String(pl.get("dev", ""))
+    _act_queue.append({"t": Time.get_unix_time_from_system(), "kind": kind, "account": String(pl.get("account", "")),
+        "device": "" if dev.begins_with("srv") else dev, "nick": String(pl.nick), "room": room, "game": game, "detail": detail})
+    while _act_queue.size() > 5000:          # 관리 서버가 오래 꺼져 있어도 메모리가 넘치지 않게
+        _act_queue.pop_front()
+
+
+func _game_name(game_id: String) -> String:
+    var m = GameRegistry.get_or_default(game_id)
+    return String(m.display_name) if m and String(m.id) == game_id else game_id
+
+
+func _track_game_start(pid: int, rid: int, game: String, detail: Dictionary) -> void:
+    if not _players.has(pid):
+        return
+    _track_game_quit(pid)
+    _players[pid]["game_t"] = Time.get_unix_time_from_system()
+    _players[pid]["game"] = game
+    detail["gname"] = _game_name(game)
+    _track(pid, "game_start", detail, rid, game)
+
+
+## 경기 도중 나감 (방으로 돌아가기·방 나가기·접속 끊김). 끝난 경기면 아무것도 안 함
+func _track_game_quit(pid: int) -> void:
+    if not _players.has(pid) or float(_players[pid].get("game_t", 0.0)) <= 0.0:
+        return
+    var g := String(_players[pid].get("game", ""))
+    _track(pid, "game_quit", {"secs": int(Time.get_unix_time_from_system() - float(_players[pid].game_t)), "gname": _game_name(g)}, 0, g)
+    _players[pid].game_t = 0.0
+
+
+func _flush_activity() -> void:
+    var base := OS.get_environment("ADMIN_URL")
+    if base == "" or _act_queue.is_empty():
+        return
+    if _act_http == null:
+        _act_http = HTTPRequest.new()
+        _act_http.timeout = 10.0
+        add_child(_act_http)
+        _act_http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray):
+            if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+                _act_queue = _act_queue.slice(_act_sending)
+            else:
+                print("[server] 접속 기록 전송 실패 (%d/%d) — 다음에 다시 보냄" % [result, code])
+            _act_sending = 0)
+    if _act_http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED or _act_sending > 0:
+        return
+    _act_sending = mini(_act_queue.size(), 300)
+    var err := _act_http.request(base.trim_suffix("/") + "/internal/activity", ["Content-Type: application/json"],
+            HTTPClient.METHOD_POST, JSON.stringify({"events": _act_queue.slice(0, _act_sending)}))
+    if err != OK:
+        _act_sending = 0
 
 
 func _send_next_report() -> void:

@@ -199,10 +199,10 @@ func _update_slots(scr: Vector2, top: float, show: bool) -> void:
 			var tot: int = mag + int(g.res)
 			tr.texture = icon(String(g.k))
 			tr.modulate = Color.WHITE if tot > 0 else Color(1, 1, 1, 0.35)
-			l.text = "%d  %s" % [i + 1, ("%d발" % tot) if tot > 0 else "빔"]
+			l.text = "%d  %s\n%s" % [i + 1, String(WPN.get_w(String(g.k)).name), ("%d발" % tot) if tot > 0 else "빔"]
 		else:
 			tr.texture = null
-			l.text = "%d  빈 칸" % (i + 1)
+			l.text = "%d  빈 칸\n " % (i + 1)
 	_slot_box.reset_size()
 	_slot_box.position = Vector2(scr.x - _slot_box.size.x - 28, top - _slot_box.size.y)
 
