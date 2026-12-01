@@ -20,16 +20,17 @@ const Settings := preload("res://scripts/core/settings.gd")
 const BOT := preload("res://games/dark_manor/manor_bot.gd")
 
 const MAX_DAYS := 5
-const PHASE_SEC := {"role": 6.0, "evening": 270.0, "day": 90.0, "vote": 20.0}
-const PHASE_FAST := {"role": 4.0, "evening": 30.0, "day": 8.0, "vote": 5.0}
-const PHASE_NAMES := {"role": "역할 공개", "evening": "저녁", "day": "낮 · 회의", "vote": "낮 · 투표", "end": "끝"}
+const PHASE_SEC := {"role": 6.0, "evening": 270.0, "day": 90.0, "vote": 20.0, "revote": 15.0, "verdict": 5.0}
+const PHASE_FAST := {"role": 4.0, "evening": 30.0, "day": 8.0, "vote": 6.0, "revote": 5.0, "verdict": 3.0}
+const PHASE_NAMES := {"role": "역할 공개", "evening": "저녁", "day": "낮 · 회의", "vote": "낮 · 투표", "revote": "낮 · 재투표", "verdict": "낮 · 결과", "end": "끝"}
+const VOTE_PHASES := ["vote", "revote"]
 const SEARCH_SEC := 1.0              ## 가구 뒤지는 시간 (그동안 못 움직임)
 const REACH := 1.6                   ## 가구 앞·문까지 손이 닿는 거리
 const HUNGER_WARN := 30.0
 const ZOMBIES := {6: 1, 7: 1, 8: 2, 9: 2, 10: 2, 11: 2, 12: 3}
 const MOVE_SPEED := 5.0
 const DOOR_REACH := 1.9
-const LOCKED_PHASES := ["role", "day", "vote"]       ## 회의실 자리에 앉아 못 움직임
+const LOCKED_PHASES := ["role", "day", "vote", "revote", "verdict"]       ## 회의실 자리에 앉아 못 움직임
 const CHAT_RANGE_DAY := 15.0
 const CHAT_RANGE_NIGHT := 7.0
 const MANSION_Y := 40.0
@@ -49,8 +50,8 @@ const BAG := 2                       ## 회복 사탕 최대 개수 (가방 2칸
 const CANDY_RATE := 0.65             ## 저녁마다 회복 사탕 목표 수 = ceil(살아 있는 수 × 0.65) — 모자란 만큼만 가구에 숨김
 const DOWNED_SPEED := 1.2
 const AIM_ASSIST_DEG := 7.0          ## 터치: 조준점 가까이(이 각도 안) 보이는 상대 쪽으로 살짝 보정
-const BOT_COUNT := 7
-const ZOMBIE_EYE := 15.0             ## 좀비 눈: 저녁에 벽·닫힌 문 없이 보이는 상대의 이름·편 (이 거리까지)                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
+const BOT_COUNT := 7                 ## 혼자 연습: 나 + 봇 7 = 8명 (좀비 2)
+const ZOMBIE_EYE := 15.0             ## 좀비 눈: 저녁에 벽·닫힌 문 없이 보이는 상대의 이름·편 (이 거리까지)
 
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
@@ -109,6 +110,10 @@ var _proj_mesh: Mesh
 var _proj_mat: Material
 var _bots := {}                      ## (혼자 연습) slot -> 봇 머리
 var nav_ready := false
+var vote_cands: Array = []           ## 투표 후보 slot (투표 = 살아 있는 모두, 재투표 = 동점자)
+var my_vote := -2                    ## 이 PC: 고른 후보 slot, -1 = 기권, -2 = 아직
+var vote_result := {}                ## 마지막 결과 {counts: [[이름, 표]], abstain, exec, revote, cands}
+var _votes := {}                     ## (권한 쪽) slot -> 고른 slot (-1 기권)
 var _eye_t := 0.0
 var _nav_iter0 := -1
 
@@ -328,9 +333,118 @@ func _next_phase(now: float) -> void:
 				return
 			_set_phase("day", day + 1, now)
 		"day":
-			_set_phase("vote", day, now)
-		"vote":
+			var all: Array = []
+			for f in alive_fighters():
+				all.append(f.slot)
+			_begin_vote(all, "vote", now)
+		"vote", "revote":
+			_resolve_vote(now)
+		"verdict":
 			_set_phase("evening", day, now)
+
+
+# ================================================================ 투표 (원안 6장)
+## 권한 쪽: 투표 시작. 후보를 먼저 알리고 페이즈를 바꿈
+func _begin_vote(cands: Array, p: String, now: float) -> void:
+	_votes.clear()
+	_emit(["vcands", cands])
+	_set_phase(p, day, now)
+
+
+## 권한 쪽: 표를 셈 — 기권(안 한 사람 포함)이 살아 있는 사람의 과반이면 처형 없음, 아니면 최다 득표 한 명 처형.
+## 최다가 동점이면 그 사람들로 재투표 (재투표도 동점·기권 과반이면 처형 없음). 처형된 사람의 편은 공개 안 함
+func _resolve_vote(now: float) -> void:
+	var alive := alive_fighters()
+	var n := alive.size()
+	var counts := {}
+	for c in vote_cands:
+		counts[int(c)] = 0
+	var abst := 0
+	for f in alive:
+		var v := int(_votes.get(f.slot, -1))
+		var tf := _fighter_at(v)
+		if v != f.slot and counts.has(v) and tf != null and not tf.dead:
+			counts[v] = int(counts[v]) + 1
+		else:
+			abst += 1
+	var rows: Array = []
+	for c in counts:
+		var cf := _fighter_at(int(c))
+		if cf and int(counts[c]) > 0:
+			rows.append([cf.display_name, int(counts[c])])
+	rows.sort_custom(func(a, b): return int(a[1]) > int(b[1]))
+	var res := {"counts": rows, "abstain": abst, "exec": "", "revote": false, "cands": []}
+	var exec_slot := -1
+	if abst * 2 <= n:
+		var best := 0
+		for c in counts:
+			best = maxi(best, int(counts[c]))
+		var tops: Array = []
+		for c in counts:
+			if best > 0 and int(counts[c]) == best:
+				tops.append(int(c))
+		if tops.size() == 1:
+			exec_slot = int(tops[0])
+		elif tops.size() > 1 and phase == "vote":
+			res.revote = true
+			for t in tops:
+				res.cands.append(_fighter_at(int(t)).display_name)
+			_emit(["vres", res])
+			_begin_vote(tops, "revote", now)
+			return
+	if exec_slot >= 0:
+		res.exec = _fighter_at(exec_slot).display_name
+	_emit(["vres", res])
+	if exec_slot >= 0:
+		_emit(["exec", exec_slot])
+		_check_victory()
+		if phase == "end":
+			return
+	_set_phase("verdict", day, now)
+
+
+## 투표 (사람 PC·터치 버튼): slot = 후보, -1 = 기권. 끝나기 전엔 바꿀 수 있음
+func cast_vote(slot: int) -> void:
+	if human == null or human.dead or not (phase in VOTE_PHASES) or slot == human.slot:
+		return
+	if slot >= 0 and not vote_cands.has(slot):
+		return
+	my_vote = slot
+	if is_client():
+		send_to_server(["vote", slot])
+	else:
+		_take_vote(human, slot)
+
+
+func _take_vote(f: Fighter, slot: int) -> void:
+	if f.dead or not (phase in VOTE_PHASES) or slot == f.slot:
+		return
+	if slot >= 0 and not vote_cands.has(slot):
+		return
+	_votes[f.slot] = slot
+
+
+## 봇 표 (혼자 연습): 좀비 봇은 동료 말고 — 나를 맞힌 사람·표가 몰린 사람, 사람 봇은 나를 맞힌 사람·표가 몰린 사람, 아니면 기권 반반
+func bot_vote(f: Fighter, grudge: Dictionary, rng: RandomNumberGenerator) -> void:
+	var zombie: bool = roles.get(f.slot, "") == "zombie"
+	var tally := {}
+	for v in _votes.values():
+		tally[int(v)] = int(tally.get(int(v), 0)) + 1
+	var best := -1
+	var best_s := 0.0
+	for c in vote_cands:
+		var cs := int(c)
+		if cs == f.slot:
+			continue
+		if zombie and roles.get(cs, "") == "zombie":
+			continue
+		var sc := (3.0 if grudge.has(cs) else 0.0) + float(tally.get(cs, 0)) * 0.6 + rng.randf() * 2.0
+		if sc > best_s:
+			best_s = sc
+			best = cs
+	if best < 0 or (best_s < 2.2 and rng.randf() < (0.3 if zombie else 0.55)):
+		best = -1
+	_take_vote(f, best)
 
 
 ## 저녁 시작 (권한 쪽): 간식을 가구에 숨김 — 살아 있는 사람 수만큼, 방 하나에 하나
@@ -376,7 +490,8 @@ func _resolve_evening() -> void:
 	var outs := []
 	for f in alive_fighters():
 		# 간식을 못 먹었거나, 좀비가 기절한 채로 저녁이 끝나면 탈락
-		if not _fed.has(f.slot) or (f.downed and roles.get(f.slot, "") == "zombie"):
+		var starve := not _fed.has(f.slot) and OS.get_environment("SPW_MANOR_NOHUNGER") == ""     # 개발용: 굶어도 안 탈락
+		if starve or (f.downed and roles.get(f.slot, "") == "zombie"):
 			outs.append(f.slot)
 	# 안 쓴 좀비 사탕은 저녁이 끝나면 사라짐
 	var zh := _fighter_at(_zc_holder)
@@ -487,6 +602,10 @@ func _apply_authority(msg: Array) -> void:
 		"outs":
 			for slot in msg[1]:
 				_eliminate(fighters[int(slot)])
+		"exec":
+			_eliminate(fighters[int(msg[1])])
+		"vcands":
+			vote_cands = msg[1]
 		"down":
 			_apply_down(_fighter_at(int(msg[1])), bool(msg[2]))
 		"end":
@@ -681,7 +800,7 @@ func _interact_target() -> Dictionary:
 
 ## HUD: 지금 버튼으로 할 수 있는 것 (없으면 "")
 func interact_hint() -> String:
-	if human == null or human.dead or phase in ["role", "day", "vote", "end", ""]:
+	if human == null or human.dead or phase in ["role", "end", ""] or phase in LOCKED_PHASES:
 		return ""
 	if human.aiming:
 		return ""
@@ -1335,6 +1454,9 @@ func on_client_message(pid: int, msg: Array) -> void:
 		"search":
 			if f and msg.size() >= 2:
 				_do_search(f, int(msg[1]))
+		"vote":
+			if f and msg.size() >= 2:
+				_take_vote(f, int(msg[1]))
 		"throw":
 			if f and msg.size() >= 4 and msg[2] is Vector3 and msg[3] is Vector3:
 				_server_receive_throw(f, pid, int(msg[1]), msg[2], msg[3])
@@ -1425,7 +1547,7 @@ func on_chat(pid: int, text: String) -> void:
 	if f.dead:
 		send_to_peer(pid, ["say_block", "탈락하면 채팅을 할 수 없어요"])
 		return
-	var everyone := phase in ["day", "vote", "role", "end", ""]
+	var everyone := phase in ["day", "vote", "revote", "verdict", "role", "end", ""]
 	var night := phase == "evening"
 	var nick := "누군가" if night else f.display_name
 	for o in fighters:
@@ -1450,7 +1572,7 @@ func can_see(a: Fighter, b: Fighter, max_d: float) -> bool:
 func bubble_visible(f: Node) -> bool:
 	if human == null or f == human or not (f is Fighter):
 		return true
-	return phase in ["day", "vote", "role", "end"] or can_see(human, f, 40.0)
+	return phase != "evening" or can_see(human, f, 40.0)
 
 
 ## 서버: 경기 중 나감 — 캐릭터는 그 자리에 남음 (봇이 이어받지 않음, 규칙대로 판정)
@@ -1603,6 +1725,19 @@ func on_server_message(msg: Array) -> void:
 			mansion.open_container(int(msg[1]))
 			if human and mansion.container_world_pos(int(msg[1])).distance_to(human.global_position) < 10.0:
 				Sfx.play("crate_break", -16.0, 1.6)
+		"vcands":
+			vote_cands = msg[1] if msg[1] is Array else []
+			my_vote = -2
+			if hud:
+				hud.on_vote_cands()
+		"vres":
+			vote_result = msg[1] if msg[1] is Dictionary else {}
+			if hud:
+				hud.on_vote_result(vote_result)
+		"exec":
+			var ef := _fighter_at(int(msg[1]))
+			if ef and not ef.dead:
+				_eliminate(ef)
 		"outs":
 			out_names.clear()
 			for slot in msg[1]:

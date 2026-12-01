@@ -40,6 +40,8 @@ var _strafe := 1.0
 var _strafe_t := 0.0
 var _phase := ""
 var _clock := 0.0
+var _voted := false
+var _vote_t := -1.0
 var n_search := 0                ## (테스트용) 뒤진 횟수
 var n_stuck := 0
 var _stuck_n := 0
@@ -53,11 +55,22 @@ func tick(delta: float) -> void:
 	if ph != _phase:
 		_phase = ph
 		_reset()
+		_voted = false
+		_vote_t = -1.0
 		if ph == "evening":
 			searched.clear()
 			_throw_t = rng.randf_range(1.0, 3.0)
 	f.intent_face = Vector3.ZERO
 	f.aiming = false
+	# 투표: 조금 생각하다가 (1.5초~) 한 표
+	if ph in game.VOTE_PHASES:
+		if _vote_t < 0.0 and not _voted:
+			_vote_t = rng.randf_range(1.5, maxf(game.time_left() - 1.0, 1.6))
+		if not _voted:
+			_vote_t -= delta
+			if _vote_t <= 0.0:
+				_voted = true
+				game.bot_vote(f, grudge, rng)
 	if ph != "evening" or not game.nav_ready:
 		f.intent_move = Vector3.ZERO
 		return

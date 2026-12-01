@@ -38,6 +38,12 @@ var _aim_tip: Label
 var _candy_btn: Button              ## 회복 사탕 (터치: 누르면 앞 사람에게 · 앞에 없으면 나에게)
 var _zc_btn: Button                 ## 좀비 사탕 (좀비만)
 var _zombie_t := -1.0               ## 잠복 → 좀비 알림을 띄울 때까지 (저녁 배너 뒤에)
+var _vote_box: PanelContainer       ## 투표 (후보 버튼 + 기권)
+var _vote_title: Label
+var _vote_grid: GridContainer
+var _vote_btns := {}                ## slot -> Button (-1 = 기권)
+var _vote_note: Label
+var _sel_box: StyleBox = UI.box(UI.YELLOW, 14, 10, UI.INK, 3, 0)
 var _ov: Control                    ## 하트·조준점을 그리는 맨 위 층 (밤 가장자리 어둠보다 위)
 
 
@@ -181,6 +187,23 @@ void fragment() {
 	row.add_child(back)
 	_end_box.visible = false
 	add_child(_end_box)
+	_vote_box = PanelContainer.new()
+	_vote_box.add_theme_stylebox_override("panel", UI.box(UI.CREAM, 22, 18, UI.INK, 5, 8))
+	var vv := UI.vbox(10)
+	_vote_box.add_child(vv)
+	_vote_title = UI.title("누구를 처형할까요?", 30, UI.INK)
+	_vote_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vv.add_child(_vote_title)
+	_vote_grid = GridContainer.new()
+	_vote_grid.columns = 3
+	_vote_grid.add_theme_constant_override("h_separation", 10)
+	_vote_grid.add_theme_constant_override("v_separation", 10)
+	vv.add_child(_vote_grid)
+	_vote_note = UI.label("누가 누구를 찍었는지는 안 보여요 · 끝나기 전엔 바꿀 수 있어요", 15, UI.INK)
+	_vote_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vv.add_child(_vote_note)
+	_vote_box.visible = false
+	add_child(_vote_box)
 	_ov = Control.new()
 	_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ov.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -191,6 +214,8 @@ void fragment() {
 
 ## 게임이 알림: 페이즈가 바뀜
 func on_phase(p: String, d: int) -> void:
+	if p == "verdict":
+		return                          # 투표 결과 배너(on_vote_result)를 그대로 둠
 	var name_: String = game.PHASE_NAMES.get(p, p)
 	_banner_t = 2.6
 	match p:
@@ -210,14 +235,66 @@ func on_phase(p: String, d: int) -> void:
 			_banner.add_theme_color_override("font_color", Color(1.0, 0.75, 0.4))
 			_banner_t = 5.0
 			Sfx.play("count_go", -6.0, 1.2)
-		"vote":
-			_banner.text = "투표"
-			_banner_sub.text = "(투표는 다음 단계에서 붙어요)"
+		"vote", "revote":
+			if p == "vote":
+				_banner.text = "투표"
+				_banner_sub.text = "수상한 사람에게 한 표 — 기권이 과반이면 아무도 처형하지 않아요"
 			_banner.add_theme_color_override("font_color", UI.RED)
+			if game.human and not game.human.dead and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		"end":
 			_banner_t = 0.0
 		_:
 			_banner.text = name_
+
+
+## 투표 후보가 정해짐 → 버튼을 새로 만듦
+func on_vote_cands() -> void:
+	for c in _vote_grid.get_children():
+		c.queue_free()
+	_vote_btns.clear()
+	var me: Fighter = game.human
+	for c in game.vote_cands:
+		var f: Fighter = game._fighter_at(int(c))
+		if f == null or f == me:
+			continue
+		var b := UI.plain_button(f.display_name)
+		b.custom_minimum_size = Vector2(180, 48)
+		b.focus_mode = Control.FOCUS_NONE
+		var slot := int(c)
+		b.pressed.connect(func(): game.cast_vote(slot))
+		_vote_grid.add_child(b)
+		_vote_btns[slot] = b
+	var ab := UI.plain_button("기권")
+	ab.custom_minimum_size = Vector2(180, 48)
+	ab.focus_mode = Control.FOCUS_NONE
+	ab.pressed.connect(func(): game.cast_vote(-1))
+	_vote_grid.add_child(ab)
+	_vote_btns[-1] = ab
+
+
+## 투표 결과 (표 수만, 누가 누구를 찍었는지·처형된 사람의 편은 안 보임)
+func on_vote_result(res: Dictionary) -> void:
+	var parts := PackedStringArray()
+	for r in res.get("counts", []):
+		parts.append("%s %d표" % [String(r[0]), int(r[1])])
+	parts.append("기권 %d" % int(res.get("abstain", 0)))
+	var tally := " · ".join(parts)
+	_banner_t = 5.0
+	if bool(res.get("revote", false)):
+		_banner.text = "동점! 재투표"
+		_banner_sub.text = "%s\n후보: %s" % [tally, ", ".join(PackedStringArray(res.get("cands", [])))]
+		_banner.add_theme_color_override("font_color", UI.RED)
+		Sfx.play("whistle", -6.0, 1.1)
+	elif String(res.get("exec", "")) != "":
+		_banner.text = "%s 처형" % String(res.exec)
+		_banner_sub.text = tally + "\n(처형된 사람의 정체는 알려주지 않아요)"
+		_banner.add_theme_color_override("font_color", Color(1.0, 0.55, 0.4))
+		Sfx.play("bump", 0.0, 0.5)
+	else:
+		_banner.text = "처형 없음"
+		_banner_sub.text = tally
+		_banner.add_theme_color_override("font_color", UI.CREAM)
 
 
 ## 맞았을 때 화면 가장자리가 붉게 번쩍
@@ -251,12 +328,12 @@ func _process(delta: float) -> void:
 		_top.text = "역할 공개  %d" % secs
 	else:
 		_top.text = "%d일째 · %s · %d:%02d" % [int(game.day), String(game.PHASE_NAMES.get(p, p)), secs / 60, secs % 60]
-	var col: Color = {"evening": Color(0.1, 0.12, 0.3), "day": Color(0.55, 0.32, 0.12), "vote": UI.RED}.get(p, UI.INK)
+	var col: Color = {"evening": Color(0.1, 0.12, 0.3), "day": Color(0.55, 0.32, 0.12), "vote": UI.RED, "revote": UI.RED, "verdict": Color(0.4, 0.2, 0.2)}.get(p, UI.INK)
 	_top.add_theme_stylebox_override("normal", UI.box(col, 22, 22, UI.INK, 0, 4))
 	_top.reset_size()
 	_top.position = Vector2((scr.x - _top.size.x) * 0.5, 16)
 	# 남은 10초: 똑딱
-	if p in ["evening", "vote"] and secs <= 10 and secs != _last_tick and left > 0.0:
+	if p in ["evening", "vote", "revote"] and secs <= 10 and secs != _last_tick and left > 0.0:
 		_last_tick = secs
 		Sfx.play("count_tick", -10.0)
 	# 왼쪽 위: 내 편 · 지금 있는 곳
@@ -314,8 +391,29 @@ func _process(delta: float) -> void:
 			_hint.text = hint if _touch else "클릭 · E   " + hint
 		_hint.reset_size()
 		_hint.position = Vector2((scr.x - _hint.size.x) * 0.5, scr.y - _hint.size.y - (150.0 if _touch else 60.0))
+	# 투표 상자
+	var voting: bool = p in game.VOTE_PHASES and game.human != null and not game.human.dead
+	_vote_box.visible = voting
+	if voting:
+		_vote_title.text = ("재투표 — 동점자 중 한 명" if p == "revote" else "누구를 처형할까요?") + "   %d" % secs
+		for k in _vote_btns:
+			var b: Button = _vote_btns[k]
+			var on := int(game.my_vote) == int(k)
+			b.text = ("✔ " if on else "") + (b.text.trim_prefix("✔ "))
+			if on:
+				b.add_theme_stylebox_override("normal", _sel_box)
+				b.add_theme_stylebox_override("hover", _sel_box)
+				b.add_theme_color_override("font_color", UI.INK)
+				b.add_theme_color_override("font_hover_color", UI.INK)
+			else:
+				b.remove_theme_stylebox_override("normal")
+				b.remove_theme_stylebox_override("hover")
+				b.remove_theme_color_override("font_color")
+				b.remove_theme_color_override("font_hover_color")
+		_vote_box.reset_size()
+		_vote_box.position = Vector2((scr.x - _vote_box.size.x) * 0.5, scr.y * 0.5 - _vote_box.size.y * 0.35)
 	# 사탕 (하트 아래)
-	var me_ok: bool = game.human != null and not game.human.dead and p in ["evening", "day", "vote"]
+	var me_ok: bool = game.human != null and not game.human.dead and p in ["evening", "day", "vote", "revote", "verdict"]
 	_candy_btn.visible = me_ok
 	if me_ok:
 		_candy_btn.text = ("회복 사탕 ×%d" % int(game.candies)) + ("" if _touch else "   F 앞 사람 · R 나")
@@ -408,7 +506,7 @@ func _draw_overlay() -> void:
 	var scr := get_viewport_rect().size
 	var p: String = game.phase
 	var me: Fighter = game.human
-	if p in ["evening", "day", "vote"] and not me.dead:
+	if p in ["evening", "day", "vote", "revote", "verdict"] and not me.dead:
 		var hp := int(game.hearts)
 		for i in game.HEARTS:
 			_heart(Vector2(34 + i * 34, 104), 13.0, i < hp)
