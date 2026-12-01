@@ -34,6 +34,11 @@ func thumbnail() -> Texture2D:
     return load(thumbnail_path)
 
 
+## 이 경기의 경기장 반폭 (경기 설정·인원에 따라 달라지는 게임은 덮어씀). cfg = 온라인 경기 설정 (오프라인은 빈 것)
+func arena_half_for(_cfg: Dictionary) -> float:
+    return arena_half
+
+
 func create_game() -> Node3D:
     var game: Node3D = load(game_script_path).new()
     game.set("module_id", id)

@@ -1,8 +1,11 @@
 extends PartyGame
 ## 물총 대작전 — 무기를 하나 골라 쏘는 3인칭 슈팅 (깜깜 저택과 같은 조작: 오른쪽 클릭 조준, 왼쪽 클릭 쏘기)
 ##
-## 흐름: 카운트다운(무기 고르기) → 180초 동안 쓰러뜨리기 → 쓰러지면 3초 뒤 가장자리에서 다시 (그때 무기 다시 고름)
+## 흐름: 카운트다운(무기 고르기 — 고르면 바로 움직일 수 있고, 쏘기는 시작 뒤) → 180초 동안 쓰러뜨리기
+##       → 쓰러지면 3초 뒤 가장자리에서 다시 (그때 고른 무기로)
 ## 순위: 쓰러뜨린 수(KO) 많은 순 → 쓰러진 수 적은 순. 팀전은 팀 KO 합
+## 아이템(경기장 곳곳, 주우면 15초 뒤 그 자리에 새로): 총(주워야만 나오는 총 포함) · 물병(체력) · 탄약통 · 우비(막이) · 운동화(빨라짐)
+## 총은 두 자루까지 (Q 로 바꿈). 탄(탄창+여분)을 다 쓰면 다른 총으로, 모두 비면 맨손 밀치기(탭·차징 돌진, 돌피하기와 같음)
 ##
 ## 쏘기 판정 (시원시원하게 — 쏜 사람 화면 기준):
 ##   물총·샷건·저격총·개틀링: 쏜 사람 PC 가 물방울을 날리며 맞힌 상대를 서버에 알림 → 서버가 거리·벽·연사 속도를 검사하고 피해
@@ -16,6 +19,7 @@ const ARENA := preload("res://games/water_battle/arena.gd")
 const WPN := preload("res://games/water_battle/weapons.gd")
 const BOT_BRAIN := preload("res://games/water_battle/bot_brain.gd")
 const HUD_SCRIPT := preload("res://games/water_battle/hud.gd")
+const MODULE := preload("res://games/water_battle/module.gd")
 
 const TIME_LIMIT := 180.0
 const MAX_HP := 100.0
@@ -29,6 +33,19 @@ const HIT_R := 0.5                     ## 물방울이 몸(세로 막대)에 이
 const SNAPSHOT_HZ := 20.0
 const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
+const COUNTDOWN := 8.0
+const ITEM_R := 1.4                    ## 이만큼 가까이 가면 주움
+const ITEM_RESPAWN := 15.0             ## 주운 자리에 새 아이템이 나오기까지
+const ITEM_FILL := 0.7                 ## 처음에 자리의 이만큼 채움
+const HP_ITEM := 45.0
+const ARMOR_ITEM := 50.0
+const SPEED_MULT := 1.35
+const SPEED_SEC := 8.0
+const SLOW_MULT := 0.55
+const PUSH_DMG_TAP := 14
+const PUSH_DMG_MAX := 40               ## 풀차징 밀치기 피해
+const ITEM_NAMES := {"hp": "물병", "ammo": "탄약통", "armor": "우비", "speed": "운동화"}
+const ITEM_COLORS := {"hp": Color(0.35, 0.75, 1.0), "ammo": Color(1.0, 0.8, 0.3), "armor": Color(1.0, 0.9, 0.25), "speed": Color(1.0, 0.45, 0.4)}
 
 @export var bot_count := 5
 var touch_aim_button := true
@@ -51,7 +68,7 @@ var nav_ready := false
 
 # 이 PC (사람)
 var my_hp := MAX_HP
-var ammo := 0
+var ammo := 0                          ## 든 총의 탄창 (inv[cur].mag 와 같음, 화면용)
 var reload_t := 0.0                    ## 남은 재장전 시간 (>0 = 재장전 중)
 var spin := 0.0                        ## 개틀링 돌리기 0~1
 var hitmark_t := 0.0                   ## 맞혔을 때 조준점 표시
@@ -59,12 +76,27 @@ var hitmark_ko := false
 var hurt_t := 0.0
 var hurt_dir := Vector3.ZERO
 var picker_open := false               ## 무기 고르기 창
+var inv: Array = []                    ## 이 PC: 가진 총 [{k, mag, res}] (최대 2)
+var cur := 0                           ## 이 PC: 든 총 번호 (inv 안)
+var my_armor := 0.0
+var my_boost_until := 0.0
+var my_slow_until := 0.0
+var items := {}                        ## id -> {k, p, spot, node}
+var inv_kinds := {}                    ## (권한 쪽) slot -> 가진 총 이름들
+var armor := {}                        ## slot -> 우비 남은 양 (모두에게 알림: 겉모습)
+var boost_until := {}                  ## slot -> 운동화 끝 (net_now)
+var slow_until := {}                   ## slot -> 거품 끝
+var picked := {}                       ## slot -> 카운트다운에 무기를 고름 (움직여도 됨)
+var _bot_inv := {}                     ## (권한 쪽 봇) slot -> [{k, mag, res}], 고른 칸은 weapon[slot]
+var _bot_reload := {}                  ## (권한 쪽 봇) slot -> 재장전 끝
+var _spot_t: Array = []                ## (권한 쪽) 아이템 자리마다 다음에 나올 시각 (-1 = 지금 있음)
+var _item_seq := 0
+var _items_root: Node3D
 
 var _hp := {}                          ## (권한 쪽) slot -> 체력
 var _last_hit := {}                    ## (권한 쪽) slot -> 마지막으로 맞은 시각
 var _shots := {}                       ## (서버) 쏜 것 id -> {owner, wk, t, origin, left}
 var _fire_next := {}                   ## (권한 쪽 봇·서버 검사) slot -> 다음에 쏠 수 있는 시각
-var _bot_ammo := {}                    ## (권한 쪽 봇) slot -> [탄, 재장전 끝]
 var _projs: Array = []
 var _proj_seq := 0
 var _rng := RandomNumberGenerator.new()
@@ -84,21 +116,21 @@ var _mats := {}
 func _ready() -> void:
 	Sfx.bgm("match")
 	_rng.randomize()
-	if is_server():
-		countdown_time = 6.0
-	else:
-		countdown_time = 6.0                   # 카운트다운 동안 무기 고르기
+	countdown_time = COUNTDOWN               # 카운트다운 동안 무기 고르기 (고르면 바로 움직임)
 	if not is_online_match() and OS.get_environment("SPW_BOTS") != "":
 		bot_count = int(OS.get_environment("SPW_BOTS"))
 	var base_y: float = terrain.get_height(0, 0) if terrain else 0.0
+	var entries := _entries()
 	arena = ARENA.new()
 	arena.position = Vector3(0, base_y, 0)
 	add_child(arena)
-	arena.build(is_server())
-	var entries := _entries()
+	arena.build(is_server(), MODULE.blocks_for(entries.size()))
+	_items_root = Node3D.new()
+	add_child(_items_root)
 	_spawn_fighters(entries)
 	if not is_client():
 		_build_nav()
+		_items_init()
 	if is_server():
 		return
 	if is_client():
@@ -178,13 +210,19 @@ func _spawn_fighters(entries: Array) -> void:
 		var sp: Vector3 = arena.spawns[int(spots[i]) * arena.spawns.size() / maxi(entries.size(), 1) % arena.spawns.size()]
 		f.position = arena.position + sp + Vector3(0, 0.3, 0)
 		f.rotation.y = atan2(sp.x, sp.z)
-		var wk: String = WPN.LIST[_rng.randi_range(0, WPN.LIST.size() - 1)] if not f.is_human else "rifle"
+		# 사람(이 PC·다른 PC)은 기본 소총으로 시작해 고름, 봇은 무작위 (클라이언트는 서버가 알려 준 것으로 고침: wsw)
+		var wk: String = WPN.LIST[_rng.randi_range(0, WPN.LIST.size() - 1)] if (e.peer == 0 and not f.is_human) else "rifle"
 		weapon[i] = wk
 		next_weapon[i] = wk
+		inv_kinds[i] = [wk]
+		if e.peer == 0 and not (net_role == NetRole.OFFLINE and i == 0):
+			picked[i] = true                     # 봇은 고를 것 없이 바로 움직임
+			_bot_inv[i] = [_full_gun(wk)]
 		kos[i] = 0
 		deaths[i] = 0
 		_hp[i] = MAX_HP
 		f.move_speed = MOVE_SPEED * float(WPN.get_w(wk).move)
+		f.push_reach = 2.3
 		if not f.is_human and not f.remote:
 			var brain := BOT_BRAIN.new()
 			brain.game = self
@@ -196,7 +234,7 @@ func _spawn_fighters(entries: Array) -> void:
 		if f.is_human:
 			human = f
 			_setup_camera(f)
-			_equip_local(wk)
+			_give_local(wk)
 
 
 func _setup_camera(f: Fighter) -> void:
@@ -208,35 +246,88 @@ func _setup_camera(f: Fighter) -> void:
 	f.cam_default_len = 3.4
 
 
-## 이 PC: 무기를 듦 (탄창 가득, 시야각, 이동 속도)
-func _equip_local(wk: String) -> void:
+static func _full_gun(wk: String) -> Dictionary:
 	var w := WPN.get_w(wk)
-	ammo = int(w.mag)
+	return {"k": wk, "mag": int(w.mag), "res": int(w.res)}
+
+
+## 이 PC: 총 한 자루만 가득 채워 듦 (처음·다시 나올 때)
+func _give_local(wk: String) -> void:
+	inv = [_full_gun(wk)]
+	_select_local(0, false)
+
+
+## 이 PC: i 번째 총을 듦 (-1 = 맨손). 서버에 알림
+func _select_local(i: int, notify: bool = true) -> void:
+	if human == null:
+		return
 	reload_t = 0.0
 	spin = 0.0
-	if human:
-		human.aim_fov = float(w.fov)
-		human.move_speed = MOVE_SPEED * float(w.move)
+	var wk := WPN.FIST
+	if i >= 0 and i < inv.size():
+		cur = i
+		wk = String(inv[i].k)
+		ammo = int(inv[i].mag)
+	else:
+		ammo = 0
+	weapon[human.slot] = wk
+	var w := WPN.get_w(wk)
+	human.aim_fov = float(w.fov) if wk != WPN.FIST else 60.0
+	if notify and is_client():
+		send_to_server(["sw", wk])
+
+
+## 이 PC: 탄이 남은 총 번호 (든 것 먼저, 없으면 -1)
+func _gun_with_ammo() -> int:
+	if cur < inv.size() and int(inv[cur].mag) + int(inv[cur].res) > 0:
+		return cur
+	for i in inv.size():
+		if int(inv[i].mag) + int(inv[i].res) > 0:
+			return i
+	return -1
+
+
+## Q: 다른 총으로 바꾸기
+func switch_gun() -> void:
+	if human == null or is_ko(human) or inv.size() < 2:
+		return
+	var nx := (cur + 1) % inv.size()
+	if int(inv[nx].mag) + int(inv[nx].res) <= 0:
+		return
+	if cur < inv.size():
+		inv[cur].mag = ammo
+	_select_local(nx)
+	Sfx.play("pickup", -10.0, 1.5)
 
 
 func my_weapon() -> String:
 	return String(weapon.get(human.slot, "rifle")) if human else "rifle"
 
 
-## 무기 고르기 (카운트다운 중이면 바로, 아니면 다음에 다시 나올 때)
+## 무기 고르기 (카운트다운 중이면 바로 들고 움직이기 시작, 아니면 다음에 다시 나올 때)
 func choose_weapon(wk: String) -> void:
-	if human == null or not WPN.W.has(wk):
+	if human == null or not WPN.W.has(wk) or not WPN.LIST.has(wk):
 		return
 	next_weapon[human.slot] = wk
 	var now_too := state == State.COUNTDOWN
 	if now_too:
-		weapon[human.slot] = wk
-		_equip_local(wk)
+		inv_kinds[human.slot] = [wk]
+		_give_local(wk)
+		picked[human.slot] = true
+		picker_open = false
+		_picker_hold = false
+		if not Fighter.touch_device():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	if is_client():
 		send_to_server(["wpn", wk])
-	elif now_too:
-		pass
 	Sfx.play("pickup", -8.0, 1.2)
+
+
+## 카운트다운에 움직여도 되나 (무기를 고른 사람·봇). 쏘기는 시작 뒤
+func countdown_move(f: Fighter) -> bool:
+	if state != State.COUNTDOWN or not picked.has(f.slot):
+		return false
+	return not is_online_match() or play_start_t > 0.0
 
 
 func is_ko(f: Fighter) -> bool:
@@ -249,53 +340,82 @@ func _build_nav() -> void:
 	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 	nm.geometry_collision_mask = 1
 	nm.cell_size = 0.25
-	nm.cell_height = 0.05
+	nm.cell_height = 0.125
+	NavigationServer3D.map_set_cell_height(get_world_3d().navigation_map, 0.125)
+	NavigationServer3D.map_set_cell_size(get_world_3d().navigation_map, 0.25)
 	nm.agent_radius = 0.5
-	nm.agent_height = 1.6
-	nm.agent_max_climb = 0.45
+	nm.agent_height = 1.625
+	nm.agent_max_climb = 0.375
 	nm.agent_max_slope = 40.0
 	var src := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nm, src, arena._body)
 	# 땅 (경기장 바닥): 큰 판 하나 더함
-	var h: float = ARENA.HALF
+	var h: float = arena.half
 	src.add_faces(PackedVector3Array([
 		Vector3(-h, 0, -h), Vector3(h, 0, -h), Vector3(h, 0, h),
 		Vector3(-h, 0, -h), Vector3(h, 0, h), Vector3(-h, 0, h)]), Transform3D())
-	NavigationServer3D.bake_from_source_geometry_data(nm, src)
-	var reg := NavigationRegion3D.new()
-	reg.navigation_mesh = nm
-	add_child(reg)
-	reg.global_transform = arena.global_transform
-	_nav_iter0 = NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map)
+	# 넓은 도시라 굽는 데 시간이 걸림 → 따로 굽고 끝나면 붙임 (그동안 봇은 기다림 — 서버의 다른 방이 멈추지 않게)
+	NavigationServer3D.bake_from_source_geometry_data_async(nm, src, func():
+		if not is_inside_tree():
+			return
+		var reg := NavigationRegion3D.new()
+		reg.navigation_mesh = nm
+		add_child(reg)
+		reg.global_transform = arena.global_transform
+		_nav_iter0 = NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map))
 
 
 # ================================================================ 쏘기 (이 PC)
-func try_interact(_f: Fighter) -> bool:
-	return true                          # 밀치기 없음 — 왼쪽 클릭은 쏘기 (_process 에서 누르고 있는지 봄)
+## 총을 들고 있으면 왼쪽 클릭은 쏘기 (밀치기를 막음), 맨손이면 Fighter 의 밀치기(탭·차징 돌진)가 그대로
+func try_interact(f: Fighter) -> bool:
+	return String(weapon.get(f.slot, "rifle")) != WPN.FIST
 
 
 func _local_fire(delta: float) -> void:
-	if human == null or human.dead or is_ko(human) or not is_playing() or picker_open:
+	if human == null or human.dead or is_ko(human) or picker_open or not (is_playing() or state == State.COUNTDOWN):
 		spin = maxf(spin - delta * 3.0, 0.0)
 		_fire_was = false
 		return
 	var wk := my_weapon()
+	if wk == WPN.FIST:
+		# 맨손: 탄이 남은 총이 생기면(탄약통·총 줍기) 바로 듦
+		var gi := _gun_with_ammo()
+		if gi >= 0:
+			_select_local(gi)
+		return
 	var w := WPN.get_w(wk)
 	var held := human.intent_charge
-	# 재장전
+	var g: Dictionary = inv[cur] if cur < inv.size() else {}
+	# 재장전 (여분 탄에서 채움)
 	if reload_t > 0.0:
 		reload_t -= delta
 		if reload_t <= 0.0:
-			ammo = int(w.mag)
+			var need := int(w.mag) - ammo
+			var take := mini(need, int(g.get("res", 0)))
+			ammo += take
+			g.res = int(g.res) - take
+			g.mag = ammo
 			Sfx.play("ready_ping", -10.0, 1.3)
 	elif ammo <= 0:
-		start_reload()
+		if int(g.get("res", 0)) > 0:
+			start_reload()
+		else:
+			# 이 총은 빔 → 다른 총, 없으면 맨손
+			g.mag = 0
+			var gi := _gun_with_ammo()
+			_select_local(gi)
+			Sfx.play("water_empty", 0.0, 1.0)
+			if gi < 0:
+				_feed("탄이 다 떨어졌어요! 맨손 밀치기 — 총·탄약통을 주우세요", Color(1.0, 0.8, 0.4))
+			return
 	# 개틀링 돌리기
 	if float(w.spin) > 0.0:
 		spin = clampf(spin + (delta / float(w.spin) if held else -delta * 2.0), 0.0, 1.0)
-	var can := held and (bool(w.auto) or not _fire_was) and reload_t <= 0.0 and ammo > 0
+	var can := held and (bool(w.auto) or not _fire_was) and reload_t <= 0.0 and ammo > 0 and is_playing()
 	if float(w.spin) > 0.0 and spin < 1.0:
 		can = false
+	if held and not _fire_was and not is_playing():
+		Sfx.play("water_empty", -6.0, 1.2)            # 카운트다운: 아직 못 쏨
 	_fire_was = held
 	if held:
 		_face_t = 0.35
@@ -310,6 +430,7 @@ func _local_fire(delta: float) -> void:
 		return
 	_fire_next[human.slot] = maxf(float(_fire_next.get(human.slot, 0.0)) + 1.0 / float(w.rate), now - 0.05)
 	ammo -= 1
+	g.mag = ammo
 	# 조준점(화면 가운데)이 닿는 곳
 	var ray := human.aim_ray()
 	var from: Vector3 = ray[0]
@@ -331,7 +452,7 @@ func _local_fire(delta: float) -> void:
 	var id := human.slot * 1000000 + _proj_seq
 	human.push_anim = 0.12
 	human.shake = maxf(human.shake, 0.05 if wk != "sniper" and wk != "balloon" else 0.25)
-	Sfx.play("dash", -12.0 if bool(w.auto) else -6.0, randf_range(1.6, 1.9) if wk != "sniper" else 1.0)
+	_shot_sound(wk, true)
 	if is_client():
 		_spawn_shot(id, human.slot, wk, origin, dirs, wk != "balloon", false)
 		send_to_server(["fire", id, wk, origin, dirs])
@@ -339,11 +460,41 @@ func _local_fire(delta: float) -> void:
 		_spawn_shot(id, human.slot, wk, origin, dirs, true, true)
 
 
+## 쏘는 소리: 무기마다 높낮이·크기 (mine = 내가 쏨, 아니면 멀수록 작게)
+func _shot_sound(wk: String, mine: bool, pos: Vector3 = Vector3.ZERO) -> void:
+	var w := WPN.get_w(wk)
+	var db := -8.0 if bool(w.auto) else -3.0
+	var pitch := 1.0
+	match wk:
+		"sniper":
+			pitch = 0.7
+			db = 0.0
+		"balloon":
+			pitch = 0.55
+		"shotgun":
+			pitch = 0.8
+			db = -1.0
+		"gatling", "hose":
+			pitch = 1.25
+			db = -11.0
+		"bubble":
+			pitch = 1.5
+	if mine:
+		Sfx.play("water_shot", db, pitch * randf_range(0.95, 1.05))
+	elif human:
+		var d := pos.distance_to(human.global_position)
+		if d < 45.0:
+			Sfx.play("water_shot", db - 6.0 - d * 0.35, pitch * randf_range(0.95, 1.05))
+
+
 func start_reload() -> void:
-	if reload_t > 0.0 or human == null:
+	if reload_t > 0.0 or human == null or cur >= inv.size():
 		return
-	var w := WPN.get_w(my_weapon())
-	if ammo >= int(w.mag):
+	var wk := my_weapon()
+	if wk == WPN.FIST:
+		return
+	var w := WPN.get_w(wk)
+	if ammo >= int(w.mag) or int(inv[cur].res) <= 0:
 		return
 	reload_t = float(w.reload)
 	Sfx.play("pickup", -8.0, 0.8)
@@ -396,17 +547,17 @@ func _proj_node(wk: String) -> Node3D:
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			m.albedo_color.a = 0.85
 		_mats[key] = m
-	if wk == "balloon":
+	if wk == "balloon" or wk == "bubble":
 		var s := SphereMesh.new()
-		s.radius = 0.22
-		s.height = 0.5
+		s.radius = 0.22 if wk == "balloon" else 0.17
+		s.height = 0.5 if wk == "balloon" else 0.34
 		s.radial_segments = 10
 		s.rings = 6
 		mi.mesh = s
 	else:
 		var c := CapsuleMesh.new()
-		c.radius = 0.075 if wk != "sniper" else 0.09
-		c.height = 0.8 if wk != "sniper" else 1.8
+		c.radius = 0.09 if wk == "sniper" else (0.11 if wk == "hose" else 0.075)
+		c.height = 1.8 if wk == "sniper" else (1.0 if wk == "hose" else 0.8)
 		c.radial_segments = 6
 		c.rings = 1
 		mi.mesh = c
@@ -572,24 +723,76 @@ func _splash_fx(pos: Vector3, col: Color, size: float) -> void:
 
 
 func _show_hitmark(ko: bool) -> void:
-	hitmark_t = 0.22
+	hitmark_t = 0.22 if not ko else 0.45
 	hitmark_ko = ko
-	Sfx.play("pickup", -4.0 if ko else -12.0, 2.0 if not ko else 1.4)
+	Sfx.play("water_hitmark", -2.0 if ko else -6.0, 0.8 if ko else randf_range(1.0, 1.12))
+
+
+## 누군가 맞음 (모두의 화면): 맞은 쪽은 움찔·물보라·철퍽 소리, 내가 맞으면 화면 흔들림, 내가 맞혔으면 숫자·맞힘 표시
+func _on_hit_event(vslot: int, dmg: int, dir: Vector3, aslot: int, ko: bool, wk: String) -> void:
+	if is_server():
+		return
+	var v := _fighter_at(vslot)
+	if v == null:
+		return
+	var amt := clampf(float(dmg) / 28.0, 0.35, 1.5)
+	v.water_hit(amt)
+	var col: Color = WPN.get_w(wk).color if wk != WPN.FIST else Color(1.0, 0.9, 0.5)
+	var at := v.global_position + Vector3(0, 1.1, 0) - Vector3(dir.x, 0, dir.z) * 0.25
+	_splash_fx(at, col, 0.9 + amt * 0.8)
+	if human == null:
+		return
+	if v == human:
+		human.shake = maxf(human.shake, 0.18 + 0.25 * amt)
+		Sfx.play("water_hurt", -1.0 + amt * 2.0, randf_range(0.92, 1.06))
+		if amt > 0.6 or randf() < 0.3:
+			human.voice("hit", 0.0)
+	else:
+		var d := v.global_position.distance_to(human.global_position)
+		if d < 35.0:
+			Sfx.play("water_hit", -4.0 - d * 0.4 + amt * 3.0, randf_range(0.9, 1.1))
+			if amt > 0.8 and randf() < 0.5:
+				v.voice("hit", 0.0)
+	if aslot == human.slot and v != human:
+		_show_hitmark(ko)
+		var big := dmg >= 30 or ko
+		popup_text(v.global_position + Vector3(randf_range(-0.3, 0.3), 2.0, 0), ("%d" % dmg) + ("!" if big else ""),
+			Color(1.0, 0.45, 0.35) if ko else (Color(1.0, 0.85, 0.3) if big else Color(1, 1, 1)))
 
 
 # ================================================================ 피해 · 쓰러짐 · 다시 나옴 (권한 쪽)
+## 우비가 먼저 막고, 남은 만큼 체력. 거품 = 느려짐, 호스·샷건·저격 = 살짝 밀림. 모두에게 "맞음"(움찔·물보라·숫자)
 func _damage(v: Fighter, att: Fighter, dmg: int, wk: String, push: Vector3) -> void:
 	if v.dead or is_ko(v) or dmg <= 0 or not is_playing():
 		return
 	var now := net_now()
 	if now < float(invuln_until.get(v.slot, 0.0)):
 		return
-	var h := float(_hp.get(v.slot, MAX_HP)) - dmg
+	var left := float(dmg)
+	var ar := float(armor.get(v.slot, 0.0))
+	if ar > 0.0:
+		var absorb := minf(ar, left * 0.7)          # 우비는 피해의 70% 를 대신 받음
+		ar -= absorb
+		left -= absorb
+		armor[v.slot] = ar
+		if ar <= 0.0:
+			armor.erase(v.slot)
+		_emit_to(v, ["arm", ar])
+		if ar <= 0.0:
+			_emit(["armoff", v.slot])
+	var h := float(_hp.get(v.slot, MAX_HP)) - left
 	_hp[v.slot] = maxf(h, 0.0)
 	_last_hit[v.slot] = now
-	_emit_to(v, ["hp", _hp[v.slot], att.slot if att else -1, push.normalized() if push.length() > 0.01 else Vector3.ZERO])
-	if att and att != v:
-		_emit_to(att, ["hm", h <= 0.0])
+	var dir := push.normalized() if push.length() > 0.01 else Vector3.ZERO
+	_emit_to(v, ["hp", _hp[v.slot], att.slot if att else -1, dir])
+	_emit(["hit", v.slot, dmg, dir, att.slot if att else -1, h <= 0.0, wk], false)
+	var w := WPN.get_w(wk) if wk != WPN.FIST else {}
+	if wk != WPN.FIST and float(w.slow) > 0.0:
+		slow_until[v.slot] = now + float(w.slow)
+		_emit_to(v, ["slow", float(w.slow)])
+	if wk != WPN.FIST and float(w.knock) > 0.0 and h > 0.0:
+		var kd := Vector3(dir.x, 0, dir.z).normalized()
+		_knock(v, kd * float(w.knock) * 2.2 + Vector3(0, 0.6 * float(w.knock), 0))
 	if v.has_node("BotBrain") and att:
 		v.get_node("BotBrain").on_hit(att)
 	if h <= 0.0:
@@ -602,6 +805,9 @@ func _ko(v: Fighter, att: Fighter, wk: String) -> void:
 	if att and att != v:
 		kos[att.slot] = int(kos.get(att.slot, 0)) + 1
 	ko_until[v.slot] = now + RESPAWN_SEC
+	armor.erase(v.slot)
+	boost_until.erase(v.slot)
+	slow_until.erase(v.slot)
 	_emit(["ko", v.slot, att.slot if att else -1, wk, int(kos.get(att.slot, 0)) if att else 0, int(deaths[v.slot]), v.global_position])
 
 
@@ -609,6 +815,10 @@ func _respawn(f: Fighter) -> void:
 	ko_until.erase(f.slot)
 	var wk := String(next_weapon.get(f.slot, weapon.get(f.slot, "rifle")))
 	weapon[f.slot] = wk
+	inv_kinds[f.slot] = [wk]
+	if _bot_inv.has(f.slot):
+		_bot_inv[f.slot] = [_full_gun(wk)]
+		_bot_reload.erase(f.slot)
 	_hp[f.slot] = MAX_HP
 	invuln_until[f.slot] = net_now() + INVULN_SEC
 	var p := _pick_spawn(f)
@@ -657,9 +867,9 @@ func _authority_tick(delta: float, now: float) -> void:
 
 
 ## 권한 쪽: 모두에게 (서버면 보내고, 자기도 적용)
-func _emit(msg: Array) -> void:
+func _emit(msg: Array, reliable: bool = true) -> void:
 	if is_server():
-		broadcast(msg)
+		broadcast(msg, reliable)
 		_apply_authority(msg)
 	else:
 		on_server_message(msg)
@@ -688,7 +898,6 @@ func _apply_authority(msg: Array) -> void:
 				_set_ko_pose(f, false)
 				if not f.remote:
 					_teleport(f, msg[2])
-				f.move_speed = MOVE_SPEED * float(WPN.get_w(String(msg[3])).move)
 
 
 func _set_ko_pose(f: Fighter, on: bool) -> void:
@@ -709,25 +918,31 @@ func _teleport(f: Fighter, p: Vector3) -> void:
 			f.pitch_pivot.rotation.y = 0.0
 
 
-## 봇이 쏨 (권한 쪽): target 쪽으로, spread 도 만큼 빗나감
+## 봇이 쏨 (권한 쪽): target 쪽으로, spread 도 만큼 빗나감. 탄창·여분 탄을 쓰고, 다 쓰면 다른 총·맨손
 func bot_fire(f: Fighter, target: Vector3, extra_spread: float) -> bool:
 	if f.dead or is_ko(f) or not is_playing():
 		return false
 	var wk := String(weapon.get(f.slot, "rifle"))
+	if wk == WPN.FIST:
+		return false
 	var w := WPN.get_w(wk)
 	var now := net_now()
-	if now < float(_fire_next.get(f.slot, 0.0)):
+	if now < float(_fire_next.get(f.slot, 0.0)) or now < float(_bot_reload.get(f.slot, 0.0)):
 		return false
-	var am: Array = _bot_ammo.get(f.slot, [int(w.mag), 0.0])
-	if now < float(am[1]):
+	var g := _bot_gun(f.slot)
+	if g.is_empty():
+		_bot_pick_gun(f)
 		return false
-	if int(am[0]) <= 0:
-		am[0] = int(w.mag)
-		am[1] = now + float(w.reload)
-		_bot_ammo[f.slot] = am
+	if int(g.mag) <= 0:
+		if int(g.res) > 0:
+			var take := mini(int(w.mag), int(g.res))
+			g.mag = take
+			g.res = int(g.res) - take
+			_bot_reload[f.slot] = now + float(w.reload)
+		else:
+			_bot_pick_gun(f)
 		return false
-	am[0] = int(am[0]) - 1
-	_bot_ammo[f.slot] = am
+	g.mag = int(g.mag) - 1
 	_fire_next[f.slot] = now + 1.0 / float(w.rate)
 	var origin := hand_pos(f)
 	var base := (target - origin).normalized()
@@ -740,9 +955,280 @@ func bot_fire(f: Fighter, target: Vector3, extra_spread: float) -> bool:
 	_spawn_shot(id, f.slot, wk, origin, dirs, false, true)
 	if is_server():
 		broadcast(["proj", id, f.slot, wk, origin, dirs])
-	elif human and f.global_position.distance_to(human.global_position) < 30.0:
-		Sfx.play("dash", -18.0, randf_range(1.5, 1.8))
+	elif human:
+		_shot_sound(wk, false, f.global_position)
 	return true
+
+
+## 권한 쪽 봇: 든 총 (없으면 빈 것)
+func _bot_gun(slot: int) -> Dictionary:
+	var wk := String(weapon.get(slot, ""))
+	for g in _bot_inv.get(slot, []):
+		if String(g.k) == wk:
+			return g
+	return {}
+
+
+## 권한 쪽 봇: 탄이 남은 총으로 바꿈, 없으면 맨손
+func _bot_pick_gun(f: Fighter) -> void:
+	var nk := WPN.FIST
+	for g in _bot_inv.get(f.slot, []):
+		if int(g.mag) + int(g.res) > 0:
+			nk = String(g.k)
+			break
+	if nk != String(weapon.get(f.slot, "")):
+		_set_weapon(f.slot, nk)
+
+
+## 권한 쪽: 누군가의 든 무기가 바뀜 → 모두에게 (총 모양·자세)
+func _set_weapon(slot: int, wk: String) -> void:
+	weapon[slot] = wk
+	if is_server():
+		broadcast(["wsw", slot, wk])
+
+
+## 봇이 탄이 모자란가 (아이템 찾아가기)
+func bot_needs_ammo(f: Fighter) -> bool:
+	var tot := 0
+	for g in _bot_inv.get(f.slot, []):
+		tot += int(g.mag) + int(g.res)
+	return tot < 12 or String(weapon.get(f.slot, "")) == WPN.FIST
+
+
+# ================================================================ 아이템 (권한 쪽이 놓고 줍기 판정, 모두에게 알림)
+## 종류: "g:총이름" · "hp" 물병 · "ammo" 탄약통 · "armor" 우비 · "speed" 운동화
+func _items_init() -> void:
+	_spot_t.clear()
+	for i in arena.item_spots.size():
+		_spot_t.append(-1.0 if _rng.randf() < ITEM_FILL else _rng.randf_range(2.0, ITEM_RESPAWN))
+	for i in arena.item_spots.size():
+		if float(_spot_t[i]) < 0.0:
+			_item_spawn(i, false)
+
+
+func _item_kind() -> String:
+	var r := _rng.randf()
+	if r < 0.42:
+		# 총: 주워야만 나오는 총이 더 자주
+		var pool: Array = WPN.ITEM_ONLY if _rng.randf() < 0.6 else WPN.LIST
+		return "g:" + String(pool[_rng.randi_range(0, pool.size() - 1)])
+	if r < 0.62:
+		return "hp"
+	if r < 0.82:
+		return "ammo"
+	if r < 0.91:
+		return "armor"
+	return "speed"
+
+
+func _item_spawn(spot: int, notify: bool) -> void:
+	_item_seq += 1
+	var id := _item_seq
+	var p: Vector3 = arena.position + (arena.item_spots[spot] as Vector3) + Vector3(0, 0.05, 0)
+	var k := _item_kind()
+	items[id] = {"k": k, "p": p, "spot": spot, "node": null}
+	_spot_t[spot] = -1.0
+	if not is_server():
+		_item_show(id)
+	if notify and is_server():
+		broadcast(["it_add", id, k, p])
+
+
+func _items_list() -> Array:
+	var out := []
+	for id in items:
+		out.append([id, String(items[id].k), items[id].p])
+	return out
+
+
+## 권한 쪽 매 프레임: 가까이 온 사람이 주움, 빈 자리는 시간이 되면 새로
+func _items_tick(now: float) -> void:
+	for i in _spot_t.size():
+		var t := float(_spot_t[i])
+		if t >= 0.0 and now >= t:
+			_item_spawn(i, true)
+	if items.is_empty():
+		return
+	for f in fighters:
+		if f.dead or is_ko(f):
+			continue
+		var fp := f.global_position
+		for id in items.keys():
+			var it: Dictionary = items[id]
+			var p: Vector3 = it.p
+			if absf(fp.y - p.y) > 1.8 or Vector2(fp.x - p.x, fp.z - p.z).length() > ITEM_R:
+				continue
+			if _take_item(f, id):
+				break
+
+
+## 권한 쪽: f 가 아이템을 주움. 쓸모없으면(체력 가득에 물병 등) 안 주움
+func _take_item(f: Fighter, id: int) -> bool:
+	var it: Dictionary = items[id]
+	var k := String(it.k)
+	var now := net_now()
+	var extra := ""
+	match k:
+		"hp":
+			var h := float(_hp.get(f.slot, MAX_HP))
+			if h >= MAX_HP - 1.0:
+				return false
+			_hp[f.slot] = minf(h + HP_ITEM, MAX_HP)
+			_emit_to(f, ["hp", _hp[f.slot], -2, Vector3.ZERO])
+		"armor":
+			if float(armor.get(f.slot, 0.0)) >= ARMOR_ITEM - 1.0:
+				return false
+			armor[f.slot] = ARMOR_ITEM
+			_emit_to(f, ["arm", ARMOR_ITEM])
+		"speed":
+			boost_until[f.slot] = now + SPEED_SEC
+		"ammo":
+			if _bot_inv.has(f.slot):
+				for g in _bot_inv[f.slot]:
+					var w := WPN.get_w(String(g.k))
+					g.res = int(w.res)
+					g.mag = int(w.mag)
+				_bot_pick_gun(f)
+		_:
+			if not k.begins_with("g:"):
+				return false
+			var gk := k.substr(2)
+			var kinds: Array = inv_kinds.get(f.slot, [])
+			if not kinds.has(gk):
+				if kinds.size() >= WPN.MAX_GUNS:
+					# 가득: 든 총(맨손이면 첫 총)을 버리고 바꿈
+					var drop := String(weapon.get(f.slot, ""))
+					if not kinds.has(drop):
+						drop = String(kinds[0])
+					extra = drop
+					kinds.erase(drop)
+				kinds.append(gk)
+			inv_kinds[f.slot] = kinds
+			if _bot_inv.has(f.slot):
+				var bi: Array = _bot_inv[f.slot]
+				var found := false
+				for g in bi:
+					if String(g.k) == gk:
+						var w := WPN.get_w(gk)
+						g.mag = int(w.mag)
+						g.res = int(w.res)
+						found = true
+				if not found:
+					bi = bi.filter(func(g): return String(g.k) != extra)
+					bi.append(_full_gun(gk))
+					_bot_inv[f.slot] = bi
+			weapon[f.slot] = gk
+	items.erase(id)
+	_spot_t[int(it.spot)] = now + ITEM_RESPAWN
+	_emit(["it_take", id, f.slot, k, extra])
+	return true
+
+
+## 보이기: 바닥의 빛나는 고리 + 떠서 도는 모양 + 이름표
+func _item_show(id: int) -> void:
+	var it: Dictionary = items[id]
+	var k := String(it.k)
+	var root := Node3D.new()
+	_items_root.add_child(root)
+	root.global_position = it.p
+	var col: Color = WPN.get_w(k.substr(2)).color if k.begins_with("g:") else ITEM_COLORS.get(k, Color.WHITE)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.55
+	tm.outer_radius = 0.7
+	tm.rings = 24
+	tm.ring_segments = 6
+	ring.mesh = tm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.albedo_color = col
+	ring.material_override = rm
+	ring.scale = Vector3(1, 0.3, 1)
+	ring.position.y = 0.05
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ring)
+	var spin_n := Node3D.new()
+	spin_n.name = "Spin"
+	spin_n.position.y = 0.8
+	root.add_child(spin_n)
+	if k.begins_with("g:"):
+		var g := _gun_model(k.substr(2))
+		g.scale = Vector3.ONE * 1.6
+		g.rotation.y = PI * 0.5
+		spin_n.add_child(g)
+	else:
+		match k:
+			"hp":
+				_gcyl(spin_n, 0.16, 0.45, Vector3.ZERO, _gmat(Color(0.45, 0.8, 1.0)), false)
+				_gcyl(spin_n, 0.08, 0.1, Vector3(0, 0.28, 0), _gmat(Color(0.2, 0.5, 0.95)), false)
+				_gbox(spin_n, Vector3(0.24, 0.07, 0.34), Vector3(0, 0, 0), _gmat(Color(1, 1, 1)))
+				_gbox(spin_n, Vector3(0.07, 0.24, 0.34), Vector3(0, 0, 0), _gmat(Color(1, 1, 1)))
+			"ammo":
+				_gbox(spin_n, Vector3(0.55, 0.36, 0.38), Vector3.ZERO, _gmat(Color(0.55, 0.6, 0.35)))
+				_gbox(spin_n, Vector3(0.57, 0.08, 0.4), Vector3(0, 0.1, 0), _gmat(Color(1.0, 0.8, 0.3)))
+				_gsph(spin_n, 0.09, Vector3(0, 0.28, 0), _gmat(Color(0.4, 0.75, 1.0)))
+			"armor":
+				var body := _gcyl(spin_n, 0.22, 0.5, Vector3.ZERO, _gmat(Color(1.0, 0.88, 0.2)), false)
+				body.scale = Vector3(1, 1, 0.7)
+				_gsph(spin_n, 0.18, Vector3(0, 0.3, 0), _gmat(Color(1.0, 0.82, 0.15)))
+			"speed":
+				for sx: float in [-0.13, 0.13]:
+					_gbox(spin_n, Vector3(0.16, 0.14, 0.36), Vector3(sx, 0, 0), _gmat(Color(1.0, 0.4, 0.35)))
+					_gbox(spin_n, Vector3(0.17, 0.05, 0.38), Vector3(sx, -0.08, 0), _gmat(Color(1, 1, 1)))
+	var lab := Label3D.new()
+	lab.text = String(WPN.get_w(k.substr(2)).name) if k.begins_with("g:") else String(ITEM_NAMES.get(k, k))
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.font_size = 40
+	lab.pixel_size = 0.006
+	lab.outline_size = 10
+	lab.modulate = col.lightened(0.3)
+	lab.position.y = 1.55
+	lab.no_depth_test = false
+	lab.visibility_range_end = 22.0
+	root.add_child(lab)
+	it.node = root
+
+
+func _item_remove_node(id: int) -> void:
+	if items.has(id) and items[id].node and is_instance_valid(items[id].node):
+		(items[id].node as Node).queue_free()
+
+
+## 이 PC: 내가 주운 것 적용 (총·탄약통 — 탄은 이 PC 가 셈)
+func _local_take(k: String, extra: String) -> void:
+	match k:
+		"ammo":
+			for g in inv:
+				var w := WPN.get_w(String(g.k))
+				g.res = int(w.res)
+				g.mag = int(w.mag)
+			if cur < inv.size():
+				ammo = int(inv[cur].mag)
+			reload_t = 0.0
+			if my_weapon() == WPN.FIST and not inv.is_empty():
+				_select_local(0)
+			_feed("탄약을 가득 채웠어요", Color(1.0, 0.85, 0.4))
+		"speed":
+			my_boost_until = net_now() + SPEED_SEC
+		"hp", "armor":
+			pass
+		_:
+			var gk := k.substr(2)
+			if cur < inv.size():
+				inv[cur].mag = ammo
+			var idx := -1
+			for i in inv.size():
+				if String(inv[i].k) == gk:
+					idx = i
+			if idx >= 0:
+				inv[idx] = _full_gun(gk)
+			else:
+				if extra != "":
+					inv = inv.filter(func(g): return String(g.k) != extra)
+				inv.append(_full_gun(gk))
+				idx = inv.size() - 1
+			_select_local(idx, false)        # 서버도 이미 이 총으로 바꿔 둠
+			_feed("%s 주움!" % String(WPN.get_w(gk).name), Color(0.6, 0.9, 1.0))
 
 
 # ================================================================ 순위 · 끝
@@ -844,9 +1330,50 @@ func individual_detail(f: Fighter) -> String:
 	return "%d KO · %d번 쓰러짐" % [int(kos.get(f.slot, 0)), int(deaths.get(f.slot, 0))]
 
 
-## 밀치기는 이 게임에 없음
-func deliver_push(_a: Fighter, _t: Fighter, _i: Vector3, _s: float) -> bool:
-	return false
+## 맨손 밀치기 (탄이 다 떨어졌을 때): 돌피하기와 같은 탭·차징 돌진. 맞으면 밀려나고 경직 + 피해(차징할수록 큼)
+## 이 PC(클라이언트)가 맞히면 서버에 알리고, 서버가 거리·기록을 검사해 적용
+func deliver_push(a: Fighter, t: Fighter, impulse: Vector3, stun: float) -> bool:
+	if t.dead or is_ko(t) or not is_playing() or (teams >= 2 and t.team == a.team):
+		return false
+	if net_now() < float(invuln_until.get(t.slot, 0.0)):
+		return false
+	if is_client():
+		send_to_server(["push", t.slot, impulse, stun, a.global_position, t.global_position, _render_time(t)])
+		_show_hitmark(false)
+		return true
+	return _apply_push(t, impulse, stun, a)
+
+
+func _apply_push(t: Fighter, impulse: Vector3, stun: float, a: Fighter) -> bool:
+	if t.dead or is_ko(t):
+		return false
+	var k := clampf((stun - Fighter.TAP_STUN) / (Fighter.STUN_MAX - Fighter.TAP_STUN), 0.0, 1.0)
+	var dmg := int(round(lerpf(float(PUSH_DMG_TAP), float(PUSH_DMG_MAX), k)))
+	if not t.remote:
+		t.receive_push(impulse, stun, a)
+	else:
+		send_to_peer(t.peer_id, ["knock", impulse, stun, a.slot if a else -1])
+	_damage(t, a, dmg, WPN.FIST, impulse)
+	return true
+
+
+## 서버: 사람이 맨손 밀치기를 맞혔다고 알림 — 맨손인지, 가까웠는지, 그때 상대가 거기 있었는지 검사
+func _server_receive_push(a: Fighter, target_slot: int, impulse: Vector3, stun: float, apos: Vector3, tpos: Vector3, tt: float) -> void:
+	if a.dead or is_ko(a) or not is_playing() or target_slot < 0 or target_slot >= fighters.size():
+		return
+	if String(weapon.get(a.slot, "")) != WPN.FIST:
+		return
+	var t := fighters[target_slot]
+	if t == a:
+		return
+	if apos.distance_to(a.global_position) > 3.0:
+		return
+	if tpos.distance_to(_pos_at(t, tt)) > 2.0 and tpos.distance_to(t.global_position) > 2.0:
+		return
+	if apos.distance_to(tpos) > a.push_reach + 1.2:
+		return
+	var h := Vector3(impulse.x, 0.0, impulse.z).limit_length(Fighter.PUSH_FORCE + 1.0)
+	_apply_push(t, Vector3(h.x, clampf(impulse.y, 0.0, 6.0), h.z), clampf(stun, 0.0, Fighter.STUN_MAX), a)
 
 
 # ================================================================ 매 프레임
@@ -857,6 +1384,9 @@ func _physics_process(delta: float) -> void:
 		NetRole.SERVER:
 			_server_tick(delta)
 			_step_projs(delta)
+			_update_speeds()
+			if is_playing() or (state == State.COUNTDOWN and play_start_t > 0.0):
+				_items_tick(net_now())
 			return
 		NetRole.CLIENT:
 			_client_tick(delta)
@@ -876,6 +1406,25 @@ func _physics_process(delta: float) -> void:
 					_check_end()
 	_step_projs(delta)
 	_lock_ko()
+	_update_speeds()
+	if not is_client() and (is_playing() or (state == State.COUNTDOWN and (not is_online_match() or play_start_t > 0.0))):
+		_items_tick(net_now())
+
+
+## 이 PC 가 움직이는 캐릭터의 속도: 든 무기 무게 × 운동화 × 거품
+func _update_speeds() -> void:
+	var now := net_now()
+	for f in fighters:
+		if f.remote or (is_client() and f != human):
+			continue
+		var wk := String(weapon.get(f.slot, "rifle"))
+		var m := float(WPN.get_w(wk).move) if wk != WPN.FIST else 1.05
+		if now < float(boost_until.get(f.slot, 0.0)):
+			m *= SPEED_MULT
+		if now < float(slow_until.get(f.slot, 0.0)):
+			m *= SLOW_MULT
+		f.move_speed = MOVE_SPEED * m
+		f.gun_pose = wk != WPN.FIST
 
 
 ## 쓰러져 있는 동안 못 움직임
@@ -887,15 +1436,22 @@ func _lock_ko() -> void:
 			f.lock_timer = maxf(f.lock_timer, 0.1)
 
 
+## R 은 재장전 (기본 '다시 하기' 단축키와 겹침) — 결과 화면 Enter 만 기본대로
+func _unhandled_input(event: InputEvent) -> void:
+	if state == State.ENDED:
+		super(event)
+
+
 func _process(delta: float) -> void:
 	if is_server():
 		return
 	_local_fire(delta)
+	_spin_items(delta)
 	_refresh_guns()
 	hitmark_t = maxf(hitmark_t - delta, 0.0)
 	hurt_t = maxf(hurt_t - delta, 0.0)
 	if human:
-		touch_push_label = "쏘기"
+		touch_push_label = "밀치기" if my_weapon() == WPN.FIST else "쏘기"
 	# 쓰러진 동안 무기 고르기 창
 	if human and is_ko(human) and not picker_open and state == State.PLAYING:
 		picker_open = true
@@ -904,6 +1460,19 @@ func _process(delta: float) -> void:
 
 
 var _picker_hold := false
+
+
+## 아이템이 둥둥 떠서 돎
+func _spin_items(delta: float) -> void:
+	var t := Time.get_ticks_msec() / 1000.0
+	for id in items:
+		var n = items[id].node
+		if n == null or not is_instance_valid(n):
+			continue
+		var sp: Node3D = (n as Node3D).get_node_or_null("Spin")
+		if sp:
+			sp.rotation.y += delta * 1.8
+			sp.position.y = 0.8 + sin(t * 2.5 + float(id)) * 0.12
 var _guns := {}                         ## slot -> [무기 이름, 손에 든 물총 모형]
 
 
@@ -913,16 +1482,58 @@ func _refresh_guns() -> void:
 		if not is_instance_valid(f) or f.torso == null:
 			continue
 		var wk := String(weapon.get(f.slot, "rifle"))
-		var cur: Array = _guns.get(f.slot, [])
-		if cur.is_empty() or String(cur[0]) != wk or not is_instance_valid(cur[1]):
-			if not cur.is_empty() and is_instance_valid(cur[1]):
-				(cur[1] as Node3D).queue_free()
+		f.gun_pose = wk != WPN.FIST
+		var gc: Array = _guns.get(f.slot, [])
+		if gc.is_empty() or String(gc[0]) != wk or not is_instance_valid(gc[1]):
+			if not gc.is_empty() and is_instance_valid(gc[1]):
+				(gc[1] as Node3D).queue_free()
 			var g := _gun_model(wk)
 			f.torso.add_child(g)
 			g.position = Vector3(0.1, 0.4, -0.36)
-			_guns[f.slot] = [wk, g]
-			cur = _guns[f.slot]
-		(cur[1] as Node3D).visible = not f.downed
+			_guns[f.slot] = [wk, g, gc[2] if gc.size() > 2 else null]
+			gc = _guns[f.slot]
+		(gc[1] as Node3D).visible = not f.downed
+		# 우비 (노란 겉옷): 막이가 남아 있는 동안
+		var coat_on := armor.has(f.slot) and not f.downed
+		var coat = gc[2]
+		if coat_on and (coat == null or not is_instance_valid(coat)):
+			coat = _coat_model()
+			f.torso.add_child(coat)
+			gc[2] = coat
+		if coat != null and is_instance_valid(coat):
+			(coat as Node3D).visible = coat_on
+		# 운동화: 발밑에 빨간 바람
+		if net_now() < float(boost_until.get(f.slot, 0.0)) and f.velocity.length() > 2.0 and Engine.get_physics_frames() % 6 == f.slot % 6:
+			_splash_fx(f.global_position + Vector3(0, 0.15, 0), Color(1.0, 0.5, 0.4), 0.4)
+
+
+func _coat_model() -> Node3D:
+	var root := Node3D.new()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.86, 0.2)
+	m.roughness = 0.3
+	var body := MeshInstance3D.new()
+	var c := CapsuleMesh.new()
+	c.radius = 0.33
+	c.height = 0.95
+	c.radial_segments = 12
+	c.rings = 4
+	body.mesh = c
+	body.material_override = m
+	body.position = Vector3(0, 0.22, 0)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(body)
+	var hood := MeshInstance3D.new()
+	var hs := SphereMesh.new()
+	hs.radius = 0.34
+	hs.height = 0.5
+	hs.is_hemisphere = true
+	hood.mesh = hs
+	hood.material_override = m
+	hood.position = Vector3(0, 0.95, 0.03)
+	hood.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(hood)
+	return root
 
 
 func _muzzle(slot: int) -> Vector3:
@@ -966,6 +1577,22 @@ func _gun_model(wk: String) -> Node3D:
 			var b := _gsph(root, 0.12, Vector3(0, 0.02, -0.44), _gmat(Color(1.0, 0.5, 0.65)))
 			b.scale = Vector3(1, 1, 0.8)
 			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.05), dark)
+		"hose":
+			_gcyl(root, 0.07, 0.45, Vector3(0, 0, -0.1), _gmat(Color(0.85, 0.2, 0.2)), true)
+			_gcyl(root, 0.045, 0.2, Vector3(0, 0, -0.42), _gmat(Color(0.85, 0.75, 0.3)), true)
+			_gcyl(root, 0.16, 0.12, Vector3(0, -0.05, 0.22), _gmat(Color(0.85, 0.2, 0.2)), true)
+			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.0), dark)
+		"burst":
+			_gbox(root, Vector3(0.12, 0.13, 0.48), Vector3(0, 0, -0.03), body)
+			for bx: float in [-0.035, 0.0, 0.035]:
+				_gcyl(root, 0.018, 0.22, Vector3(bx, 0.02, -0.36), dark, true)
+			_gcyl(root, 0.06, 0.2, Vector3(0, 0.12, 0.02), water, true)
+			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.08), dark)
+		"bubble":
+			_gsph(root, 0.15, Vector3(0, 0.02, 0.02), body)
+			_gcyl(root, 0.06, 0.3, Vector3(0, 0.02, -0.25), dark, true)
+			_gcyl(root, 0.1, 0.04, Vector3(0, 0.02, -0.41), water, true)
+			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.14, 0.08), dark)
 		"gatling":
 			_gbox(root, Vector3(0.2, 0.18, 0.36), Vector3(0, 0, 0.02), body)
 			for i in 6:
@@ -1099,20 +1726,35 @@ func on_client_message(pid: int, msg: Array) -> void:
 			_loaded[pid] = true
 			if f:
 				send_to_peer(pid, ["scores", kos, deaths])
+				send_to_peer(pid, ["it_all", _items_list()])
+				for o in fighters:
+					if o != f:
+						send_to_peer(pid, ["wsw", o.slot, String(weapon.get(o.slot, ""))])
 		"st":
-			if f and msg.size() >= 3 and _loaded.has(pid) and play_start_t > 0.0 and float(msg[1]) >= play_start_t:
+			if f and msg.size() >= 3 and _loaded.has(pid) and play_start_t > 0.0:
 				_server_receive_state(f, float(msg[1]), msg[2])
 		"wpn":
-			if f and msg.size() >= 2 and WPN.W.has(String(msg[1])):
+			if f and msg.size() >= 2 and WPN.LIST.has(String(msg[1])):
 				next_weapon[f.slot] = String(msg[1])
 				if state == State.COUNTDOWN:
-					weapon[f.slot] = String(msg[1])
+					inv_kinds[f.slot] = [String(msg[1])]
+					picked[f.slot] = true
+					_set_weapon(f.slot, String(msg[1]))
 		"fire":
 			if f and is_playing() and not is_ko(f) and msg.size() >= 5 and msg[3] is Vector3 and msg[4] is PackedVector3Array:
 				_server_receive_fire(f, pid, int(msg[1]), String(msg[2]), msg[3], msg[4])
 		"hit":
 			if f and msg.size() >= 4:
 				_server_receive_hit(f, int(msg[1]), int(msg[2]), float(msg[3]))
+		"push":
+			if f and msg.size() >= 8 and msg[2] is Vector3:
+				_server_receive_push(f, int(msg[1]), msg[2], float(msg[3]), msg[4], msg[5], float(msg[6]))
+		"sw":
+			# 든 무기 바꿈: 가진 총이거나 맨손만
+			if f and msg.size() >= 2:
+				var nk := String(msg[1])
+				if nk == WPN.FIST or (inv_kinds.get(f.slot, []) as Array).has(nk):
+					_set_weapon(f.slot, nk)
 		"pop":
 			if msg.size() >= 4:
 				broadcast(["pop", String(msg[1]), msg[2], msg[3]], true, pid)
@@ -1265,25 +1907,77 @@ func on_server_message(msg: Array) -> void:
 			var sf := _fighter_at(int(msg[2]))
 			if sf and sf.remote:
 				sf.push_anim = 0.12
-			if sf and human and sf.global_position.distance_to(human.global_position) < 35.0:
-				Sfx.play("dash", -16.0, randf_range(1.5, 1.8))
+			if sf:
+				_shot_sound(String(msg[3]), false, sf.global_position)
 			_spawn_shot(int(msg[1]), int(msg[2]), String(msg[3]), msg[4], msg[5], false, false)
 		"boom":
 			_splash_fx(msg[1], WPN.get_w("balloon").color, 2.2)
 			if human and (msg[1] as Vector3).distance_to(human.global_position) < 40.0:
-				Sfx.play("bump", -2.0, 0.8)
+				Sfx.play("water_ko", -4.0 - (msg[1] as Vector3).distance_to(human.global_position) * 0.25, 0.85)
 		"hp":
 			var old := my_hp
 			my_hp = float(msg[1])
 			if my_hp < old - 0.5:
 				hurt_t = 0.5
 				hurt_dir = msg[3] if msg.size() > 3 and msg[3] is Vector3 else Vector3.ZERO
-				Sfx.play("bump", -8.0, 1.4)
-		"hm":
-			_show_hitmark(bool(msg[1]))
+		"hit":
+			_on_hit_event(int(msg[1]), int(msg[2]), msg[3], int(msg[4]), bool(msg[5]), String(msg[6]) if msg.size() > 6 else "")
 		"knock":
-			if human and not human.dead:
-				human.velocity += msg[1]
+			if human and not human.dead and not is_ko(human):
+				if msg.size() >= 3:
+					human.receive_push(msg[1], float(msg[2]), _fighter_at(int(msg[3])) if msg.size() > 3 else null)
+				else:
+					human.velocity += msg[1]
+		"arm":
+			my_armor = float(msg[1])
+		"armoff":
+			armor.erase(int(msg[1]))
+		"slow":
+			my_slow_until = net_now() + float(msg[1])
+			if human:
+				slow_until[human.slot] = my_slow_until
+		"wsw":
+			var wf := _fighter_at(int(msg[1]))
+			if wf and wf != human:
+				weapon[wf.slot] = String(msg[2])
+		"it_all":
+			for id in items.keys():
+				_item_remove_node(id)
+			items.clear()
+			for e in msg[1]:
+				items[int(e[0])] = {"k": String(e[1]), "p": e[2], "spot": -1, "node": null}
+				_item_show(int(e[0]))
+		"it_add":
+			var nid := int(msg[1])
+			if not items.has(nid):
+				items[nid] = {"k": String(msg[2]), "p": msg[3], "spot": -1, "node": null}
+				_item_show(nid)
+				if human and (msg[3] as Vector3).distance_to(human.global_position) < 25.0:
+					Sfx.play("item_spawn", -6.0)
+		"it_take":
+			var tid := int(msg[1])
+			var tf := _fighter_at(int(msg[2]))
+			var tk := String(msg[3])
+			var tp: Vector3 = items[tid].p if items.has(tid) else (tf.global_position if tf else Vector3.ZERO)
+			_item_remove_node(tid)
+			items.erase(tid)
+			if tf:
+				match tk:
+					"armor":
+						armor[tf.slot] = ARMOR_ITEM
+					"speed":
+						boost_until[tf.slot] = now + SPEED_SEC
+					_:
+						if tk.begins_with("g:") and tf != human:
+							weapon[tf.slot] = tk.substr(2)
+				if tf == human:
+					_local_take(tk, String(msg[4]))
+					Sfx.play("pickup", -2.0, 1.0)
+					if randf() < 0.5:
+						human.voice("pickup", 0.0)
+				elif human and tp.distance_to(human.global_position) < 20.0:
+					Sfx.play("pickup", -14.0, 1.1)
+				_splash_fx(tp + Vector3(0, 0.8, 0), Color(1.0, 0.95, 0.6), 0.8)
 		"ko":
 			var v := _fighter_at(int(msg[1]))
 			var a := _fighter_at(int(msg[2]))
@@ -1291,12 +1985,16 @@ func on_server_message(msg: Array) -> void:
 				deaths[v.slot] = int(msg[5])
 				ko_until[v.slot] = now + RESPAWN_SEC
 				_set_ko_pose(v, true)
-				_splash_fx(v.global_position + Vector3(0, 1.0, 0), Color(0.4, 0.75, 1.0), 2.0)
-				if human and v.global_position.distance_to(human.global_position) < 30.0:
+				_splash_fx(v.global_position + Vector3(0, 1.0, 0), Color(0.4, 0.75, 1.0), 3.0)
+				armor.erase(v.slot)
+				if human and v.global_position.distance_to(human.global_position) < 40.0:
 					v.voice("surprise", 0.0)
+					Sfx.play("water_ko", -2.0 - v.global_position.distance_to(human.global_position) * 0.2, 1.0)
+				if v == human:
+					human.shake = maxf(human.shake, 0.7)
 			if a:
 				kos[a.slot] = int(msg[4])
-			var wname := String(WPN.get_w(String(msg[3])).name)
+			var wname := WPN.display_name(String(msg[3]))
 			var line := ("%s → %s  (%s)" % [a.display_name, v.display_name, wname]) if a and v else ("%s 흠뻑!" % (v.display_name if v else "?"))
 			var col := Color(1.0, 0.85, 0.4) if (a == human or v == human) else Color(0.92, 0.95, 1.0)
 			_feed(line, col)
@@ -1312,14 +2010,19 @@ func on_server_message(msg: Array) -> void:
 				weapon[f.slot] = String(msg[3])
 				_set_ko_pose(f, false)
 				invuln_until[f.slot] = now + INVULN_SEC
+				armor.erase(f.slot)
+				boost_until.erase(f.slot)
+				slow_until.erase(f.slot)
 				if f == human:
 					_teleport(f, msg[2])
 					my_hp = MAX_HP
-					_equip_local(String(msg[3]))
+					my_armor = 0.0
+					my_boost_until = 0.0
+					my_slow_until = 0.0
+					_give_local(String(msg[3]))
 					picker_open = false
 				elif not f.remote:
 					_teleport(f, msg[2])
-				f.move_speed = MOVE_SPEED * float(WPN.get_w(String(msg[3])).move)
 		"scores":
 			for k in msg[1]:
 				kos[int(k)] = int(msg[1][k])

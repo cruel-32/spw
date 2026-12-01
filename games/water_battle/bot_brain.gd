@@ -1,6 +1,7 @@
 extends Node
 ## 물총 대작전 봇 (권한 쪽에서만): 길찾기 그물을 따라 엄폐물·건물·옥상을 돌아다니다가
 ## 보이는 적이 무기 사거리 안이면 옆걸음하며 쏨. 체력이 낮으면 엄폐물로 물러남. 저격총이면 옥상·창가를 좋아함
+## 체력이 낮거나 탄이 모자라면 가까운 물병·탄약통·총을 주우러 감. 맨손이면 다가가서 밀치기(탭·차징 돌진)
 
 var game                     ## water_game.gd
 var f: Fighter
@@ -20,6 +21,9 @@ var _jump_t := 0.0
 var _grudge := {}
 var _clock := 0.0
 var _retreat := false
+var _item_id := -1
+var _charge_t := 0.0
+var _tap_t := 0.0
 
 
 func _ready() -> void:
@@ -33,10 +37,11 @@ func on_hit(att: Fighter) -> void:
 
 func _physics_process(delta: float) -> void:
 	_clock += delta
-	if f == null or f.dead or not game.is_playing() or game.is_ko(f):
+	if f == null or f.dead or game.is_ko(f) or not (game.is_playing() or game.countdown_move(f)):
 		if f:
 			f.intent_move = Vector3.ZERO
 			f.intent_face = Vector3.ZERO
+			f.intent_charge = false
 			f.aiming = false
 			has_goal = false
 		return
@@ -44,23 +49,94 @@ func _physics_process(delta: float) -> void:
 		return
 	f.intent_jump = false
 	var wk := String(game.weapon.get(f.slot, "rifle"))
+	var fist: bool = wk == game.WPN.FIST
 	var w: Dictionary = game.WPN.get_w(wk)
 	var eff := minf(float(w.range) * 0.8, 32.0) if wk != "sniper" else 60.0
+	if fist:
+		eff = 20.0
 	_think -= delta
 	if _think <= 0.0:
 		_think = 0.3 + rng.randf() * 0.2
 		target = _pick_target(eff + 6.0)
 		var hp := float(game._hp.get(f.slot, 100.0))
-		_retreat = hp < 35.0 and target != null and rng.randf() < 0.7
-		if target == null and (not has_goal or f.global_position.distance_to(goal) < 1.5):
+		_retreat = hp < 35.0 and target != null and rng.randf() < 0.7 and not fist
+		# 아이템: 체력이 낮으면 물병, 탄이 모자라면 탄약통·총, 가끔 가까운 총
+		_item_id = _want_item(hp, fist)
+		if _item_id >= 0 and (target == null or fist or _retreat):
+			_go(game.items[_item_id].p)
+		elif target == null and (not has_goal or f.global_position.distance_to(goal) < 1.5):
 			_choose_roam(wk)
-	if target:
+	if _item_id >= 0 and not game.items.has(_item_id):
+		_item_id = -1
+		has_goal = false
+	if target and fist:
+		_melee(delta)
+	elif target and game.is_playing() and not (_item_id >= 0 and _retreat):
+		f.intent_charge = false
 		_fight(delta, wk, w, eff)
 	else:
+		f.intent_charge = false
 		f.aiming = false
 		f.intent_face = Vector3.ZERO
 		_follow()
 	_unstick(delta)
+
+
+## 주우러 갈 아이템 (없으면 -1): 필요한 것 중 가장 가까운 것 (40m 안)
+func _want_item(hp: float, fist: bool) -> int:
+	var need_ammo: bool = game.bot_needs_ammo(f)
+	var best := -1
+	var bd := 40.0
+	for id in game.items:
+		var it: Dictionary = game.items[id]
+		var k := String(it.k)
+		var d := f.global_position.distance_to(it.p)
+		var want := false
+		if k == "hp":
+			want = hp < 55.0
+		elif k == "ammo":
+			want = need_ammo and not fist
+		elif k.begins_with("g:"):
+			want = fist or need_ammo or d < 12.0
+		elif k == "armor" or k == "speed":
+			want = d < 15.0
+		if fist and k.begins_with("g:"):
+			d *= 0.5                      # 맨손이면 총이 제일 급함
+		if want and d < bd:
+			bd = d
+			best = id
+	return best
+
+
+## 맨손: 가까우면 탭 밀치기, 조금 멀면 차징해서 돌진
+func _melee(delta: float) -> void:
+	var to := target.global_position - f.global_position
+	var flat := Vector3(to.x, 0, to.z)
+	var d := flat.length()
+	f.aiming = false
+	f.intent_face = flat.normalized()
+	_tap_t -= delta
+	if _charge_t > 0.0:
+		_charge_t += delta
+		f.intent_move = Vector3.ZERO
+		if _charge_t > rng.randf_range(0.45, 0.8) or d < 2.0:
+			f.intent_charge = false            # 놓기 → 돌진
+			_charge_t = 0.0
+		return
+	if d < 2.2:
+		f.intent_move = flat.normalized() * 0.3
+		if _tap_t <= 0.0:
+			f.intent_charge = not f.intent_charge
+			if not f.intent_charge:
+				_tap_t = rng.randf_range(0.25, 0.6)
+		return
+	f.intent_charge = false
+	if d < 6.5 and rng.randf() < 0.04 and f.cooldown_timer <= 0.0:
+		f.intent_charge = true
+		_charge_t = 0.01
+		return
+	_go(target.global_position)
+	_follow()
 
 
 func _pick_target(max_d: float) -> Fighter:
@@ -98,7 +174,8 @@ func _choose_roam(wk: String) -> void:
 		# 아무 적 근처로
 		var others: Array = game.fighters.filter(func(o): return o != f and not o.dead and not (game.teams >= 2 and o.team == f.team))
 		if others.is_empty():
-			p = Vector3(rng.randf_range(-25, 25), 0, rng.randf_range(-25, 25))
+			var hh: float = a.half * 0.8
+			p = Vector3(rng.randf_range(-hh, hh), 0, rng.randf_range(-hh, hh))
 		else:
 			var o: Fighter = others[rng.randi_range(0, others.size() - 1)]
 			p = o.global_position - a.position
@@ -155,6 +232,7 @@ func _go(p: Vector3) -> void:
 func _follow() -> void:
 	if path.is_empty():
 		f.intent_move = Vector3.ZERO
+		has_goal = false                 # 길이 없었음 (그물이 아직 덜 붙었거나 갈 수 없는 곳) → 다음에 다시 고름
 		return
 	var me := f.global_position
 	while path_i < path.size():

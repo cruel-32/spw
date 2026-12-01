@@ -118,6 +118,8 @@ var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번�
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
+var flinch_t := 0.0                    ## 맞아서 움찔 (물총 대작전: 맞을 때마다 잠깐 뒤로 젖혀짐)
+var flinch_amt := 1.0
 var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (물총 대작전)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
@@ -312,7 +314,12 @@ func is_stunned() -> bool:
 
 
 func can_act() -> bool:
-    return not dead and (game == null or game.is_playing())
+    if dead:
+        return false
+    if game == null or game.is_playing():
+        return true
+    # 카운트다운에도 움직이게 하는 게임 (물총 대작전: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
+    return game.has_method(&"countdown_move") and bool(game.countdown_move(self))
 
 
 # ================================================================ 구성
@@ -2060,6 +2067,19 @@ func _animate(delta: float) -> void:
         if c >= 0.999:
             jitter = sin(_t * 60.0) * 0.025
 
+    if flinch_t > 0.0 and not downed:
+        # 움찔: 윗몸·고개가 뒤로 젖혀지고 팔이 들리며 살짝 떨림 (맞은 순간 가장 크게)
+        var fk := clampf(flinch_t / 0.22, 0.0, 1.0) * flinch_amt
+        fk = fk * fk * (3.0 - 2.0 * fk)
+        flinch_t = maxf(flinch_t - delta, 0.0)
+        bend += 0.45 * fk
+        lean += 0.18 * fk
+        head_x -= 0.45 * fk
+        arm_spread += 0.5 * fk
+        la += 0.5 * fk
+        ra += 0.35 * fk
+        jitter += sin(_t * 70.0) * 0.035 * fk
+        k = 1.0
     left_leg.rotation.x = s + _air_blend * 0.5
     right_leg.rotation.x = -s - _air_blend * 0.2
     left_arm.rotation.x = lerpf(left_arm.rotation.x, la, k)
@@ -2205,6 +2225,13 @@ func _make_dust(step: bool) -> CPUParticles3D:
     add_child(p)
     return p
 
+
+
+## 물에 맞음 (보기만): 움찔 + 몸이 눌렸다 펴짐. amt 0~1.5 (큰 피해일수록 크게)
+func water_hit(amt: float) -> void:
+    flinch_t = 0.22
+    flinch_amt = clampf(amt, 0.4, 1.5)
+    _squash = maxf(_squash, 0.25 + 0.35 * clampf(amt, 0.0, 1.0))
 
 
 ## 맞은 순간: 맞은 쪽(밀린 방향 반대)에서 노란·흰 별이 튄다 (원격 캐릭터는 동기화가 경직 시작 때 부름)

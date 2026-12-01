@@ -47,8 +47,8 @@ func _ready() -> void:
 	if not menu_mode:
 		var cfg: Dictionary = server_config if not server_config.is_empty() else Net.match_config
 		var m = GameRegistry.get_or_default(String(cfg.get("game_id", offline_game_id)))
-		if m != null and float(m.arena_half) > 0.0:
-			arena_half = float(m.arena_half)
+		if m != null and float(m.arena_half_for(cfg)) > 0.0:
+			arena_half = float(m.arena_half_for(cfg))
 		if m != null and not bool(m.show_ground):
 			_show_ground = false
 	if not server_config.is_empty():
@@ -203,6 +203,10 @@ func _build_terrain() -> void:
 	terrain = TERRAIN_SCRIPT.new()
 	terrain.name = "Terrain"
 	terrain.flat_half = arena_half + 4.0
+	# 넓은 경기장(물총 대작전 큰 도시): 둘레 산맥이 경기장 모서리를 덮지 않게 지형을 넓힘
+	var need := (arena_half + 4.0) * 1.42 + 8.0 + 56.0 + 16.0
+	if need > 128.0:
+		terrain.size = int(ceil(need * 2.0 / 64.0)) * 64
 	terrain.headless = not server_config.is_empty() or not _show_ground
 	add_child(terrain)
 	terrain.generate(mat)
@@ -241,10 +245,11 @@ func _scatter_trees() -> void:
 	var tries := 0
 	while placed < tree_count and tries < 3000:
 		tries += 1
-		var x := rng.randf_range(-100.0, 100.0)
-		var z := rng.randf_range(-100.0, 100.0)
+		var span := maxf(100.0, arena_half + 30.0)        # 넓은 경기장이면 그 둘레에
+		var x := rng.randf_range(-span, span)
+		var z := rng.randf_range(-span, span)
 		var d := Vector2(x, z).length()
-		if d > 95.0 or _in_arena_zone(x, z, SCENERY_MARGIN):
+		if d > span - 5.0 + maxf(arena_half - 70.0, 0.0) * 0.42 or _in_arena_zone(x, z, SCENERY_MARGIN):
 			continue
 		if terrain.get_slope(x, z) > 0.25 or terrain.get_height(x, z) > 14.0:
 			continue
@@ -310,8 +315,9 @@ func _scatter_rocks() -> void:
 	var tries := 0
 	while placed < rock_count and tries < 3000:
 		tries += 1
-		var x := rng.randf_range(-105.0, 105.0)
-		var z := rng.randf_range(-105.0, 105.0)
+		var rspan := maxf(105.0, arena_half + 35.0)
+		var x := rng.randf_range(-rspan, rspan)
+		var z := rng.randf_range(-rspan, rspan)
 		if _in_arena_zone(x, z, SCENERY_MARGIN):
 			continue
 		var s := rng.randf_range(0.5, 2.6)

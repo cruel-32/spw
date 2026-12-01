@@ -1,12 +1,10 @@
-extends Control
-## 물총 대작전 화면: 시간·내 순위(위), 쓰러뜨림 알림(오른쪽), 체력(왼쪽 아래), 무기·탄(오른쪽 아래),
-## 조준점(가운데, 퍼짐·맞힘 표시, 저격 조준경), 맞으면 가장자리 물빛, 쓰러졌을 때·카운트다운 무기 고르기, Tab 점수표
+extends "res://games/rock_dodge/hud.gd"
+## 물총 대작전 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 시점·채팅·옵션·다시 하기·나가기 버튼,
+## 끝나면 결과 버튼 / 온라인은 라운드 결과 패널 — 돌피하기 화면 것을 그대로 씀)
+##   위 가운데: 남은 시간 · 오른쪽: 내 순위·쓰러뜨림 알림 · 왼쪽 아래: 체력·우비·운동화/거품 · 오른쪽 아래: 든 총·탄, 다른 총
+##   가운데: 조준점(퍼짐·맞힘·저격 조준경·밀치기 차징), 카운트다운·쓰러짐 글, 무기 고르기 창, Tab 점수표
 
-const UI := preload("res://scripts/ui/ui_kit.gd")
 const WPN := preload("res://games/water_battle/weapons.gd")
-const Teams := preload("res://scripts/core/teams.gd")
-
-var game
 
 var _time: Label
 var _rank: Label
@@ -14,15 +12,17 @@ var _feed: VBoxContainer
 var _hp_label: Label
 var _wpn_label: Label
 var _ammo_label: Label
-var _center: Label
+var _alt_label: Label
+var _status: Label
 var _picker: PanelContainer
 var _picker_title: Label
+var _picker_tip: Label
 var _cards := {}
 var _board: PanelContainer
 var _board_grid: GridContainer
 var _ov: Control
-var _touch := false
 var _reload_btn: Button
+var _swap_btn: Button
 var _pick_btn: Button
 
 
@@ -35,6 +35,14 @@ func _ready() -> void:
 	_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ov.draw.connect(_draw_ov)
 	add_child(_ov)
+	_help = _make_label(16)
+	if _touch:
+		_help.text = "왼쪽 스틱 이동 · 오른쪽 드래그 시점 · 조준 · 쏘기\n탄이 없으면 쏘기 버튼 = 밀치기 (길게 = 차징 돌진)"
+	else:
+		_help.text = "WASD 이동 · 마우스 시점 · 오른쪽 클릭 조준 · 왼쪽 클릭 쏘기\nR 장전 · Q 총 바꾸기 · Tab 점수 · 탄이 없으면 밀치기 (길게 = 차징 돌진)"
+	_help.position = Vector2(22, 20)
+	_build_menu_bar()
+	_build_result_box()
 	_time = UI.heading("", 28, UI.CREAM)
 	_time.add_theme_stylebox_override("normal", UI.box(UI.INK, 22, 22, UI.INK, 0, 4))
 	_time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -47,31 +55,51 @@ func _ready() -> void:
 	_hp_label = UI.title("", 30, UI.CREAM)
 	UI.outline(_hp_label, 8)
 	add_child(_hp_label)
+	_status = UI.heading("", 18, UI.CREAM)
+	UI.outline(_status, 6)
+	add_child(_status)
 	_wpn_label = UI.heading("", 18, UI.CREAM)
 	UI.outline(_wpn_label, 6)
 	add_child(_wpn_label)
 	_ammo_label = UI.title("", 38, UI.CREAM)
 	UI.outline(_ammo_label, 8)
 	add_child(_ammo_label)
+	_alt_label = UI.heading("", 16, UI.CREAM)
+	UI.outline(_alt_label, 5)
+	add_child(_alt_label)
 	_center = UI.title("", 40, UI.CREAM)
 	UI.outline(_center, 10)
 	_center.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_center)
+	_sub = _make_label(20, true)
+	_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_build_picker()
 	_build_board()
 	if _touch:
 		_reload_btn = UI.plain_button("재장전")
 		_reload_btn.focus_mode = Control.FOCUS_NONE
 		_reload_btn.pressed.connect(func(): game.start_reload())
+		_reload_btn.add_to_group("touch_block")
 		add_child(_reload_btn)
-	_pick_btn = UI.plain_button("무기 바꾸기 (다음에)")
+		_swap_btn = UI.plain_button("총 바꾸기")
+		_swap_btn.focus_mode = Control.FOCUS_NONE
+		_swap_btn.pressed.connect(func(): game.switch_gun())
+		_swap_btn.add_to_group("touch_block")
+		add_child(_swap_btn)
+	_pick_btn = UI.pill_button("다시 나올 때 무기", UI.BLUE)
 	_pick_btn.focus_mode = Control.FOCUS_NONE
+	_pick_btn.add_to_group("touch_block")
 	_pick_btn.pressed.connect(func():
 		game._picker_hold = not game._picker_hold
 		game.picker_open = game._picker_hold
 		if game.picker_open:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
 	add_child(_pick_btn)
+
+
+## 돌피하기 화면의 바람·밀치기 막대는 안 그림 (조준점 칸에서 따로)
+func _draw() -> void:
+	pass
 
 
 func _build_picker() -> void:
@@ -97,9 +125,9 @@ func _build_picker() -> void:
 		b.pressed.connect(func(): game.choose_weapon(kk))
 		row.add_child(b)
 		_cards[k] = b
-	var tip := UI.label("숫자 1~5 · 누르면 다음에 다시 나올 때 그 무기로", 15, UI.MUTED)
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(tip)
+	_picker_tip = UI.label("", 15, UI.MUTED)
+	_picker_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_picker_tip)
 	_picker.visible = false
 	add_child(_picker)
 
@@ -119,27 +147,38 @@ func _build_board() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).physical_keycode
-		if k >= KEY_1 and k <= KEY_5:
+		if k >= KEY_1 and k <= KEY_5 and (game.picker_open or game.state == game.State.COUNTDOWN):
 			game.choose_weapon(WPN.LIST[k - KEY_1])
 		elif k == KEY_R:
 			game.start_reload()
+		elif k == KEY_Q:
+			game.switch_gun()
 
 
 func _process(delta: float) -> void:
 	if game == null:
 		return
+	_tick_leave(delta)
 	var scr := get_viewport_rect().size
+	if _bar:
+		_bar.position = Vector2(scr.x - _bar.size.x - 22.0, 18.0)
+	_update_result_box()
 	var me: Fighter = game.human
-	# 시간
+	var now: float = game.net_now()
+	# 시간 (+ 라운드)
 	var left := 0.0
 	if game.state == game.State.COUNTDOWN:
 		left = game.TIME_LIMIT
 	elif game.play_start_t > 0.0:
-		left = maxf(game.TIME_LIMIT - (game.net_now() - game.play_start_t), 0.0)
+		left = maxf(game.TIME_LIMIT - (now - game.play_start_t), 0.0)
 	_time.text = "%d:%02d" % [int(left) / 60, int(left) % 60]
+	var ser: Dictionary = game.series()
+	if int(ser.get("total", 1)) > 1:
+		_time.text = "라운드 %d/%d   " % [int(ser.round), int(ser.total)] + _time.text
 	_time.reset_size()
 	_time.position = Vector2((scr.x - _time.size.x) * 0.5, 14)
 	# 내 순위
+	var top_y: float = (_bar.position.y + _bar.size.y + 12.0) if _bar else 70.0
 	if me:
 		var order: Array = game._solo_order()
 		var r := order.find(me) + 1
@@ -152,75 +191,125 @@ func _process(delta: float) -> void:
 			t = " · ".join(parts) + "\n" + t
 		_rank.text = t
 		_rank.reset_size()
-		_rank.position = Vector2(scr.x - _rank.size.x - 20, 70)
+		_rank.position = Vector2(scr.x - _rank.size.x - 20, top_y)
 	# 알림
-	var now := Time.get_ticks_msec() / 1000.0
+	var tnow := Time.get_ticks_msec() / 1000.0
 	for c in _feed.get_children():
 		c.queue_free()
 	for e in game.feed:
-		if now - float(e[2]) > 6.0:
+		if tnow - float(e[2]) > 6.0:
 			continue
 		var l := UI.label(String(e[0]), 17, e[1])
 		UI.outline(l, 5)
 		_feed.add_child(l)
-	_feed.position = Vector2(scr.x - 360, 140)
-	# 체력 · 탄
+	_feed.position = Vector2(scr.x - 420, top_y + _rank.size.y + 14.0)
+	# 체력 · 상태
 	var alive: bool = me != null and not game.is_ko(me)
+	var touch_up := 190.0 if _touch else 0.0
 	_hp_label.visible = me != null
-	_hp_label.text = "물기 %d%%" % int(round(100.0 - game.my_hp)) if false else "체력 %d" % int(ceil(game.my_hp))
+	_hp_label.text = "체력 %d" % int(ceil(game.my_hp)) + ("   우비 %d" % int(ceil(game.my_armor)) if game.my_armor > 0.0 else "")
 	_hp_label.reset_size()
-	_hp_label.position = Vector2(28, scr.y - 92 - (190.0 if _touch else 0.0))
+	_hp_label.position = Vector2(28, scr.y - 92 - touch_up)
+	var st := PackedStringArray()
+	if now < game.my_boost_until:
+		st.append("운동화 %d초" % ceili(game.my_boost_until - now))
+	if now < game.my_slow_until:
+		st.append("거품! 느려짐 %d초" % ceili(game.my_slow_until - now))
+	_status.text = " · ".join(st)
+	_status.visible = alive and not st.is_empty()
+	_status.reset_size()
+	_status.position = Vector2(28, scr.y - 128 - touch_up)
+	# 든 총 · 탄
 	var wk: String = game.my_weapon()
-	var w: Dictionary = WPN.get_w(wk)
-	_wpn_label.text = "%s  ·  %s" % [String(w.name), String(w.kind)]
-	_wpn_label.reset_size()
-	_ammo_label.text = ("재장전…" if game.reload_t > 0.0 else "%d / %d" % [int(game.ammo), int(w.mag)])
-	_ammo_label.reset_size()
+	var fist: bool = wk == WPN.FIST
 	var ay := scr.y - 80 - (260.0 if _touch else 0.0)
+	if fist:
+		_wpn_label.text = "맨손 밀치기"
+		_ammo_label.text = "탄 없음"
+		_alt_label.text = "총이나 탄약통을 주우세요 · 꾹 눌렀다 떼면 차징 돌진"
+	else:
+		var w: Dictionary = WPN.get_w(wk)
+		var res := 0
+		if game.cur < game.inv.size():
+			res = int(game.inv[game.cur].res)
+		_wpn_label.text = "%s  ·  %s" % [String(w.name), String(w.kind)]
+		_ammo_label.text = ("재장전…" if game.reload_t > 0.0 else "%d / %d" % [int(game.ammo), res])
+		var alt := ""
+		for i in game.inv.size():
+			if i == game.cur:
+				continue
+			var g: Dictionary = game.inv[i]
+			var tot := int(g.mag) + int(g.res)
+			alt = "%s: %s %s" % ["Q" if not _touch else "바꾸기", String(WPN.get_w(String(g.k)).name), ("%d발" % tot) if tot > 0 else "빔"]
+		_alt_label.text = alt
+	for l: Label in [_wpn_label, _ammo_label, _alt_label]:
+		l.reset_size()
+		l.visible = me != null
 	_ammo_label.position = Vector2(scr.x - _ammo_label.size.x - 28, ay)
 	_wpn_label.position = Vector2(scr.x - _wpn_label.size.x - 28, ay - 26)
+	_alt_label.position = Vector2(scr.x - _alt_label.size.x - 28, ay + _ammo_label.size.y + 2)
 	if _reload_btn:
-		_reload_btn.visible = alive
+		_reload_btn.visible = alive and not fist
 		_reload_btn.reset_size()
 		_reload_btn.position = Vector2(scr.x - _reload_btn.size.x - 28, ay - 70)
-	_pick_btn.visible = me != null and game.state == game.State.PLAYING and alive
-	_pick_btn.text = "닫기" if game._picker_hold else "무기 바꾸기 (다음에)"
+	if _swap_btn:
+		_swap_btn.visible = alive and game.inv.size() >= 2
+		_swap_btn.reset_size()
+		_swap_btn.position = Vector2(scr.x - _swap_btn.size.x - 28 - (_reload_btn.size.x + 10.0 if _reload_btn else 0.0), ay - 70)
+	_pick_btn.visible = me != null and game.state == game.State.PLAYING
+	_pick_btn.text = "닫기" if game._picker_hold else "다시 나올 때 무기"
 	_pick_btn.reset_size()
-	_pick_btn.position = Vector2(20, 16)
+	_pick_btn.position = Vector2(22, 74)
 	# 가운데 글
 	var txt := ""
+	var sub := ""
 	if game.state == game.State.COUNTDOWN:
 		var c := ceili(game.countdown_time - game.state_time)
 		txt = "%d" % c if c > 0 else "시작!"
+		if game.is_client() and game.play_start_t < 0.0:
+			txt = "…"
+			sub = "다른 플레이어를 기다리는 중"
+		elif me and not game.picked.has(me.slot):
+			sub = "무기를 고르면 바로 움직일 수 있어요"
+		else:
+			sub = "움직여서 자리를 잡으세요! 쏘기는 %d초 뒤부터" % maxi(c, 0)
+	elif game.state == game.State.PLAYING and game.state_time < 1.0 and game.elapsed < 1.5:
+		txt = "시작!"
 	elif game.state == game.State.ENDED:
 		txt = String(game.winner_text)
 	elif me and game.is_ko(me):
-		var rs := maxf(float(game.ko_until.get(me.slot, 0.0)) - game.net_now(), 0.0)
+		var rs := maxf(float(game.ko_until.get(me.slot, 0.0)) - now, 0.0)
 		txt = "흠뻑 젖었어요!  %d초 뒤 다시" % ceili(rs)
 	_center.text = txt
 	_center.visible = txt != ""
 	_center.reset_size()
-	_center.position = Vector2((scr.x - _center.size.x) * 0.5, scr.y * 0.2)
+	_center.position = Vector2((scr.x - _center.size.x) * 0.5, scr.y * 0.17)
+	_sub.text = sub
+	_sub.visible = sub != ""
+	_place_centered(_sub, scr.y * 0.17 + _center.size.y + 4.0)
 	# 무기 고르기
 	var show_pick: bool = game.picker_open and game.state != game.State.ENDED
 	_picker.visible = show_pick
 	if show_pick:
-		_picker_title.text = "무기를 고르세요" if game.state == game.State.COUNTDOWN else "다시 나올 때 무기"
+		var cd: bool = game.state == game.State.COUNTDOWN
+		_picker_title.text = "무기를 고르세요" if cd else "다시 나올 때 무기"
+		_picker_tip.text = "숫자 1~5 · 고르면 바로 움직일 수 있어요 (쏘기는 시작 뒤)" if cd else "숫자 1~5 · 다음에 다시 나올 때 그 무기로 · 경기장의 총·물병·탄약통도 주워요"
 		var nx := String(game.next_weapon.get(me.slot, "")) if me else ""
 		for k in _cards:
 			var b: Button = _cards[k]
 			b.modulate = Color(1.0, 0.85, 0.35) if k == nx else Color.WHITE
 		_picker.reset_size()
-		_picker.position = Vector2((scr.x - _picker.size.x) * 0.5, scr.y * 0.34)
+		_picker.position = Vector2((scr.x - _picker.size.x) * 0.5, scr.y * 0.36)
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	# 점수표 (Tab · 끝)
-	var board: bool = Input.is_key_pressed(KEY_TAB) or game.state == game.State.ENDED
+	var ended: bool = game.state == game.State.ENDED
+	var board: bool = (Input.is_key_pressed(KEY_TAB) and not ended) or (ended and not game.is_online_match())
 	_board.visible = board
 	if board:
 		_fill_board()
 		_board.reset_size()
-		_board.position = Vector2((scr.x - _board.size.x) * 0.5, scr.y * (0.32 if game.state == game.State.ENDED else 0.25))
+		_board.position = Vector2((scr.x - _board.size.x) * 0.5, scr.y * 0.25)
 	_ov.queue_redraw()
 
 
@@ -268,6 +357,13 @@ func _draw_ov() -> void:
 		_ov.draw_arc(c, r, 0, TAU, 64, Color(0, 0, 0, 1), 6.0)
 		_ov.draw_line(c - Vector2(r, 0), c + Vector2(r, 0), Color(0, 0, 0, 0.8), 2.0)
 		_ov.draw_line(c - Vector2(0, r), c + Vector2(0, r), Color(0, 0, 0, 0.8), 2.0)
+	# 맨손: 작은 원 + 차징 고리
+	if alive and wk == WPN.FIST:
+		_ov.draw_arc(c, 10.0, 0, TAU, 24, Color(1, 1, 1, 0.8), 2.0)
+		if me.charging:
+			var cr := me.get_charge_ratio()
+			_ov.draw_arc(c, 22.0, -PI * 0.5, -PI * 0.5 + TAU * cr, 32, Color(1.0, 0.8, 0.3) if cr < 1.0 else Color(1.0, 0.4, 0.3), 4.0, true)
+		alive = false
 	# 조준점 (퍼짐만큼 벌어짐)
 	if alive:
 		var spread := float(w.aim) if me.aiming else float(w.hip)
@@ -310,10 +406,17 @@ func _draw_ov() -> void:
 	if alive and game.my_hp < 40.0:
 		var k: float = (40.0 - game.my_hp) / 40.0 * 0.25
 		_ov.draw_rect(Rect2(Vector2.ZERO, scr), Color(0.2, 0.45, 0.9, k * 0.5))
-	# 체력 막대
+	# 체력 막대 (+ 우비 막대)
 	var bw := 260.0
 	var by := scr.y - 46 - (190.0 if _touch else 0.0)
 	_ov.draw_rect(Rect2(28, by, bw, 18), Color(0, 0, 0, 0.5))
 	var hpk := clampf(float(game.my_hp) / 100.0, 0.0, 1.0)
 	_ov.draw_rect(Rect2(28, by, bw * hpk, 18), Color(0.35, 0.8, 1.0) if hpk > 0.35 else Color(1.0, 0.45, 0.4))
 	_ov.draw_rect(Rect2(28, by, bw, 18), Color(1, 1, 1, 0.8), false, 2.0)
+	if game.my_armor > 0.0:
+		var ak := clampf(float(game.my_armor) / float(game.ARMOR_ITEM), 0.0, 1.0)
+		_ov.draw_rect(Rect2(28, by - 10, bw * ak, 7), Color(1.0, 0.88, 0.25))
+		_ov.draw_rect(Rect2(28, by - 10, bw, 7), Color(1, 1, 1, 0.6), false, 1.0)
+	# 맞았을 때 (크게 맞을수록 진한) 하얀 번쩍임
+	if game.hurt_t > 0.38:
+		_ov.draw_rect(Rect2(Vector2.ZERO, scr), Color(0.85, 0.93, 1.0, (game.hurt_t - 0.38) * 1.6))

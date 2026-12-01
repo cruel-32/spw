@@ -1,12 +1,13 @@
 extends Node3D
-## 물총 대작전 경기장: 가운데 분수 광장 + 네 귀퉁이 고층 건물(3~4층, 안에 경사로·창문·옥상) +
-## 엄폐물(컨테이너·자동차·나무 상자·콘크리트 방벽·물탱크·모래주머니). 4방향 회전 대칭 (어느 출발점이든 공평)
+## 물총 대작전 경기장: 길로 나뉜 도시 블록(블록 수 × 38m, 인원이 많을수록 넓게) — 블록마다 고층 건물(3~5층,
+## 안에 경사로·창문·옥상) / 컨테이너 마당 / 주차장 / 공원, 가운데 분수 광장, 길가 엄폐물, 아이템 자리
 ## 모든 단단한 것은 _body(StaticBody3D, 충돌층 1) 하나에 — 봇 길찾기 그물도 여기서 굽는다
 ## 같은 입력이면 늘 같은 모양 (서버·클라이언트가 따로 지어도 같음)
 
 const Toon := preload("res://scripts/world/toon.gd")
 
-const HALF := 38.0                 ## 경기장 반폭 (m)
+const BLOCK := 38.0                ## 도시 블록 한 변 (블록 사이 길 폭 ROAD 포함)
+const ROAD := 8.0
 const FLOOR_H := 4.0               ## 건물 층 높이
 const SLAB := 0.3
 const WALL_T := 0.3
@@ -14,37 +15,74 @@ const TOWER := 10.0                ## 건물 한 변
 const RAMP_W := 2.0
 
 var server := false
-var spawns: Array = []             ## 다시 나오는 자리 (경기장 가장자리, 가운데를 봄)
+var half := 76.0                   ## 경기장 반폭 (m) = 블록 수 × 19
+var blocks := 4
+var spawns: Array = []             ## 다시 나오는 자리 (경기장 가장자리)
 var towers: Array = []             ## [{c: 가운데, floors: 층 수, color}]
-var lookouts: Array = []           ## 봇이 올라가 볼 만한 자리 (옥상·창가)
+var lookouts: Array = []           ## 봇이 올라가 볼 만한 자리 (옥상·창가·컨테이너 위)
 var covers: Array = []             ## 봇이 숨을 만한 자리 (엄폐물 옆)
+var item_spots: Array = []         ## 아이템이 나오는 자리 (길·마당·옥상)
 var _body: StaticBody3D
 var _boxes := {}
 var _mats := {}
+var _rng := RandomNumberGenerator.new()
 
 
-func build(is_server: bool) -> void:
+## n_blocks × n_blocks 도시. 블록마다 건물·컨테이너 마당·주차장·공원 중 하나 (모두 같은 씨앗 → 서버·클라이언트 같은 모양)
+func build(is_server: bool, n_blocks: int) -> void:
 	server = is_server
+	blocks = n_blocks
+	half = n_blocks * BLOCK * 0.5
+	_rng.seed = 2024 + n_blocks * 17
 	_body = StaticBody3D.new()
 	_body.collision_layer = 1
 	_body.collision_mask = 0
 	add_child(_body)
 	_ground()
-	_plaza()
-	var cols := [Color(0.55, 0.82, 0.78), Color(0.98, 0.72, 0.58), Color(0.72, 0.66, 0.92), Color(0.6, 0.78, 0.98)]
-	for q in 4:
-		var a := q * PI * 0.5
-		var c := _rot(Vector3(21.0, 0, 21.0), a)
-		_tower(c, 4 if q % 2 == 0 else 3, cols[q], a)
-	for q in 4:
-		_quadrant_cover(q * PI * 0.5)
+	# 블록 종류: 건물이 약 40%, 나머지는 섞어서 (가운데는 광장 — 블록 수가 짝수면 길 교차로에 분수)
+	var kinds: Array = []
+	var cells := n_blocks * n_blocks
+	var n_tower := int(round(cells * 0.4))
+	for i in cells:
+		kinds.append("tower" if i < n_tower else ["yard", "parking", "park"][i % 3])
+	# 섞기 (같은 씨앗)
+	for i in range(cells - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var t = kinds[i]
+		kinds[i] = kinds[j]
+		kinds[j] = t
+	var cols := [Color(0.55, 0.82, 0.78), Color(0.98, 0.72, 0.58), Color(0.72, 0.66, 0.92), Color(0.6, 0.78, 0.98),
+		Color(0.95, 0.86, 0.55), Color(0.75, 0.9, 0.6)]
+	for bx in n_blocks:
+		for bz in n_blocks:
+			var c := Vector3(-half + BLOCK * (bx + 0.5), 0, -half + BLOCK * (bz + 0.5))
+			var a := _rng.randi_range(0, 3) * PI * 0.5
+			var k: String = kinds[bx * n_blocks + bz]
+			if n_blocks % 2 == 1 and bx == n_blocks / 2 and bz == n_blocks / 2:
+				k = "plaza"
+			match k:
+				"tower":
+					_block_tower(c, a, cols[_rng.randi_range(0, cols.size() - 1)])
+				"yard":
+					_block_yard(c, a)
+				"parking":
+					_block_parking(c, a)
+				"park":
+					_block_park(c, a)
+				"plaza":
+					_plaza(c)
+	if n_blocks % 2 == 0:
+		_plaza(Vector3.ZERO)
+	_road_cover()
 	_fence()
-	for i in 16:
-		var a := TAU * (i + 0.5) / 16.0
-		var p := Vector3(sin(a), 0, cos(a)) * 33.5
-		p.x = clampf(p.x, -34.5, 34.5)
-		p.z = clampf(p.z, -34.5, 34.5)
-		spawns.append(p)
+	# 다시 나오는 자리: 울타리 안쪽 둘레 10m 간격
+	var step := 10.0
+	var m := half - 3.0
+	var u := -m + 4.0
+	while u <= m - 4.0:
+		for p in [Vector3(u, 0, -m), Vector3(u, 0, m), Vector3(-m, 0, u), Vector3(m, 0, u)]:
+			spawns.append(p)
+		u += step
 	_flush()
 
 
@@ -52,48 +90,69 @@ func _rot(v: Vector3, a: float) -> Vector3:
 	return v.rotated(Vector3.UP, a)
 
 
-# ---------------------------------------------------------------- 바닥 · 길 · 광장
+## 블록 좌표(가운데 c, a 만큼 돌림) → 경기장 좌표
+func _bp(c: Vector3, a: float, local: Vector3) -> Vector3:
+	return c + _rot(local, a)
+
+
+# ---------------------------------------------------------------- 바닥 · 길
+## 블록 사이 길 (아스팔트 + 보도 + 흰 점선). 보기만 (얇게)
 func _ground() -> void:
-	# 아스팔트 십자 길 + 보도 (보기만, 얇게)
 	var road := Color(0.36, 0.38, 0.42)
 	var walk := Color(0.78, 0.76, 0.7)
-	_box(Vector3(0, 0.02, 0), Vector3(HALF * 2.0, 0.04, 8.0), road, false)
-	_box(Vector3(0, 0.02, 0), Vector3(8.0, 0.04, HALF * 2.0), road, false)
-	for s: float in [-1.0, 1.0]:
-		_box(Vector3(0, 0.03, s * 5.0), Vector3(HALF * 2.0, 0.06, 2.0), walk, false)
-		_box(Vector3(s * 5.0, 0.03, 0), Vector3(2.0, 0.06, HALF * 2.0), walk, false)
-	# 길 가운데 흰 점선
-	for i in range(-17, 18):
-		if absi(i) < 3:
-			continue
-		_box(Vector3(i * 2.2, 0.05, 0), Vector3(1.1, 0.02, 0.18), Color(0.95, 0.95, 0.9), false)
-		_box(Vector3(0, 0.05, i * 2.2), Vector3(0.18, 0.02, 1.1), Color(0.95, 0.95, 0.9), false)
+	var line := Color(0.95, 0.95, 0.9)
+	for i in range(1, blocks):
+		var x := -half + BLOCK * i
+		_box(Vector3(x, 0.02, 0), Vector3(ROAD, 0.04, half * 2.0), road, false)
+		_box(Vector3(0, 0.02, x), Vector3(half * 2.0, 0.04, ROAD), road, false)
+		for sd: float in [-1.0, 1.0]:
+			_box(Vector3(x + sd * (ROAD * 0.5 + 1.0), 0.03, 0), Vector3(2.0, 0.06, half * 2.0), walk, false)
+			_box(Vector3(0, 0.03, x + sd * (ROAD * 0.5 + 1.0)), Vector3(half * 2.0, 0.06, 2.0), walk, false)
+		var n := int(half * 2.0 / 2.4)
+		for j in n:
+			var u := -half + 1.2 + j * 2.4
+			if _near_cross(u):
+				continue
+			_box(Vector3(x, 0.05, u), Vector3(0.18, 0.02, 1.1), line, false)
+			_box(Vector3(u, 0.05, x), Vector3(1.1, 0.02, 0.18), line, false)
+	# 길 교차로마다 아이템 자리 (가운데 분수 빼고)
+	for i in range(1, blocks):
+		for j in range(1, blocks):
+			var p := Vector3(-half + BLOCK * i, 0, -half + BLOCK * j)
+			if p.length() < 1.0:
+				continue
+			item_spots.append(p)
 
 
-func _plaza() -> void:
-	# 가운데 분수: 둥근 물통(허리 높이 엄폐) + 가운데 기둥
+func _near_cross(u: float) -> bool:
+	for i in range(1, blocks):
+		if absf(u - (-half + BLOCK * i)) < ROAD * 0.5 + 2.0:
+			return true
+	return false
+
+
+## 광장: 둥근 분수(허리 높이 엄폐) + 기둥 + 네 모서리 화단
+func _plaza(c: Vector3) -> void:
 	var stone := Color(0.85, 0.83, 0.78)
-	_cyl(Vector3(0, 0.45, 0), 4.2, 0.9, stone, 24)
+	_cyl(c + Vector3(0, 0.45, 0), 3.4, 0.9, stone, 24)
 	if not server:
 		var water := CylinderMesh.new()
-		water.top_radius = 3.8
-		water.bottom_radius = 3.8
+		water.top_radius = 3.0
+		water.bottom_radius = 3.0
 		water.height = 0.1
 		water.radial_segments = 32
-		_mesh_mat(water, Vector3(0, 0.88, 0), _water_mat())
-	_cyl(Vector3(0, 1.8, 0), 0.7, 2.8, stone, 12)
-	_cyl(Vector3(0, 3.3, 0), 1.6, 0.25, stone, 16)
-	covers.append(Vector3(5.2, 0, 0))
-	covers.append(Vector3(-5.2, 0, 0))
-	covers.append(Vector3(0, 0, 5.2))
-	covers.append(Vector3(0, 0, -5.2))
-	# 광장 네 모서리 낮은 화단 (허리 엄폐)
+		_mesh_mat(water, c + Vector3(0, 0.88, 0), _water_mat())
+	_cyl(c + Vector3(0, 1.8, 0), 0.6, 2.8, stone, 12)
+	_cyl(c + Vector3(0, 3.3, 0), 1.3, 0.25, stone, 16)
 	for q in 4:
 		var a := q * PI * 0.5
-		var p := _rot(Vector3(8.5, 0, 8.5), a)
-		_box(p + Vector3(0, 0.5, 0), Vector3(3.2, 1.0, 3.2), Color(0.66, 0.6, 0.52))
-		_box(p + Vector3(0, 1.02, 0), Vector3(2.8, 0.06, 2.8), Color(0.35, 0.62, 0.3), false)
-		covers.append(_rot(Vector3(6.4, 0, 8.5), a))
+		covers.append(c + _rot(Vector3(4.6, 0, 0), a))
+		var fp := c + _rot(Vector3(9.5, 0, 9.5), a)
+		_box(fp + Vector3(0, 0.5, 0), Vector3(3.2, 1.0, 3.2), Color(0.66, 0.6, 0.52))
+		_box(fp + Vector3(0, 1.02, 0), Vector3(2.8, 0.06, 2.8), Color(0.35, 0.62, 0.3), false)
+		covers.append(c + _rot(Vector3(7.4, 0, 9.5), a))
+	item_spots.append(c + Vector3(5.5, 0, 5.5))
+	item_spots.append(c + Vector3(-5.5, 0, -5.5))
 
 
 # ---------------------------------------------------------------- 고층 건물
@@ -132,6 +191,8 @@ func _tower(c: Vector3, floors: int, col: Color, a: float) -> void:
 		var mid := n * (h - WALL_T * 0.5)
 		_box_t(t, mid + Vector3(0, top + 0.55, 0), _along(tangent, TOWER, 1.1), trim)
 	lookouts.append(t * Vector3(0, top + 0.1, 0))
+	item_spots.append(t * Vector3(-last_side * 2.5, top + 0.1, -2.5))
+	item_spots.append(t * Vector3(0, 0.15, 0))
 	# 옥상 물탱크 (엄폐)
 	_cyl(t * Vector3(-2.0, top + 1.0, 2.0), 1.0, 2.0, Color(0.85, 0.85, 0.88), 14)
 	# 1층 문 앞 엄폐
@@ -221,47 +282,126 @@ func _ramp(a: Vector3, b: Vector3, width: float, col: Color) -> void:
 	_box_raw(Transform3D(basis, center), Vector3(width, 0.3, d.length() + 0.2), col)
 
 
-# ---------------------------------------------------------------- 엄폐물 (한 사분면, 4번 돌려서)
-func _quadrant_cover(a: float) -> void:
-	var crate := Color(0.78, 0.58, 0.34)
-	var concrete := Color(0.74, 0.74, 0.72)
-	# 컨테이너 마당 (건물 사이, 길가): 두 개 나란히 + 하나 위에
-	var cc := [Color(0.85, 0.3, 0.28), Color(0.25, 0.52, 0.8), Color(0.3, 0.68, 0.38), Color(0.95, 0.72, 0.22)]
-	var k := int(round(a / (PI * 0.5))) % 4
-	_container(_rot(Vector3(21.0, 0, 6.5), a), a, cc[k])
-	_container(_rot(Vector3(21.0, 0, 9.2), a), a, cc[(k + 1) % 4])
-	_container(_rot(Vector3(21.0, 2.6, 7.85), a), a, cc[(k + 2) % 4])
-	# 컨테이너에 오르는 상자 계단
-	_box(_rot(Vector3(25.0, 0.6, 9.4), a), Vector3(1.2, 1.2, 1.2), crate)
-	_box(_rot(Vector3(26.2, 0.6, 9.4), a), Vector3(1.2, 1.2, 1.2), crate)
-	_box(_rot(Vector3(26.2, 1.8, 9.4), a), Vector3(1.2, 1.2, 1.2), crate)
-	covers.append(_rot(Vector3(21.0, 0, 4.0), a))
-	covers.append(_rot(Vector3(21.0, 0, 11.6), a))
-	lookouts.append(_rot(Vector3(21.0, 5.3, 7.85), a))
-	# 길가 주차된 자동차 둘
-	_car(_rot(Vector3(10.0, 0, -6.6), a), a, Color(0.95, 0.45, 0.4))
-	_car(_rot(Vector3(-12.0, 0, -6.6), a), a + PI, Color(0.4, 0.7, 0.95))
-	covers.append(_rot(Vector3(10.0, 0, -8.6), a))
-	# 콘크리트 방벽 (L 자)
-	_box(_rot(Vector3(13.5, 0.55, 13.5), a), _rot_size(Vector3(3.0, 1.1, 0.6), a), concrete)
-	_box(_rot(Vector3(12.3, 0.55, 15.0), a), _rot_size(Vector3(0.6, 1.1, 2.4), a), concrete)
-	covers.append(_rot(Vector3(12.8, 0, 12.2), a))
-	# 나무 상자 무더기
-	for p in [Vector3(30.0, 0.7, 14.0), Vector3(31.4, 0.7, 14.0), Vector3(30.7, 2.1, 14.0), Vector3(30.0, 0.7, 15.4)]:
-		_box(_rot(p, a), Vector3(1.4, 1.4, 1.4), crate)
-	covers.append(_rot(Vector3(28.6, 0, 14.6), a))
-	# 모래주머니 (낮은 반원)
+# ---------------------------------------------------------------- 블록 (가운데 c, 90° 단위 a 만큼 돌림, 안쪽 ±13m)
+const CRATE := Color(0.78, 0.58, 0.34)
+const CONCRETE := Color(0.74, 0.74, 0.72)
+const SAND := Color(0.76, 0.68, 0.5)
+const CONT_COLS := [Color(0.85, 0.3, 0.28), Color(0.25, 0.52, 0.8), Color(0.3, 0.68, 0.38), Color(0.95, 0.72, 0.22)]
+
+
+## 건물 블록: 한쪽에 고층 건물(3~5층), 나머지에 컨테이너·차·모래주머니·상자
+func _block_tower(c: Vector3, a: float, col: Color) -> void:
+	_tower(_bp(c, a, Vector3(-5.5, 0, -5.5)), _rng.randi_range(3, 5), col, a)
+	var cc := _rng.randi_range(0, 3)
+	_container(_bp(c, a, Vector3(6.5, 0, -7.0)), a + PI * 0.5, CONT_COLS[cc])
+	covers.append(_bp(c, a, Vector3(4.0, 0, -7.0)))
+	_car(_bp(c, a, Vector3(6.0, 0, 7.5)), a, Color(0.95, 0.45, 0.4) if cc % 2 == 0 else Color(0.4, 0.7, 0.95))
+	covers.append(_bp(c, a, Vector3(6.0, 0, 5.5)))
+	_sandbags(_bp(c, a, Vector3(-6.0, 0, 9.0)), a)
+	_crates(_bp(c, a, Vector3(11.0, 0, 1.0)), a)
+	item_spots.append(_bp(c, a, Vector3(7.0, 0, 1.5)))
+	item_spots.append(_bp(c, a, Vector3(-9.5, 0, 5.0)))
+
+
+## 컨테이너 마당: 두 개 나란히 + 하나 위에(상자 계단으로 오름), 상자 더미, 낮은 벽
+func _block_yard(c: Vector3, a: float) -> void:
+	var k := _rng.randi_range(0, 3)
+	_container(_bp(c, a, Vector3(0, 0, -6.4)), a, CONT_COLS[k])
+	_container(_bp(c, a, Vector3(0, 0, -3.7)), a, CONT_COLS[(k + 1) % 4])
+	_container(_bp(c, a, Vector3(0, 2.6, -5.05)), a, CONT_COLS[(k + 2) % 4])
+	_box(_bp(c, a, Vector3(4.0, 0.6, -3.5)), Vector3(1.2, 1.2, 1.2), CRATE)
+	_box(_bp(c, a, Vector3(5.2, 0.6, -3.5)), Vector3(1.2, 1.2, 1.2), CRATE)
+	_box(_bp(c, a, Vector3(5.2, 1.8, -3.5)), Vector3(1.2, 1.2, 1.2), CRATE)
+	lookouts.append(_bp(c, a, Vector3(0, 5.3, -5.05)))
+	item_spots.append(_bp(c, a, Vector3(-1.5, 5.3, -5.05)))
+	covers.append(_bp(c, a, Vector3(0, 0, -9.0)))
+	covers.append(_bp(c, a, Vector3(0, 0, -1.4)))
+	_crates(_bp(c, a, Vector3(-9.0, 0, 6.0)), a)
+	_crates(_bp(c, a, Vector3(9.0, 0, 7.0)), a + PI)
+	_box(_bp(c, a, Vector3(0, 0.6, 7.0)), _rot_size(Vector3(5.0, 1.2, 0.5), a), CONCRETE)
+	covers.append(_bp(c, a, Vector3(0, 0, 8.2)))
+	_barrier_l(_bp(c, a, Vector3(-9.0, 0, -9.5)), a)
+	item_spots.append(_bp(c, a, Vector3(0, 0, 3.0)))
+	item_spots.append(_bp(c, a, Vector3(10.0, 0, -10.0)))
+
+
+## 주차장: 차 두 줄, 콘크리트 방벽, 물탱크
+func _block_parking(c: Vector3, a: float) -> void:
+	var car_cols := [Color(0.95, 0.45, 0.4), Color(0.4, 0.7, 0.95), Color(0.95, 0.85, 0.4), Color(0.5, 0.85, 0.55), Color(0.9, 0.9, 0.92)]
+	for row: float in [-6.0, 4.0]:
+		for i in 3:
+			if _rng.randf() < 0.25:
+				continue
+			var x := -7.0 + i * 7.0
+			_car(_bp(c, a, Vector3(x, 0, row)), a + (PI if _rng.randf() < 0.5 else 0.0), car_cols[_rng.randi_range(0, car_cols.size() - 1)])
+			covers.append(_bp(c, a, Vector3(x, 0, row + 2.0)))
+	_barrier_l(_bp(c, a, Vector3(9.0, 0, 10.0)), a)
+	_cyl(_bp(c, a, Vector3(-10.0, 1.3, 10.0)), 1.4, 2.6, Color(0.55, 0.75, 0.9), 16)
+	covers.append(_bp(c, a, Vector3(-10.0, 0, 7.8)))
+	_sandbags(_bp(c, a, Vector3(10.0, 0, -11.0)), a + PI)
+	item_spots.append(_bp(c, a, Vector3(0, 0, -1.0)))
+	item_spots.append(_bp(c, a, Vector3(-10.5, 0, -10.5)))
+
+
+## 공원: 화단, 정자(지붕 있는 낮은 건물), 물탱크, 낮은 벽
+func _block_park(c: Vector3, a: float) -> void:
+	for q in 4:
+		var aa := a + q * PI * 0.5
+		var p := _bp(c, aa, Vector3(7.5, 0, 7.5))
+		_box(p + Vector3(0, 0.5, 0), Vector3(3.6, 1.0, 3.6), Color(0.66, 0.6, 0.52))
+		_box(p + Vector3(0, 1.02, 0), Vector3(3.2, 0.06, 3.2), Color(0.35, 0.62, 0.3), false)
+		covers.append(_bp(c, aa, Vector3(5.2, 0, 7.5)))
+	# 정자: 기둥 넷 + 지붕 (올라갈 수 있게 상자 계단)
+	var wood := Color(0.62, 0.45, 0.3)
+	for q in 4:
+		_box(_bp(c, a + q * PI * 0.5, Vector3(2.2, 1.5, 2.2)), Vector3(0.4, 3.0, 0.4), wood)
+	_box(_bp(c, a, Vector3(0, 3.15, 0)), Vector3(6.0, 0.3, 6.0), Color(0.8, 0.4, 0.35))
+	_box(_bp(c, a, Vector3(3.8, 0.6, 0)), Vector3(1.2, 1.2, 1.2), CRATE)
+	_box(_bp(c, a, Vector3(5.0, 0.6, 0)), Vector3(1.2, 1.2, 1.2), CRATE)
+	_box(_bp(c, a, Vector3(5.0, 1.8, 0)), Vector3(1.2, 1.2, 1.2), CRATE)
+	lookouts.append(_bp(c, a, Vector3(0, 3.35, 0)))
+	item_spots.append(_bp(c, a, Vector3(0, 0, 0)))
+	item_spots.append(_bp(c, a, Vector3(-1.5, 3.35, -1.5)))
+	_box(_bp(c, a, Vector3(-11.0, 0.6, 0)), _rot_size(Vector3(0.5, 1.2, 5.0), a), CONCRETE)
+	covers.append(_bp(c, a, Vector3(-9.8, 0, 0)))
+
+
+## 길가 엄폐: 길마다 몇 군데 차·방벽 (교차로는 비움)
+func _road_cover() -> void:
+	for i in range(1, blocks):
+		var x := -half + BLOCK * i
+		for j in blocks:
+			var u := -half + BLOCK * (j + 0.5) + _rng.randf_range(-6.0, 6.0)
+			match _rng.randi_range(0, 2):
+				0:
+					_car(Vector3(x + 2.0, 0, u), PI * 0.5, Color(0.95, 0.6, 0.35))
+					covers.append(Vector3(x - 0.5, 0, u))
+				1:
+					_box(Vector3(u, 0.55, x - 1.5), Vector3(3.0, 1.1, 0.6), CONCRETE)
+					covers.append(Vector3(u, 0, x - 2.8))
+				_:
+					_sandbags(Vector3(x, 0, u), 0.0)
+					covers.append(Vector3(x - 2.0, 0, u))
+
+
+func _sandbags(p: Vector3, a: float) -> void:
 	for i in 5:
 		var aa := -0.9 + i * 0.45
-		var p2 := Vector3(30.0, 0.4, 28.5) + Vector3(sin(aa), 0, cos(aa)) * -2.4
-		_box(_rot(p2, a), _rot_size(Vector3(1.2, 0.8, 0.7), a), Color(0.76, 0.68, 0.5))
-	covers.append(_rot(Vector3(30.0, 0, 29.0), a))
-	# 큰 물탱크 (둥근 엄폐)
-	_cyl(_rot(Vector3(6.5, 1.3, 25.0), a), 1.4, 2.6, Color(0.55, 0.75, 0.9), 16)
-	covers.append(_rot(Vector3(6.5, 0, 22.8), a))
-	# 낮은 벽 (길 건너 엄폐)
-	_box(_rot(Vector3(2.5, 0.6, 17.0), a), _rot_size(Vector3(0.5, 1.2, 4.0), a), concrete)
-	covers.append(_rot(Vector3(3.6, 0, 17.0), a))
+		var p2 := Vector3(sin(aa), 0, cos(aa)) * -2.4 + Vector3(0, 0.4, 0)
+		_box(p + _rot(p2, a), _rot_size(Vector3(1.2, 0.8, 0.7), a), SAND)
+	covers.append(p + _rot(Vector3(0, 0, 0.5), a))
+
+
+func _crates(p: Vector3, a: float) -> void:
+	for o in [Vector3(0, 0.7, 0), Vector3(1.4, 0.7, 0), Vector3(0.7, 2.1, 0), Vector3(0, 0.7, 1.4)]:
+		_box(p + _rot(o, a), Vector3(1.4, 1.4, 1.4), CRATE)
+	covers.append(p + _rot(Vector3(-1.4, 0, 0.6), a))
+
+
+func _barrier_l(p: Vector3, a: float) -> void:
+	_box(p + _rot(Vector3(0, 0.55, 0), a), _rot_size(Vector3(3.0, 1.1, 0.6), a), CONCRETE)
+	_box(p + _rot(Vector3(-1.2, 0.55, 1.5), a), _rot_size(Vector3(0.6, 1.1, 2.4), a), CONCRETE)
+	covers.append(p + _rot(Vector3(0.5, 0, 1.3), a))
 
 
 ## 크기를 90° 단위 회전에 맞춰 (x·z 바꿈)
@@ -295,13 +435,13 @@ func _fence() -> void:
 	for side in 4:
 		var n := _side_normal(side)
 		var tg := Vector3(-n.z, 0, n.x)
-		_box(n * (HALF + 0.3) + Vector3(0, 0.5, 0), _along(tg, HALF * 2.0 + 0.6, 1.0), c)
+		_box(n * (half + 0.3) + Vector3(0, 0.5, 0), _along(tg, half * 2.0 + 0.6, 1.0), c)
 		if true:
 			var cs := CollisionShape3D.new()
 			var sh := BoxShape3D.new()
-			sh.size = _along(tg, HALF * 2.0 + 0.6, 8.0)
+			sh.size = _along(tg, half * 2.0 + 0.6, 8.0)
 			cs.shape = sh
-			cs.position = n * (HALF + 0.3) + Vector3(0, 4.0, 0)
+			cs.position = n * (half + 0.3) + Vector3(0, 4.0, 0)
 			_body.add_child(cs)
 
 

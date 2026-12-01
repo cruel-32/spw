@@ -31,6 +31,9 @@ const MIX := {
     "award_roll": [-4.0, 0.0], "award_fanfare": [-2.0, 0.0], "award_medal": [-4.0, 0.0], "award_cheer": [-7.0, 0.0],
     # 또르르 골프 (tools/audio/gen_golf.py)
     "golf_putt": [-5.0, 0.06], "golf_cup": [-4.0, 0.03],
+    # 물총 대작전 (tools/audio/gen_water.py)
+    "water_shot": [-6.0, 0.06], "water_hit": [-3.0, 0.08], "water_hurt": [-1.0, 0.05], "water_hitmark": [-4.0, 0.03],
+    "water_ko": [-2.0, 0.05], "water_empty": [-6.0, 0.04],
     "bomb_place": [-8.0, 0.06], "boom": [-3.0, 0.08], "kick": [-6.0, 0.06], "crate_break": [-8.0, 0.1], "ghost_throw": [-8.0, 0.05],
     # 캐릭터 목소리 (tools/audio/gen_voice.py) — 음높이는 캐릭터마다 다르게 Fighter.voice_pitch()
     "voice_push": [-5.0, 0.04], "voice_hit": [-3.0, 0.04], "voice_die": [-2.0, 0.03], "voice_jump": [-9.0, 0.05],
