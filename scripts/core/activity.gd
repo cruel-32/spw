@@ -1,11 +1,11 @@
 extends Node
-## 앱 사용 기록 (자동 로드 "Activity") — 앱 켬·끔, 혼자 하기 시작·끝·도중에 나감을 관리 서버(/api/activity)로 보낸다.
+## 앱 사용 기록 (Account.activity — 자동 로드가 아님: 자동 로드 목록이 바뀌면 PC 앱이 팩 업데이트를 못 받음) — 앱 켬·끔, 혼자 하기 시작·끝·도중에 나감을 관리 서버(/api/activity)로 보낸다.
 ##   온라인 대전 기록은 게임 서버가 따로 보낸다 (net.gd _track). 관리 페이지 '접속 기록' 탭에서 사람별로 함께 보임.
 ##   - 기록은 먼저 이 기기에 쌓아 두고(user://activity_queue.json) 모아서 보낸다
 ##   - 인터넷이 안 되거나 서버가 꺼져 있으면 조용히 두었다가 나중에 다시 보냄 — 사용자에게는 아무것도 알리지 않는다
 ##   - 기기 ID(Net.device_id) 필수, 로그인했으면 토큰으로 계정이 붙음. 29일 지난 것·500개 넘는 것은 버림
 ##   - 서버(--server)·헤드리스·에디터 실행(개발·테스트)에서는 꺼짐. 에디터에서 켜려면 환경 변수 SPW_TRACK=1
-## 사용: Activity.track("solo_start", "gym_lift", {"gname": "헬창 3대 측정날"})
+## 사용: Account.activity.track("solo_start", "gym_lift", {"gname": "헬창 3대 측정날"})
 
 const FILE := "user://activity_queue.json"
 const MAX_QUEUE := 500

@@ -284,16 +284,16 @@ var _solo_places: Array = []
 
 
 func _notification(what: int) -> void:
-    if net_role != NetRole.OFFLINE or not is_instance_valid(Activity) or not Activity.enabled:
+    if net_role != NetRole.OFFLINE or not is_instance_valid(Account.activity) or not Account.activity.enabled:
         return
     if what == NOTIFICATION_READY:
         _solo_t = Time.get_unix_time_from_system()
-        Activity.track("solo_start", module_id, {"gname": _solo_gname()})
+        Account.activity.track("solo_start", module_id, {"gname": _solo_gname()})
         get_tree().process_frame.connect(_solo_watch)
     elif what == NOTIFICATION_EXIT_TREE and _solo_t > 0.0 and not _solo_done:
         _solo_done = true
-        Activity.track("solo_quit", module_id, {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t)})
-        Activity.flush()
+        Account.activity.track("solo_quit", module_id, {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t)})
+        Account.activity.flush()
 
 
 func _solo_gname() -> String:
@@ -326,8 +326,9 @@ func _solo_watch() -> void:
                     d["team"] = String(p.team)
     if of > 0:
         d["of"] = of
-    Activity.track("solo_end", module_id, d)
-    Activity.flush()
+    if is_instance_valid(Account.activity):
+        Account.activity.track("solo_end", module_id, d)
+        Account.activity.flush()
 
 
 func restart_offline() -> void:

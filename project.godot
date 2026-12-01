@@ -30,7 +30,6 @@ Sfx="*res://scripts/core/sfx.gd"
 Updater="*res://scripts/core/updater.gd"
 Account="*res://scripts/core/account.gd"
 Ads="*res://scripts/core/ads.gd"
-Activity="*res://scripts/core/activity.gd"
 
 [display]
 
