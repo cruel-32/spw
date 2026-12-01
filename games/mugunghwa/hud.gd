@@ -58,7 +58,7 @@ func _process(delta: float) -> void:
     var kind: String = ph[0]
     var left: float = maxf(game.TIME_LIMIT - game.elapsed, 0.0) if game.state == PartyGame.State.PLAYING else game.TIME_LIMIT
     var outs: int = game.out_info.size()
-    _top.text = "⏱ %d초     통과 %d     탈락 %d     남은 %d" % [int(ceil(left)), game.finished.size(), outs, game.runners().size()]
+    _top.text = "%d초     통과 %d     탈락 %d     남은 %d" % [int(ceil(left)), game.finished.size(), outs, game.runners().size()]
     if int(game.teams) >= 2:
         # 팀 도착 점수 (먼저 들어온 순서: 인원수점, 인원수-1점 …)
         var tp: Dictionary = game.team_points()

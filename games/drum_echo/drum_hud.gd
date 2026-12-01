@@ -1,6 +1,7 @@
 extends Control
 ## 뒷북의 달인 화면: 위 = 지금 상황 · 점수, 아래 = 노트 길 + 북 버튼 두 개
 
+const GameChat := preload("res://scripts/ui/game_chat.gd")
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const Chart := preload("res://games/drum_echo/chart.gd")
 const Teams := preload("res://scripts/core/teams.gd")
@@ -9,6 +10,7 @@ const SeriesPanel := preload("res://scripts/ui/series_panel.gd")
 const LOOK_AHEAD := 2.2             ## 노트 길에 보이는 앞쪽 시간(초)
 const LOOK_BACK := 0.6
 const DrumGame := preload("res://games/drum_echo/drum_game.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 const DON := DrumGame.DON_COLOR
 const KA := DrumGame.KA_COLOR
 const FEVER := DrumGame.FEVER_COLOR
@@ -27,6 +29,8 @@ var _result: PanelContainer
 var _result_list: VBoxContainer
 var _result_title: Label
 var _score_key := ""
+var _diff_box: HBoxContainer        ## 난이도 고르기 (첫 차례 전까지)
+var _diff_btns: Array[Button] = []
 
 
 func _ready() -> void:
@@ -39,8 +43,39 @@ func _ready() -> void:
     _score_box.position = Vector2(24, 22)
     add_child(_score_box)
     _build_menu_bar()
+    _build_diff_picker()
     _build_drum_buttons()
     _build_results()
+
+
+## 난이도: 쉬움 · 보통 · 어려움 (곡은 같이 듣고, 칠 노트만 사람마다 다름). 첫 차례 직전에 잠김
+func _build_diff_picker() -> void:
+    _diff_box = UI.hbox(6)
+    _diff_box.add_to_group("touch_block")
+    add_child(_diff_box)
+    var cap := UI.label("난이도", 16, UI.CREAM)
+    cap.add_theme_color_override("font_outline_color", UI.INK)
+    cap.add_theme_constant_override("outline_size", 6)
+    _diff_box.add_child(cap)
+    for d in 3:
+        var b := UI.pill_button(Chart.DIFF_NAMES[d], [UI.TEAL, UI.BLUE, UI.RED][d])
+        b.focus_mode = Control.FOCUS_NONE
+        b.add_theme_font_size_override("font_size", 15)
+        b.pressed.connect(func(): game.set_my_diff(d))
+        _diff_btns.append(b)
+        _diff_box.add_child(b)
+
+
+func _update_diff_picker() -> void:
+    var locked: bool = game.diff_locked() or game.state == PartyGame.State.ENDED or game.my_slot < 0
+    for d in 3:
+        var b := _diff_btns[d]
+        var on: bool = d == game.my_diff
+        b.disabled = locked and not on
+        b.visible = not locked or on
+        b.self_modulate = Color.WHITE if on else Color(0.62, 0.62, 0.62)
+    _diff_box.reset_size()
+    _diff_box.position = Vector2(24, _score_box.position.y + _score_box.size.y + 10)
 
 
 func _label(size: int, display: bool = false) -> Label:
@@ -71,7 +106,8 @@ func _build_menu_bar() -> void:
     _view_btn.focus_mode = Control.FOCUS_NONE
     _view_btn.pressed.connect(func(): _view_btn.text = game.cycle_view())
     bar.add_child(_view_btn)
-    bar.add_child(UI.sound_button())
+    bar.add_child(GameChat.button(game))
+    bar.add_child(UI.options_button())
     if not game.is_online_match():
         var again := UI.pill_button("다시 하기", UI.YELLOW, UI.INK)
         again.pressed.connect(func(): game.restart_offline())
@@ -156,10 +192,15 @@ func _process(delta: float) -> void:
     _place(_sub, hr.position.y - 16.0)
     # 판정 문구 (노트 길 위, 0.6초 동안)
     var age: float = Time.get_ticks_msec() / 1000.0 - game.last_judge_time
-    _judge.visible = age < 0.6 and game.last_judge != ""
+    _judge.visible = (age < 0.6 and game.last_judge != "") or game.my_roll_count > 0
     if _judge.visible:
-        _judge.text = Chart.JUDGE_NAMES.get(game.last_judge, game.last_judge)
-        _judge.add_theme_color_override("font_color", game._judge_color(game.last_judge))
+        if game.my_roll_count > 0:
+            _judge.text = "연타 %d!" % game.my_roll_count
+            _judge.add_theme_color_override("font_color", FEVER)
+            age = clampf(t - game.my_roll_t, 0.0, 0.15)
+        else:
+            _judge.text = Chart.JUDGE_NAMES.get(game.last_judge, game.last_judge)
+            _judge.add_theme_color_override("font_color", game._judge_color(game.last_judge))
         _judge.scale = Vector2.ONE * (1.0 + maxf(0.15 - age, 0.0) * 2.0)
         _judge.pivot_offset = _judge.size * 0.5
         var r := _highway_rect()
@@ -173,6 +214,7 @@ func _process(delta: float) -> void:
         b.position = Vector2(30.0 if lane == 0 else sc.x - bs - 30.0, sc.y - bs - 30.0)
         b.visible = game.state != PartyGame.State.ENDED
     _update_scores()
+    _update_diff_picker()
     _update_results()
     queue_redraw()
 
@@ -193,7 +235,7 @@ func _update_banner(t: float) -> void:
         return
     if game.t0 < 0.0:
         _banner.text = "곧 시작해요!"
-        _sub.text = "모두 준비되면 반주가 나와요"
+        _sub.text = "모두 준비되면 반주가 나와요 · 왼쪽 위에서 난이도를 골라요"
         return
     if t < 0.0:
         _banner.text = str(ceili(-t))
@@ -207,9 +249,15 @@ func _update_banner(t: float) -> void:
             _banner.text = "준비!"
             _sub.text = "진행자와 같이 쳐요 · 노트가 동그라미에 닿을 때"
         "play":
-            _banner.add_theme_color_override("font_color", UI.YELLOW)
-            _banner.text = "다 같이 쳐요!"
-            _sub.text = "진행자가 치는 그 자리에서 · 피버는 끝 박자에 떼요"
+            var ti := int(ph[0])
+            if ti >= 0 and ti < game.turns.size() and Chart.is_gogo(game.turns[ti]):
+                _banner.add_theme_color_override("font_color", Color(1.0, 0.45, 0.2))
+                _banner.text = "🔥 고고타임! 🔥"
+                _sub.text = "점수 1.2배 · 노란 연타 구간은 둥·딱 마구 두드리기!"
+            else:
+                _banner.add_theme_color_override("font_color", UI.YELLOW)
+                _banner.text = "다 같이 쳐요!"
+                _sub.text = "진행자가 치는 그 자리에서 · 피버는 끝 박자에 떼요"
         _:
             _banner.add_theme_color_override("font_color", UI.CREAM)
             _banner.text = "마무리!" if int(ph[2]) >= game.turns.size() else "반주를 들으며 준비해요"
@@ -224,11 +272,21 @@ func _update_scores() -> void:
             totals[f.team] = int(totals.get(f.team, 0)) + int(game.scores.get(f.slot, 0))
         for tm in range(game.teams):
             rows.append([Teams.team_name(tm), int(totals.get(tm, 0)), Teams.color(tm), game.my_slot >= 0 and game.fighters[game.my_slot].team == tm])
+        # 팀전이어도 개인 순위·점수 (위 5명 + 나)
+        var order: Array = game.fighters.duplicate()
+        order.sort_custom(func(a, b): return int(game.scores.get(a.slot, 0)) > int(game.scores.get(b.slot, 0)))
+        for k in order.size():
+            var f = order[k]
+            if k < 5 or f.slot == game.my_slot:
+                var dn: int = game.diff_of(f.slot)
+                rows.append(["%d. %s%s" % [k + 1, f.display_name, "" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]],
+                        int(game.scores.get(f.slot, 0)), Teams.color(f.team), f.slot == game.my_slot])
     else:
         var order: Array = game.fighters.duplicate()
         order.sort_custom(func(a, b): return int(game.scores.get(a.slot, 0)) > int(game.scores.get(b.slot, 0)))
         for f in order.slice(0, 5):
-            rows.append([f.display_name, int(game.scores.get(f.slot, 0)), f.body_color, f.slot == game.my_slot])
+            var dn: int = game.diff_of(f.slot)
+            rows.append([f.display_name + ("" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]), int(game.scores.get(f.slot, 0)), f.body_color, f.slot == game.my_slot])
     if game.my_slot >= 0:
         rows.append(["내 점수", int(game.scores.get(game.my_slot, 0)), UI.YELLOW, true])
     var key := str(rows)
@@ -263,6 +321,14 @@ func _update_results() -> void:
         for r in game.final_rank:
             var l := UI.label("%d위  %s  —  %d점" % [int(r.rank), String(r.name), int(r.score)], 22, UI.INK)
             _result_list.add_child(l)
+        if not game.final_players.is_empty():
+            # 팀전이어도 개인 순위·점수를 모두 (누가 잘했는지)
+            var hd := UI.heading("개인 순위", 18, UI.MUTED)
+            _result_list.add_child(hd)
+            for p in game.final_players:
+                var mine: bool = int(p.get("slot", -1)) == game.my_slot
+                var l := UI.label("%d등  %s · %s  —  %s" % [int(p.rank), String(p.name), String(p.team), String(p.detail)], 18, UI.CTA if mine else UI.INK)
+                _result_list.add_child(l)
     _result.size = _result.get_minimum_size()
     _result.position = (_screen() - _result.size) * 0.5
 
@@ -304,7 +370,17 @@ func _draw() -> void:
     var mode: String = mode_i[0]
     var font := get_theme_default_font()
     var bg := Color(0.1, 0.12, 0.2, 0.85) if mode != "respond" else Color(0.3, 0.25, 0.06, 0.9)
-    draw_style_box(UI.box(bg, 16, 0, UI.INK, 4, 0), r)
+    var gogo := false
+    var cur_ph: Array = game.phase_at(t)
+    if String(cur_ph[1]) == "play" and int(cur_ph[0]) >= 0:
+        gogo = Chart.is_gogo(game.turns[int(cur_ph[0])])
+    if gogo:
+        # 고고타임: 노트 길이 붉게 달아오르고 테두리가 일렁임
+        var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012)
+        bg = Color(0.45, 0.12, 0.05, 0.9).lerp(Color(0.6, 0.22, 0.05, 0.92), pulse)
+        draw_style_box(UI.box(bg, 16, 0, Color(1.0, 0.55 + 0.25 * pulse, 0.1), 6, 0), r)
+    else:
+        draw_style_box(UI.box(bg, 16, 0, UI.INK, 4, 0), r)
     var lane_y := _lane_ys(r)
     var hit_x := _hit_x(r)
     var px := (r.size.x * 0.86) / LOOK_AHEAD
@@ -358,6 +434,23 @@ func _draw_turn(i: int, tr: Dictionary, t: float, r: Rect2, hit_x: float, px: fl
     var taken: Dictionary = game.view_taken.get(i, {})
     for n_i in notes.size():
         var n: Array = notes[n_i]
+        if Chart.is_roll(n):
+            # 연타: 두 줄 사이 가운데에 노란 긴 막대 + "연타!" (지나면 사라짐)
+            var rs := Chart.note_time(tr, n)
+            var re := Chart.note_end_time(tr, n)
+            if re < t - 0.2:
+                continue
+            var ym := (float(lane_y[0]) + float(lane_y[1])) * 0.5
+            var xs := hit_x + (rs - t) * px
+            var xe := hit_x + (re - t) * px
+            _capsule(maxf(xs, hit_x) if t >= rs else xs, xe, ym, 26.0, r, Color(FEVER, 0.75), Color(1, 1, 1, 0.95), 3.0)
+            if xs > r.position.x and xs < r.end.x:
+                draw_circle(Vector2(xs, ym), 24.0, FEVER)
+                draw_arc(Vector2(xs, ym), 24.0, 0, TAU, 24, Color(1, 1, 1, 0.95), 3.0)
+            var lx := clampf(xs, r.position.x + 30, r.end.x - 60)
+            if xe > r.position.x and xs < r.end.x:
+                draw_string(get_theme_default_font(), Vector2(lx + 30, ym + 7), "연타!", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, UI.INK)
+            continue
         var lane := int(n[1])
         var col := DON if lane == 0 else KA
         var rad := 17.0 if lane == 0 else 13.0
@@ -404,8 +497,8 @@ func _capsule(x0: float, x1: float, y: float, rad: float, r: Rect2, fill: Color,
 # ---------------------------------------------------------------- 남은 개수(칩)
 
 
-## V 키 = 시점 버튼
+## 시점 키(기본 V, 옵션에서 바꿈) = 시점 버튼
 func _unhandled_key_input(event: InputEvent) -> void:
     var k := event as InputEventKey
-    if k and k.pressed and not k.echo and k.keycode == KEY_V and _view_btn:
+    if k and k.is_action_pressed(&"view_cycle") and not k.echo and _view_btn and not Settings.popup_open:
         _view_btn.text = game.cycle_view()

@@ -44,8 +44,9 @@ const RED_LONG := Vector2(4.0, 5.5)
 const TURN_TIME := 0.15          ## '다' 소리가 나는 순간 돌아보기 시작 → 이만큼 뒤 빨간불. '다'부터 판정 기준까지 = TURN_TIME + GRACE = 0.25초
 
 ## 외침 10음절과 높낮이 (반음, C5 기준 — chant.wav)
+## 오징어 게임 영희 노래와 같은 가락: 솔 도도도 시 도도 솔솔 시♭ (낮은 솔에서 4도 올라 머물다 '습니'에서 내려오고 '다'에서 살짝 올림)
 const SYLLABLES := ["무", "궁", "화", "꽃", "이", "피", "었", "습", "니", "다"]
-const CHANT_PITCH := [7, 7, 4, 7, 7, 9, 7, 4, 2, 0]
+const CHANT_PITCH := [2, 7, 7, 7, 6, 7, 7, 2, 2, 5]
 ## 외침 스타일: [첫 소리 전 침묵, 음절 10개의 길이 비율] + 최소 외침 길이
 ##   침묵(첫 칸)은 술래가 이미 뒤돌았지만 아직 말을 안 하는 때 — 초록불이라 움직여도 됨
 const STYLES := [
@@ -540,6 +541,11 @@ func _winner_text(places: Array) -> String:
 func _placements() -> Array:
     if teams >= 2:
         return _team_placements()
+    return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
     var order := fighters.duplicate()
     order.sort_custom(func(a: Fighter, b: Fighter): return _score(a) > _score(b))
     var out := []
@@ -977,3 +983,10 @@ func _exit_tree() -> void:
         Net.game_message.disconnect(on_server_message)
     if Net.disconnected.is_connected(_on_net_disconnected):
         Net.disconnected.disconnect(_on_net_disconnected)
+
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+    if finished.has(f.slot):
+        return "%d번째 통과 (%.1f초)" % [int(finished[f.slot][0]), float(finished[f.slot][1])]
+    return "탈락 · %d%% 지점" % int(round(progress(f) * 100.0)) if f.dead else "%d%% 지점" % int(round(progress(f) * 100.0))

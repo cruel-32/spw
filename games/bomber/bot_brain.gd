@@ -168,7 +168,7 @@ func _decide() -> void:
             _path = _bfs(c, func(n: Vector2i) -> bool: return not danger.has(b.idx(n)), {})
         return
     # 던지기
-    if f.cooldown_timer <= 0.0 and game.active_bombs_of(f.slot) < game.stat(f.slot, 0) and randf() < 0.35 + skill * 0.5:
+    if f.cooldown_timer <= 0.0 and game.bombs_ready(f.slot) > 0 and randf() < 0.35 + skill * 0.5:
         var best: Fighter = null
         var bd := INF
         for o in _enemies():
@@ -207,7 +207,7 @@ func _decide() -> void:
                 _path.clear()
                 return
     # 발밑에 놓기 (탭): 상대가 내 폭발 범위 안이고, 놓은 뒤 도망칠 곳이 있으면
-    if f.cooldown_timer <= 0.0 and game.active_bombs_of(f.slot) < game.stat(f.slot, 0) and randf() < 0.3 + skill * 0.5:
+    if f.cooldown_timer <= 0.0 and game.bombs_ready(f.slot) > 0 and randf() < 0.3 + skill * 0.5:
         var pw: int = game.stat(f.slot, 1)
         var here: Dictionary = game.danger_at(f.global_position + Vector3(0, 0.6, 0), pw)
         var near := false

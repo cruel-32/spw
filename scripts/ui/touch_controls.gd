@@ -11,11 +11,11 @@ extends Control
 ##    기준으로 계산돼 크게 튀는 경우가 있어, 그 값을 쓰지 않는다)
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 
 const STICK_RADIUS := 80.0
 const KNOB_RADIUS := 34.0
 const DEAD_ZONE := 0.15
-const LOOK_SENSITIVITY := 0.0045
 const BUTTON_LOOK_SLOP := 10.0      # 버튼 손가락이 이만큼(px) 움직여야 시점 회전 시작 (누를 때 떨림 무시)
 const MAX_LOOK_STEP := 90.0         # 한 번의 드래그 이벤트에서 인정하는 최대 이동(px) — 튀는 값 방지
 
@@ -28,6 +28,7 @@ var _stick_pos := Vector2.ZERO
 var _look_index := -1
 var _push_index := -1
 var _jump_index := -1
+var _aim_index := -1
 var _last_pos := {}                 # 손가락 index -> 마지막 위치
 var _press_pos := {}                # 손가락 index -> 누른 위치
 var _button_looking := {}           # 버튼 손가락이 시점 회전을 시작했는가
@@ -56,6 +57,16 @@ func _push_center() -> Vector2:
 func _jump_center() -> Vector2:
     var s := _scr()
     return Vector2(s.x - 255, s.y - 85)
+
+
+## 조준 버튼 (게임이 touch_aim_button 을 켠 경우): 왼쪽 이동 스틱 위 (오른쪽에 버튼이 몰리지 않게). 누를 때마다 조준 모드 켜기·끄기
+func _has_aim() -> bool:
+    return bool(game.get("touch_aim_button")) if game.get("touch_aim_button") != null else false
+
+
+func _aim_center() -> Vector2:
+    var s := _scr()
+    return Vector2(150, s.y - 150 - STICK_RADIUS - 74)       # 스틱 기본 자리(150, 아래 150) 바로 위
 
 
 func _push_radius() -> float:
@@ -97,7 +108,7 @@ func _input(event: InputEvent) -> void:
 func _look(delta_px: Vector2) -> void:
     if delta_px.length() > MAX_LOOK_STEP:
         delta_px = delta_px.normalized() * MAX_LOOK_STEP
-    fighter.apply_look(delta_px * LOOK_SENSITIVITY)
+    fighter.apply_look(delta_px * Settings.touch_sensitivity())
 
 
 func _on_touch_down(index: int, pos: Vector2) -> void:
@@ -112,6 +123,10 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
     if pos.distance_to(_push_center()) <= _push_radius() + 12.0:
         _push_index = index
         fighter.touch_push = true
+        return
+    if _has_aim() and not fighter.dead and pos.distance_to(_aim_center()) <= 46.0 + 12.0:
+        _aim_index = index
+        fighter.touch_aim = not fighter.touch_aim
         return
     if pos.distance_to(_jump_center()) <= _jump_radius() + 12.0:
         _jump_index = index
@@ -141,6 +156,8 @@ func _on_touch_up(index: int) -> void:
         fighter.touch_push = false
     elif index == _jump_index:
         _jump_index = -1
+    elif index == _aim_index:
+        _aim_index = -1
 
 
 func _update_stick() -> void:
@@ -168,16 +185,19 @@ func _draw() -> void:
     # 이동 스틱 (누르지 않을 땐 기본 위치에 흐리게)
     var origin := _stick_origin if _stick_index != -1 else Vector2(150, s.y - 150)
     var knob := origin + fighter.touch_move * STICK_RADIUS if _stick_index != -1 else origin
-    draw_circle(origin, STICK_RADIUS, Color(1, 1, 1, 0.18 if _stick_index != -1 else 0.1))
-    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.45), 3.0, true)
-    draw_circle(knob, KNOB_RADIUS, Color(1, 1, 1, 0.55 if _stick_index != -1 else 0.3))
+    # 밝은 배경(하늘·바다·흰 바닥)에서도 보이게 어두운 바탕 + 흰 테두리 + 진한 손잡이
+    draw_circle(origin, STICK_RADIUS, Color(0.08, 0.1, 0.18, 0.42 if _stick_index != -1 else 0.3))
+    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(0.08, 0.1, 0.18, 0.7), 7.0, true)
+    draw_arc(origin, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.85), 3.0, true)
+    draw_circle(knob, KNOB_RADIUS + 3.0, Color(0.08, 0.1, 0.18, 0.75))
+    draw_circle(knob, KNOB_RADIUS, Color(1, 1, 1, 0.95 if _stick_index != -1 else 0.75))
 
     # 밀치기 버튼 (차징 게이지 링 포함)
     var pc := _push_center()
     var pushing := _push_index != -1
     var cd_ready := fighter.cooldown_timer <= 0.0
     var push_col := UI.PRIMARY if cd_ready else Color(0.55, 0.58, 0.65)
-    push_col.a = 0.85 if pushing else 0.6
+    push_col.a = 0.95 if pushing else 0.82
     draw_circle(pc, _push_radius(), push_col)
     draw_arc(pc, _push_radius(), 0, TAU, 48, Color(UI.INK, 0.8), 4.0, true)
     if fighter.charging:
@@ -188,10 +208,24 @@ func _draw() -> void:
         draw_arc(pc, _push_radius() + 7, -PI * 0.5, -PI * 0.5 + TAU * f, 48, Color(1, 1, 1, 0.6), 5.0, true)
     _draw_label(pc, String(game.get("touch_push_label")) if game.get("touch_push_label") != null else "밀치기", 22)
 
+    # 조준 버튼 (켜져 있으면 빨갛게)
+    if _has_aim():
+        var ac := _aim_center()
+        var on := fighter.touch_aim
+        var acol := Color(0.9, 0.3, 0.3, 0.95) if on else Color(0.22, 0.2, 0.32, 0.82)
+        draw_circle(ac, 46.0, acol)
+        draw_arc(ac, 46.0, 0, TAU, 40, Color(1, 1, 1, 0.85), 3.0, true)
+        draw_arc(ac, 16.0, 0, TAU, 24, Color.WHITE, 3.0, true)
+        draw_line(ac + Vector2(-26, 0), ac + Vector2(-10, 0), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(10, 0), ac + Vector2(26, 0), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(0, -26), ac + Vector2(0, -10), Color.WHITE, 3.0)
+        draw_line(ac + Vector2(0, 10), ac + Vector2(0, 26), Color.WHITE, 3.0)
+        _draw_label(ac + Vector2(96 if on else 80, 0), "조준 끄기" if on else "조준", 17)      # 오른쪽 옆에 (위는 체력 막대)
+
     # 점프 버튼
     var jc := _jump_center()
     var jcol := UI.TEAL
-    jcol.a = 0.85 if _jump_index != -1 else 0.6
+    jcol.a = 0.95 if _jump_index != -1 else 0.82
     draw_circle(jc, _jump_radius(), jcol)
     draw_arc(jc, _jump_radius(), 0, TAU, 48, Color(UI.INK, 0.8), 4.0, true)
     _draw_label(jc, String(game.get("touch_jump_label")) if game.get("touch_jump_label") != null else "점프", 20)

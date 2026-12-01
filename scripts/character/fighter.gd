@@ -16,6 +16,7 @@ const Toon := preload("res://scripts/world/toon.gd")
 const Procedural := preload("res://scripts/world/procedural.gd")
 const SHIELD_SHADER := preload("res://shaders/shield.gdshader")
 const NAME_FONT := preload("res://fonts/Jua-Regular.ttf")
+const Settings := preload("res://scripts/core/settings.gd")
 
 @export_group("Move")
 @export var move_speed := 6.0
@@ -44,7 +45,7 @@ const NAME_FONT := preload("res://fonts/Jua-Regular.ttf")
 @export var display_name := "Bot"
 @export var is_human := false
 @export var look := -1                 # 외형 번호 (머리 모양·피부색). -1 이면 slot 을 씀
-@export var mouse_sensitivity := 0.0025
+@export var mouse_sensitivity := 0.0025   ## (안 씀: 감도는 옵션 Settings.mouse_sensitivity())
 
 ## 슬롯(참가 순서)별 몸 색 — 게임 안 캐릭터와 대기룸 초상화(ui/portraits/slot_N.png)가 같은 색을 쓴다
 ## 팀전 이름표 색 (scripts/core/teams.gd 의 팀 색과 같은 순서, 조금 밝게)
@@ -86,6 +87,7 @@ var touch_mode := false
 var touch_move := Vector2.ZERO      # 스틱: x 오른쪽, y 아래(=뒤) — Input.get_vector 와 같은 방향
 var touch_jump := false             # 눌린 순간 true, 한 번 쓰고 false
 var touch_push := false             # 누르고 있는 동안 true (차징)
+var touch_aim := false              # 조준 버튼 토글 (aim_enabled 인 게임)
 
 # 조작 의도
 var intent_move := Vector3.ZERO     # 월드 방향, 길이 0~1
@@ -110,8 +112,43 @@ var net_rejects := 0                # 서버: 속도 검사에 걸려 무시한 
 var dead := false
 var control_vel := Vector3.ZERO
 var knock := Vector3.ZERO
+var air_carry := Vector3.ZERO           ## 발사대 등으로 날아갈 때 땅에 닿을 때까지 유지되는 수평 속도
+var _air_carry_t := 0.0
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
+var lift_mode := 0                     ## 헬창 3대 측정하기: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
+var lift_p := 0.0                      ## 들어 올린 정도 0(바닥·가슴) ~ 1(다 듦)
+var lift_tilt := 0.0                   ## 바 기울기 -1~1 (+ = 오른쪽이 높음) — 몸이 따라 기울고 버팀
+var lift_strain := 0.0                 ## 힘쓰는 정도 0~1 (부르르 떨림)
+var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정하기 보조)
+var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
+var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
+var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
+var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
+var flinch_t := 0.0                    ## 맞아서 움찔 (워터그라운드: 맞을 때마다 잠깐 뒤로 젖혀짐)
+var flinch_amt := 1.0
+var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (워터그라운드)
+var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
+var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
+var _ghost_node: Node3D
+var _ghost_head: Node3D
+var feeding := false
+var light_on := false                  ## 손전등 켬 (깜깜 저택, F_LIGHT 로 남에게도)                   ## 사탕 먹이는 중: 두 손을 앞으로 (회복·좀비 사탕 같은 자세)
+var _aim_k := 0.0
+var _aim_h := 0.0                      ## 조준 카메라 옆으로 비킴 (흔들림과 더해서 _process 가 넣음)
+var _aim_v := 0.0
+var cam_rig: Node3D                    ## 카메라 받침 (스프링 팔과 같은 자리)
+var _cam_d := 4.0                      ## 카메라가 실제로 있는 거리 (스프링 팔 길이를 부드럽게 따라감)
+const SHOULDER_X := 0.55
+var _cam_hid := false
+var _cam_shape: SphereShape3D
+var cam_room_clamp := false            ## 실내 게임(깜깜 저택): 천장·바닥까지 남은 높이만큼만 위아래로 돌게 (카메라가 천장·바닥에 부딪혀 확 당겨지지 않게)
+var _pitch_lo := deg_to_rad(-70.0)
+var _pitch_hi := deg_to_rad(50.0)
+var _cam_r := 1.0
+var golf_mode := false                 ## 또르르 골프: 채를 쥔 자세. golf_swing -1(뒤로 든) ~ 0 ~ 1(휘두른 뒤)
+var golf_swing := 0.0
+const WAIST := 0.45                    # 허리 관절 높이
 var drum_l := 0.0
 var drum_r := 0.0
 var drum_hold_l := false                ## 북을 누르고 있는 중 (피버) → 팔을 내린 채로
@@ -136,6 +173,7 @@ var net_charge_voiced := false        ## 온라인: 다른 캐릭터 차징 목�
 var push_anim := 0.0
 var bump_cooldown := 0.0
 var shake := 0.0
+var flat_timer := 0.0                # 프레스에 깔려 납작 (보이기만, 0 이 되면 퐁 튀어 오름)
 
 # 아이템
 var helmets := 0
@@ -163,13 +201,31 @@ var _t := 0.0
 var _anim_time := 0.0
 var _anim_amp := 0.0
 var _air_blend := 0.0
+# 움직임 연출 (보이기만, 조작엔 영향 없음): 착지 찌그러짐·점프 늘어남·방향 틀 때 기울기·먼지
+var _was_grounded := true
+var _fall_v := 0.0                  # 공중에 있는 동안 가장 빠른 낙하 속도 (착지 세기)
+var _squash := 0.0                  # 1 = 막 세게 착지
+var _stretch := 0.0                 # 1 = 막 점프
+var _bank := 0.0
+var _prev_yaw := 0.0
+var _step_sign := 1.0
+var _dust: CPUParticles3D           # 착지·점프 먼지 (한 번에 터짐)
+var _dust_step: CPUParticles3D      # 달릴 때 발밑 작은 먼지
+static var _dust_mat: Material
+static var fx_level := 3            ## 그래픽 품질 (world 가 정함): 3 먼지 모두, 2 착지·점프 먼지만, 1 먼지 없음
+var _hit_fx: CPUParticles3D         # 맞았을 때 노란 별 튀김
+var _dizzy: Node3D                  # 경직 중 머리 위를 도는 별
+static var _star_mat: Material
 
 # 노드
 var visual: Node3D
+var torso: Node3D                      # 허리 관절 (윗몸·머리·팔이 붙음) — 비틀기·숙이기
 var head: Node3D
 var tall_hair: Array[Node3D] = []      # 헬멧을 쓰면 숨기는 머리·모자 부분
 var left_arm: Node3D
 var right_arm: Node3D
+var left_fore: Node3D                  # 팔꿈치 관절 (아래팔·손)
+var right_fore: Node3D
 var left_leg: Node3D
 var right_leg: Node3D
 var skin_mat: ShaderMaterial
@@ -209,6 +265,7 @@ func _ready() -> void:
     floor_snap_length = 0.3
     _build_collision()
     _build_mannequin()
+    _merge_parts()
     _build_item_visuals()
     _build_arrow()
     _build_name_tag()
@@ -230,13 +287,8 @@ func facing() -> Vector3:
     return f.normalized()
 
 
-## 던질 방향: 사람이 던지기 모드(크레이지 봄버)로 차징 중이면 카메라가 보는 수평 방향, 아니면 몸이 보는 방향
+## 던질 방향 = 밀치기와 같이 몸이 보는 방향 (차징 중에도 이동 키로 몸을 돌려 방향을 정함)
 func aim_dir() -> Vector3:
-    if throw_mode and is_human and pitch_pivot != null:
-        var f := -_camera_basis().z
-        f.y = 0.0
-        if f.length() > 0.01:
-            return f.normalized()
     return facing()
 
 
@@ -269,7 +321,12 @@ func is_stunned() -> bool:
 
 
 func can_act() -> bool:
-    return not dead and (game == null or game.is_playing())
+    if dead:
+        return false
+    if game == null or game.is_playing():
+        return true
+    # 카운트다운에도 움직이게 하는 게임 (워터그라운드: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
+    return game.has_method(&"countdown_move") and bool(game.countdown_move(self))
 
 
 # ================================================================ 구성
@@ -288,12 +345,60 @@ func _part(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInsta
     var mi := MeshInstance3D.new()
     mi.mesh = mesh
     # 눈·단추·볼터치 같은 작은 부품은 그림자를 안 만든다 (그림자 패스 그리기 호출 절약)
-    if mesh.get_aabb().get_longest_axis_size() < 0.22:
+    var small := mesh.get_aabb().get_longest_axis_size() < 0.22
+    if small:
         mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    # 눈·입·단추 같은 작은 부품엔 외곽선을 안 붙임 (선이 부품을 덮어 뭉개 보여서)
+    if small and mat is ShaderMaterial and (mat as ShaderMaterial).next_pass:
+        mat = _flat_copy(mat)
     mi.material_override = mat
     mi.position = pos
     parent.add_child(mi)
     return mi
+
+
+## 관절(피벗)마다 같은 재질 부품들을 메시 하나로 합친다 — 겉모습은 같고 그리기 호출만 줄어듦
+## (한 명당 부품 약 40개 → 15개 안팎. 외곽선·그림자도 합친 메시 단위로 한 번씩만 그림)
+func _merge_parts() -> void:
+    for pivot: Node3D in [visual, torso, head, left_arm, right_arm, left_fore, right_fore, left_leg, right_leg]:
+        if pivot == null:
+            continue
+        var groups := {}
+        for c in pivot.get_children():
+            var mi := c as MeshInstance3D
+            if mi == null or mi.mesh == null or mi.get_child_count() > 0 or mi.material_override == null:
+                continue
+            if tall_hair.has(mi as Node3D):
+                continue                # 헬멧을 쓰면 따로 숨기는 부분
+            var key := "%d|%d" % [mi.material_override.get_instance_id(), mi.cast_shadow]
+            if not groups.has(key):
+                groups[key] = []
+            groups[key].append(mi)
+        for key in groups:
+            var list: Array = groups[key]
+            if list.size() < 2:
+                continue
+            var st := SurfaceTool.new()
+            st.begin(Mesh.PRIMITIVE_TRIANGLES)
+            for mi: MeshInstance3D in list:
+                for si in mi.mesh.get_surface_count():
+                    st.append_from(mi.mesh, si, mi.transform)
+            var out := MeshInstance3D.new()
+            out.mesh = st.commit()
+            out.material_override = list[0].material_override
+            out.cast_shadow = list[0].cast_shadow
+            pivot.add_child(out)
+            for mi: MeshInstance3D in list:
+                pivot.remove_child(mi)
+                mi.free()
+
+
+static func _flat_copy(m: Material) -> Material:
+    if not m.has_meta(&"flat_copy"):
+        var c: Material = m.duplicate()
+        c.next_pass = null
+        m.set_meta(&"flat_copy", c)
+    return m.get_meta(&"flat_copy")
 
 
 ## 기본 도형은 분할 수가 아주 많다(구 하나 ≈ 4천 삼각형) — 작은 몸 부품엔 과해서 크기에 맞게 줄인다
@@ -374,22 +479,25 @@ func _build_mannequin() -> void:
     visual.name = "Kid"
     add_child(visual)
 
-    # 몸통: 티셔츠 위 + 멜빵바지 아래
-    _part(visual, _capsule(0.26, 0.6), Vector3(0, 0.68, 0), shirt)
+    # 몸통: 티셔츠 위 + 멜빵바지 아래. 허리(높이 WAIST) 위는 torso 에 붙어 비틀고 숙일 수 있음
     var pants := _part(visual, _capsule(0.275, 0.42), Vector3(0, 0.52, 0), skin_mat)
     pants.scale = Vector3(1.0, 1.0, 0.98)
+    torso = _pivot(visual, Vector3(0, WAIST, 0))
+    _part(torso, _capsule(0.26, 0.6), Vector3(0, 0.68 - WAIST, 0), shirt)
+    var belly := _part(torso, _capsule(0.27, 0.34), Vector3(0, 0.56 - WAIST, 0), skin_mat)
+    belly.scale = Vector3(1.0, 1.0, 0.98)
     var bib := BoxMesh.new()
     bib.size = Vector3(0.3, 0.2, 0.06)
-    _part(visual, bib, Vector3(0, 0.72, -0.235), skin_mat)
+    _part(torso, bib, Vector3(0, 0.72 - WAIST, -0.235), skin_mat)
     var strap := BoxMesh.new()
     strap.size = Vector3(0.06, 0.34, 0.5)
     for side: float in [-1.0, 1.0]:
-        var st := _part(visual, strap, Vector3(side * 0.12, 0.84, 0.0), skin_mat)
+        var st := _part(torso, strap, Vector3(side * 0.12, 0.84 - WAIST, 0.0), skin_mat)
         st.scale = Vector3(1.0, 1.0, 1.08)
-        _part(visual, _sphere(0.032), Vector3(side * 0.11, 0.8, -0.27), button)
+        _part(torso, _sphere(0.032), Vector3(side * 0.11, 0.8 - WAIST, -0.27), button)
 
     # 머리 (얼굴은 -Z 쪽)
-    head = _pivot(visual, Vector3(0, 1.2, 0))
+    head = _pivot(torso, Vector3(0, 1.2 - WAIST, 0))
     var skull := _part(head, _sphere(0.38), Vector3.ZERO, skin)
     skull.scale = Vector3(1.04, 0.96, 1.0)
     for side: float in [-1.0, 1.0]:
@@ -413,13 +521,19 @@ func _build_mannequin() -> void:
     if HAIR_STYLES[lk] == "beanie":
         _build_beard(hair)
 
-    # 팔: 반팔(캐릭터 색) + 맨팔 + 손
-    left_arm = _pivot(visual, Vector3(-0.31, 0.88, 0))
-    right_arm = _pivot(visual, Vector3(0.31, 0.88, 0))
+    # 팔: 반팔(캐릭터 색) + 맨팔 + 손. 팔꿈치(fore)에서 한 번 더 굽힘
+    left_arm = _pivot(torso, Vector3(-0.31, 0.88 - WAIST, 0))
+    right_arm = _pivot(torso, Vector3(0.31, 0.88 - WAIST, 0))
     for arm in [left_arm, right_arm]:
         _part(arm, _capsule(0.095, 0.2), Vector3(0, -0.07, 0), shirt)
-        _part(arm, _capsule(0.07, 0.26), Vector3(0, -0.2, 0), skin)
-        _part(arm, _sphere(0.085), Vector3(0, -0.32, 0), skin)
+        _part(arm, _capsule(0.072, 0.16), Vector3(0, -0.13, 0), skin)
+        var fore := _pivot(arm, Vector3(0, -0.16, 0))
+        _part(fore, _capsule(0.07, 0.17), Vector3(0, -0.06, 0), skin)
+        _part(fore, _sphere(0.085), Vector3(0, -0.16, 0), skin)
+        if arm == left_arm:
+            left_fore = fore
+        else:
+            right_fore = fore
 
     # 다리: 청바지 + 흰 운동화(빨간 밑창)
     left_leg = _pivot(visual, Vector3(-0.13, 0.36, 0))
@@ -774,7 +888,7 @@ func _build_camera() -> void:
     pitch_pivot.rotation.x = deg_to_rad(-12.0)
 
     spring_arm = SpringArm3D.new()
-    spring_arm.position = Vector3(0.55, 0, 0)
+    spring_arm.position = Vector3.ZERO     # 몸 가운데에서 뒤로 쏨 (어깨에서 쏘면 벽에 붙었을 때 시작점이 벽 속)
     spring_arm.spring_length = 4.0
     spring_arm.margin = 0.15
     spring_arm.collision_mask = 1          # 지형/오브젝트만 (벽·캐릭터는 통과)
@@ -784,11 +898,19 @@ func _build_camera() -> void:
     spring_arm.add_excluded_object(get_rid())
     pitch_pivot.add_child(spring_arm)
 
+    # 카메라는 스프링 팔에 바로 달지 않고 같은 자리의 받침(cam_rig)에 단다:
+    # 스프링 팔이 벽에 닿아 길이가 확 바뀌어도 카메라는 빠르게(당길 때)·천천히(물러날 때) 따라가서 휙휙 튀지 않게
+    cam_rig = Node3D.new()
+    cam_rig.name = "CamRig"
+    cam_rig.position = spring_arm.position
+    pitch_pivot.add_child(cam_rig)
     camera = Camera3D.new()
     camera.fov = 70.0
     camera.far = 600.0
     camera.current = true
-    spring_arm.add_child(camera)
+    camera.position = Vector3(0, 0, spring_arm.spring_length)
+    cam_rig.add_child(camera)
+    _cam_d = spring_arm.spring_length
 
 
 # ================================================================ 입력 (사람)
@@ -801,7 +923,9 @@ func _unhandled_input(event: InputEvent) -> void:
         return      # 터치 기기: 시점·버튼은 TouchControls 가 처리 (터치가 흉내 낸 마우스 입력은 무시)
     if event is InputEventMouseMotion and captured:
         var motion := event as InputEventMouseMotion
-        apply_look(motion.relative * mouse_sensitivity)
+        if _mouse_spike(motion.relative):
+            return
+        apply_look(motion.relative * Settings.mouse_sensitivity())
     elif event is InputEventMouseButton and event.pressed:
         var mb := event as InputEventMouseButton
         if not captured and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -811,10 +935,34 @@ func _unhandled_input(event: InputEvent) -> void:
             spring_arm.spring_length = clampf(spring_arm.spring_length - _wheel_step(), cam_min_len, cam_max_len)
         elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
             spring_arm.spring_length = clampf(spring_arm.spring_length + _wheel_step(), cam_min_len, cam_max_len)
-    elif event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_V:
+    elif event is InputEventKey and event.is_action_pressed(&"view_cycle") and not event.is_echo():
         cycle_view()
     elif event.is_action_pressed(&"ui_cancel"):
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+## 마우스 튐 거르기: 브라우저(특히 크롬)의 포인터 잠금은 가끔 마우스를 한 번에 창 절반만큼 움직인 것처럼
+## 엉뚱한 값을 한 번 보낸다(마우스를 한쪽으로 오래 돌릴 때 잘 생김). 그대로 쓰면 시야가 '확' 돌아감
+## → 바로 앞 움직임보다 터무니없이 큰 값 한 번은 버림. 진짜 빠른 휙 돌리기는 다음 값부터 그대로 받음
+## 마우스를 가둔 직후 잠깐(0.12초)도 버림 (가두는 순간 커서가 가운데로 옮겨지며 큰 값이 옴)
+const SPIKE_MIN_PX := 70.0
+var _look_avg := 0.0
+var _spike_dropped := false
+var _was_captured := false
+var _capture_guard_ms := 0
+
+
+func _mouse_spike(rel: Vector2) -> bool:
+    var now := Time.get_ticks_msec()
+    if now < _capture_guard_ms:
+        return true
+    var l := rel.length()
+    if l > SPIKE_MIN_PX and l > maxf(_look_avg, 8.0) * 7.0 and not _spike_dropped:
+        _spike_dropped = true
+        return true
+    _spike_dropped = false
+    _look_avg = lerpf(_look_avg, l, 0.35)
+    return false
 
 
 ## 시점 3단계 거리: 기본 / 기본과 최대의 중간 / 최대 (마우스 휠로 끝까지 민 거리)
@@ -858,6 +1006,8 @@ func _wheel_step() -> float:
 ## 휴대폰·태블릿인가 (모바일 앱, 안드로이드/iOS 웹, iPad 웹)
 ## 터치스크린 노트북은 제외 — 마우스 조작을 유지한다
 static func touch_device() -> bool:
+    if OS.get_environment("SPW_TOUCH") == "1":
+        return true                    # 개발용: PC 에서 터치 화면 배치 확인
     if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
         return true
     # iPad Safari 는 macOS 로 보고되지만 Mac 에는 터치스크린이 없다
@@ -868,10 +1018,11 @@ static func touch_device() -> bool:
 func apply_look(delta_rad: Vector2) -> void:
     if pitch_pivot == null:
         return
+    if Settings.get_b("invert_y"):
+        delta_rad.y = -delta_rad.y     # 옵션: 위아래 시점 반전
     # 마우스·터치는 카메라만 돌린다. 캐릭터는 이동(방향키) 방향을 바라본다
     pitch_pivot.rotation.y -= delta_rad.x
-    pitch_pivot.rotation.x = clampf(pitch_pivot.rotation.x - delta_rad.y,
-            deg_to_rad(-70.0), deg_to_rad(50.0))
+    pitch_pivot.rotation.x = clampf(pitch_pivot.rotation.x - delta_rad.y, _pitch_lo, _pitch_hi)
 
 
 ## 카메라가 바라보는 수평 방향 (방향키는 이 기준). 카메라 받침대는 몸의 자식이라 몸 회전 + 받침대 회전
@@ -891,7 +1042,34 @@ func _turn_body_to(yaw: float, weight: float) -> void:
         pitch_pivot.rotation.y -= diff
 
 
+## 조준 카메라: 어깨 너머로 비켜 서고 살짝 당겨 봄 (조준점 = 화면 가운데)
+func _update_aim_camera(delta: float) -> void:
+    if camera == null or (not aim_enabled and _aim_k <= 0.0):
+        return
+    _aim_k = move_toward(_aim_k, 1.0 if aiming and aim_enabled and not spectating else 0.0, delta * 7.0)
+    var e := _aim_k * _aim_k * (3.0 - 2.0 * _aim_k)
+    camera.fov = lerpf(70.0, aim_fov, e)
+    _aim_h = 0.6 * e
+    _aim_v = 0.12 * e
+
+
+## 화면 가운데(조준점)를 지나는 시선: [시작점, 방향]
+func aim_ray() -> Array:
+    if camera == null:
+        return [global_position + Vector3(0, 1.5, 0), facing()]
+    var c := get_viewport().get_visible_rect().size * 0.5
+    return [camera.project_ray_origin(c), camera.project_ray_normal(c)]
+
+
 func _read_human_input() -> void:
+    if Settings.popup_open:
+        # 옵션 창이 떠 있는 동안은 조작하지 않음 (창 버튼 클릭·키 설정 입력이 캐릭터를 움직이지 않게)
+        intent_move = Vector3.ZERO
+        intent_jump = false
+        intent_charge = false
+        touch_jump = false
+        aiming = false
+        return
     if touch_mode:
         var tv := touch_move
         var td := _camera_basis() * Vector3(tv.x, 0.0, tv.y)
@@ -900,6 +1078,7 @@ func _read_human_input() -> void:
         intent_jump = touch_jump
         touch_jump = false
         intent_charge = touch_push
+        aiming = aim_enabled and touch_aim and not dead and not downed
         return
     var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless"
     var v := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")
@@ -908,6 +1087,7 @@ func _read_human_input() -> void:
     intent_move = d.normalized() * minf(v.length(), 1.0) if d.length() > 0.001 else Vector3.ZERO
     intent_jump = Input.is_action_just_pressed(&"jump")
     intent_charge = captured and Input.is_action_pressed(&"push")
+    aiming = aim_enabled and captured and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not dead and not downed
 
 
 # ================================================================ 물리
@@ -970,10 +1150,12 @@ func _physics_process(delta: float) -> void:
 
     # 회전: 캐릭터는 이동 방향을 바라본다 (봇은 노리는 상대 쪽). 밀치기는 항상 바라보는 방향으로 나간다
     # 돌진·밀치기 직후 정지 중이나 경직 중엔 돌지 않음 → 상대가 바라보는 방향을 보고 수를 읽을 수 있음
-    if controllable and lock_timer <= 0.0:
+    if controllable and aiming and is_human:
+        # 조준: 몸이 카메라 정면을 봄 → 방향키 좌우는 옆걸음, 뒤는 뒷걸음
+        var cf := -_camera_basis().z
+        _turn_body_to(atan2(-cf.x, -cf.z), clampf(delta * 28.0, 0.0, 1.0))
+    elif controllable and lock_timer <= 0.0:
         var look := intent_face if intent_face.length() > 0.01 else intent_move
-        if throw_mode and is_human and charging and charge_time >= tap_threshold:
-            look = aim_dir()           # 던지기 차징 중엔 이동 방향과 상관없이 카메라가 보는 쪽으로 몸을 돌림
         look.y = 0.0
         if look.length() > 0.01:
             var yaw := atan2(-look.x, -look.z)
@@ -990,13 +1172,20 @@ func _physics_process(delta: float) -> void:
     if controllable and game and game.has_method(&"adjust_move"):
         intent_move = game.adjust_move(self, intent_move)      # 예: 격자 모퉁이 미끄러짐 보정
     if controllable:
-        desired = intent_move.limit_length(1.0) * move_speed * (charge_move_mult if charging else 1.0)
+        desired = intent_move.limit_length(1.0) * move_speed * (charge_move_mult if charging else 1.0) * (0.75 if aiming else 1.0)
     var accel := ground_accel if on_floor else air_accel
     if is_stunned():
         accel = 3.0
     control_vel = control_vel.lerp(desired, clampf(accel * delta, 0.0, 1.0))
 
     var h := control_vel + knock
+    if air_carry != Vector3.ZERO:
+        h += air_carry
+        _air_carry_t -= delta
+        if (_air_carry_t <= 0.0 and on_floor) or is_on_wall():
+            air_carry = air_carry * 0.0 if on_floor else air_carry * 0.5
+            if air_carry.length() < 0.5:
+                air_carry = Vector3.ZERO
     if dash_timer > 0.0:
         h = facing() * dash_speed + knock
         control_vel = Vector3.ZERO
@@ -1019,6 +1208,7 @@ func _physics_process(delta: float) -> void:
 
     if is_human:
         RenderingServer.global_shader_parameter_set(&"player_position", global_position)
+        _update_aim_camera(delta)
 
     _animate(delta)
     _update_arrow()
@@ -1028,9 +1218,19 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
     _check_cheer()
+    if is_human:
+        var cap := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+        if cap and not _was_captured:
+            _capture_guard_ms = Time.get_ticks_msec() + 120
+            _look_avg = 0.0
+        _was_captured = cap
+        _look_avg *= exp(-6.0 * delta)          # 멈춰 있으면 평균이 줄어듦 (멈춘 뒤 갑자기 튀는 값도 거름)
     if camera:
-        camera.h_offset = randf_range(-1.0, 1.0) * shake * 0.15
-        camera.v_offset = randf_range(-1.0, 1.0) * shake * 0.15
+        var sk := shake if Settings.get_b("shake") else 0.0     # 옵션: 화면 흔들림 끄기
+        # 조준 어깨 너머 + 흔들림 (예전엔 흔들림이 조준 값을 매 화면 덮어써서 조준 중 화면이 떨렸음)
+        camera.h_offset = _aim_h * _cam_r + randf_range(-1.0, 1.0) * sk * 0.15
+        camera.v_offset = _aim_v + randf_range(-1.0, 1.0) * sk * 0.15
+        _update_cam_distance(delta)
     if pitch_pivot and pitch_pivot.top_level:
         # 관전: 카메라 받침대가 다른 캐릭터를 부드럽게 따라간다 (시점 회전은 그대로 내 마우스·터치)
         var who: Node3D = spectating if is_instance_valid(spectating) else self
@@ -1038,6 +1238,94 @@ func _process(delta: float) -> void:
             who = cam_follow
         var goal := who.global_position + Vector3(0, 1.3, 0)
         pitch_pivot.global_position = pitch_pivot.global_position.lerp(goal, 1.0 - exp(-10.0 * delta))
+
+
+## 카메라 거리: 벽에 막히면 빠르게 당기고(조금 늦게 따라가 휙 튀지 않게), 비면 천천히 물러남 (들락날락 깜빡임 방지)
+## 어깨 너머로 비켜 선 정도(오른쪽 0.55m)는 거리에 비례 — 카메라가 가까워져도 캐릭터가 화면 옆으로 확 밀려나지 않음
+## 아주 가까워지면 내 캐릭터를 숨김 (몸 속이 보이거나 화면을 가리지 않게)
+func _update_cam_distance(delta: float) -> void:
+    if spring_arm == null or cam_rig == null:
+        return
+    var full := maxf(spring_arm.spring_length, 0.01)
+    if cam_room_clamp and is_human and not pitch_pivot.top_level:
+        _update_pitch_room(full, delta)
+    # 지금 방향 + 좌우(±15°)·위아래(±11°)로 조금 돌린 방향까지 미리 재서, 돌리다 벽을 만나기 전에 서서히 당김
+    # 지금 방향으로 잰 거리(actual)보다 멀리는 절대 안 감 → 벽 뒤(옆방)가 비치지 않음
+    var actual := _cam_cast(0.0, full)
+    var target := actual
+    if is_human and not pitch_pivot.top_level:
+        var near := minf(minf(_cam_cast(0.26, full), _cam_cast(-0.26, full)), minf(_cam_cast(0.0, full, 0.2), _cam_cast(0.0, full, -0.2)))
+        target = minf(target, near + 0.35)
+    var rate := 10.0 if target < _cam_d else 2.5
+    _cam_d = lerpf(_cam_d, target, 1.0 - exp(-rate * delta))
+    _cam_d = minf(_cam_d, actual)
+    var r := clampf(_cam_d / full, 0.0, 1.0)
+    _cam_r = r
+    cam_rig.position = Vector3(SHOULDER_X * r, 0, 0)
+    camera.position = Vector3(0, 0, _cam_d)
+    var hide := is_human and _cam_d < 0.75 and not dead and not (pitch_pivot and pitch_pivot.top_level)
+    if visual and hide and visual.visible:
+        visual.visible = false
+        _cam_hid = true
+    elif visual and not hide and _cam_hid:
+        visual.visible = true                   # 카메라 때문에 숨긴 것만 되돌림 (게임이 숨긴 건 그대로)
+        _cam_hid = false
+
+
+## 카메라 받침에서 뒤로(yaw·pitch 만큼 돌려) 구를 밀어 벽까지 거리 (스프링 팔과 같은 구·여유)
+func _cam_cast(yaw: float, arm: float, pitch: float = 0.0) -> float:
+    var pv := pitch_pivot.global_position
+    var b := pitch_pivot.global_transform.basis
+    var dir := b.z.normalized()
+    if pitch != 0.0:
+        dir = dir.rotated(b.x.normalized(), pitch)
+    if yaw != 0.0:
+        dir = dir.rotated(Vector3.UP, yaw)
+    if _cam_shape == null:
+        _cam_shape = SphereShape3D.new()
+        _cam_shape.radius = 0.2
+    var q := PhysicsShapeQueryParameters3D.new()
+    q.shape = _cam_shape
+    q.transform = Transform3D(Basis(), pv)
+    q.motion = dir * arm
+    q.collision_mask = spring_arm.collision_mask
+    var ex: Array[RID] = [get_rid()]
+    if spectating and is_instance_valid(spectating):
+        ex.append(spectating.get_rid())
+    q.exclude = ex
+    var r := get_world_3d().direct_space_state.cast_motion(q)
+    if r.size() < 1 or float(r[0]) >= 1.0:
+        return arm
+    return maxf(arm * float(r[0]) - 0.15, 0.0)
+
+
+## 실내: 머리 위 천장·발밑 바닥까지 남은 높이로 위아래 시점 범위를 정함
+## 내려다보면 카메라가 올라가 천장에, 올려다보면 내려가 바닥에 닿아 확 당겨지던 것 → 닿기 전까지만 돎
+func _update_pitch_room(arm: float, delta: float) -> void:
+    var pv := pitch_pivot.global_position
+    var space := get_world_3d().direct_space_state
+    var up := 99.0
+    var down := 99.0
+    var q := PhysicsRayQueryParameters3D.create(pv, pv + Vector3(0, 4.0, 0), 1)
+    q.exclude = [get_rid()]
+    var hit := space.intersect_ray(q)
+    if hit:
+        up = hit.position.y - pv.y
+    q = PhysicsRayQueryParameters3D.create(pv, pv - Vector3(0, 4.0, 0), 1)
+    q.exclude = [get_rid()]
+    hit = space.intersect_ray(q)
+    if hit:
+        down = pv.y - hit.position.y
+    const GAP := 0.45                       # 카메라 구(0.2)+여유
+    var lo := -asin(clampf((up - GAP) / arm, 0.0, 1.0))         # 내려다보는 한계 (음수)
+    var hi := asin(clampf((down - GAP) / arm, 0.0, 1.0))        # 올려다보는 한계
+    _pitch_lo = maxf(deg_to_rad(-70.0), minf(lo, deg_to_rad(-15.0)))
+    _pitch_hi = minf(deg_to_rad(50.0), maxf(hi, deg_to_rad(5.0)))
+    # 범위 밖이면 부드럽게 안으로 (방을 옮겨 천장이 낮아졌을 때 등)
+    var px := pitch_pivot.rotation.x
+    var cl := clampf(px, _pitch_lo, _pitch_hi)
+    if cl != px:
+        pitch_pivot.rotation.x = lerpf(px, cl, 1.0 - exp(-12.0 * delta))
 
 
 ## 관전: 내 카메라가 다른 캐릭터를 따라가게 한다. null 이나 자기 자신이면 내 캐릭터로 돌아옴
@@ -1101,11 +1389,15 @@ func _update_push(delta: float, pressed: bool) -> void:
                     Sfx.play("charge_full")
             if not pressed:
                 _release_push()
-    elif pressed and not _charge_was_pressed and cooldown_timer <= 0.0 and dash_timer <= 0.0:
+    elif pressed and not _charge_was_pressed and cooldown_timer <= 0.0 and dash_timer <= 0.0 \
+            and not (throw_mode and game and game.has_method(&"can_throw") and not game.can_throw(self)):
         # 쿨타임 중에 누른 것은 아예 무시 (탭·차징 모두). 쿨타임이 끝난 뒤 새로 눌러야 함
-        charging = true
-        charge_time = 0.0
-        _full_sfx = false
+        # 던지기 모드: 던질 폭탄이 없으면(폭탄 쿨타임 중) 탭·차징 모두 안 됨
+        # 게임이 이 누름을 다른 행동(문 열기·가구 뒤지기 등)으로 쓰면 밀치기는 안 함 (깜깜 저택: 한 버튼으로)
+        if not (game and game.has_method(&"try_interact") and game.try_interact(self)):
+            charging = true
+            charge_time = 0.0
+            _full_sfx = false
     _charge_was_pressed = pressed
 
 
@@ -1237,6 +1529,7 @@ func receive_push(impulse: Vector3, stun: float, attacker: Fighter = null, sound
     if dead or is_invulnerable():
         return false
     _sfx(sound, -6.0, 1.0 + randf_range(-0.04, 0.04))     # 맞는 타격음은 작게 깔고
+    hit_fx(impulse)
     _voice("hit", 3)                                      # 비명 ("윽!", "으악!", "아얏!")
     if stun_guard > 0.0:
         stun = 0.0              # 방금 경직에서 풀림: 넉백만 받고 경직은 안 걸림 (확정 콤보 방지)
@@ -1427,11 +1720,55 @@ func _look_index() -> int:
 
 
 func voice_type() -> int:
-    return int(LOOK_VOICE[_look_index()][0])
+    return 0 if ghost else int(LOOK_VOICE[_look_index()][0])
 
 
 func voice_pitch() -> float:
-    return float(LOOK_VOICE[_look_index()][1])
+    return 1.0 if ghost else float(LOOK_VOICE[_look_index()][1])
+
+
+## 유령 잠옷 켜기·끄기: 몸(머리·옷·팔다리·헬멧)을 숨기고 흰 천을 씌움. visual 아래라 숙이기·눕기(기절)는 그대로 따라감
+func set_ghost(on: bool) -> void:
+    if on == ghost or visual == null:
+        return
+    ghost = on
+    if on and _ghost_node == null:
+        _ghost_node = _build_ghost()
+    for c in visual.get_children():
+        if c is Node3D and not c.has_meta(&"keep"):          # keep: 게임이 붙인 겉모습 (잠옷이어도 보임)
+            (c as Node3D).visible = (c == _ghost_node) == on
+    if helmet_mi:
+        helmet_mi.visible = not on and helmets > 0
+
+
+func _build_ghost() -> Node3D:
+    var g := Node3D.new()
+    g.name = "Ghost"
+    visual.add_child(g)
+    var cloth := Toon.make(Color(0.93, 0.94, 0.98), {"rim_strength": 0.45, "shade_softness": 0.25})
+    var ink := Toon.make(Color(0.08, 0.08, 0.12), {"rim_strength": 0.0, "shade_softness": 0.3})
+    var body := CylinderMesh.new()
+    body.top_radius = 0.3
+    body.bottom_radius = 0.5
+    body.height = 1.2
+    body.radial_segments = 20
+    body.rings = 1
+    _part(g, body, Vector3(0, 0.66, 0), cloth)
+    # 머리 (목 관절에 달아서 엎드려도 고개를 들 수 있게)
+    _ghost_head = Node3D.new()
+    _ghost_head.position = Vector3(0, 1.05, 0)
+    g.add_child(_ghost_head)
+    _part(_ghost_head, _sphere(0.4), Vector3(0, 0.25, 0), cloth)
+    # 아래 자락: 물결 모양
+    for i in 10:
+        var a := TAU * i / 10.0
+        var lump := _part(g, _sphere(0.12), Vector3(cos(a) * 0.45, 0.09, sin(a) * 0.45), cloth)
+        lump.scale = Vector3(1.0, 0.7, 1.0)
+    # 눈 구멍 둘 (얼굴은 -Z)
+    for side: float in [-1.0, 1.0]:
+        var eye := _part(_ghost_head, _sphere(0.075), Vector3(side * 0.14, 0.31, -0.35), ink)
+        eye.scale = Vector3(0.8, 1.25, 0.45)
+    return g
 
 
 ## kind: VOICE_COUNT 의 종류. 같은 종류는 0.4초 안에 두 번 내지 않음
@@ -1576,6 +1913,8 @@ func _animate(delta: float) -> void:
     if dead:
         # 낙석에 깔려 납작해짐
         visual.scale = visual.scale.lerp(Vector3(1.45, 0.16, 1.45), clampf(delta * 20.0, 0.0, 1.0))
+        if _dizzy:
+            _dizzy.visible = false
         visual.rotation = visual.rotation.lerp(Vector3.ZERO, k)
         return
 
@@ -1596,8 +1935,129 @@ func _animate(delta: float) -> void:
     var wobble := 0.0
     var crouch := absf(sin(_anim_time)) * 0.06 * _anim_amp
     var jitter := 0.0
+    # 허리·팔꿈치·고개 (뛸 땐 팔꿈치를 굽히고 윗몸을 다리와 반대로 살짝 비틈, 서 있을 땐 숨쉬기)
+    var bend := -0.12 * _anim_amp                       # 윗몸 숙이기 (음수 = 앞으로)
+    var twist := s * 0.35
+    var el := 0.25 + 0.9 * _anim_amp - _air_blend * 0.2   # 팔꿈치 (양수 = 앞으로 굽힘)
+    var er := el
+    var head_x := 0.0
+    var breathe := sin(_t * 2.2) * 0.012 * (1.0 - clampf(_anim_amp * 3.0, 0.0, 1.0))
 
-    if drum_mode:
+    var vz := 0.0
+    var leg_add := 0.0                 # 두 다리를 함께 앞(+)/뒤(-)로 (앉기·눕기)
+    if downed:
+        # 기절: 배를 깔고 엎드려 (몸 가운데가 제자리), 고개는 들어 앞을 보고, 팔을 번갈아 앞으로 뻗어 끌고 다리는 버둥
+        var amt := clampf(hspeed / 1.2, 0.0, 1.0)
+        var ph := _t * 5.0 if amt > 0.05 else 0.0
+        var cr := sin(ph) * amt
+        la = 2.3 + cr * 0.7                # 한 팔은 앞으로 뻗고
+        ra = 2.3 - cr * 0.7                # 다른 팔은 당김
+        arm_spread = 0.3
+        el = 0.35 + maxf(-cr, 0.0) * 0.6
+        er = 0.35 + maxf(cr, 0.0) * 0.6
+        lean = -1.48                       # 거의 수평으로 엎드림
+        bend = 0.22                        # 윗몸을 살짝 들어 올림
+        twist = cr * 0.18
+        wobble = cr * 0.07                 # 뻗는 쪽으로 몸이 살짝 기욺
+        crouch = 0.3
+        vz = 0.7                           # 발이 아니라 몸 가운데가 캐릭터 자리에 오게 뒤로
+        head_x = 1.0                       # 고개를 들어 앞(기어가는 쪽)을 봄
+        s = sin(ph + 1.2) * amt * 0.35
+        k = maxf(k, clampf(delta * 8.0, 0.0, 1.0))
+    elif feeding and not is_stunned():
+        la = 1.25
+        ra = 1.25
+        el = 0.6
+        er = 0.6
+        arm_spread = 0.15
+        bend = 0.25
+        lean = -0.1
+        head_x = 0.25
+        k = maxf(k, clampf(delta * 12.0, 0.0, 1.0))
+    elif gun_pose and not is_stunned():
+        # 물총: 두 손으로 가슴 앞에 들고 앞을 겨눔 (오른손은 손잡이, 왼손은 앞쪽을 받침)
+        ra = 1.25
+        er = 0.55
+        la = 1.5
+        el = 0.35
+        arm_spread = -0.42
+        twist = -0.12
+        bend = minf(bend, -0.04)
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
+    elif aiming and push_anim <= 0.0 and not is_stunned():
+        # 조준: 던질 손(오른손)을 머리 뒤로 들고, 왼손은 앞으로 뻗어 겨냥
+        la = 1.45
+        el = 0.1
+        ra = 2.7
+        er = 1.5
+        arm_spread = 0.25
+        twist = -0.25
+        bend = -0.05
+        lean = 0.0
+        k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
+    elif lift_mode > 0:
+        # 헬창 3대 측정하기: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
+        var q := 1.0 - clampf(lift_p, 0.0, 1.0)
+        var shake_amt := lift_strain * (0.5 + 0.5 * q)
+        jitter = sin(_t * 47.0) * 0.022 * shake_amt
+        wobble = lift_tilt * 0.12 + sin(_t * 31.0) * 0.02 * shake_amt
+        twist = 0.0
+        match lift_mode:
+            1:
+                # 스쿼트: 바를 어깨 뒤에 메고 엉덩이를 내림 (q = 앉은 깊이)
+                crouch = -0.42 * q
+                leg_add = 1.25 * q
+                bend = -0.38 * q
+                lean = 0.06 * q
+                la = 2.85
+                ra = 2.85
+                el = 2.2
+                er = 2.2
+                arm_spread = 0.55
+                head_x = -0.15
+            2:
+                # 벤치프레스: 벤치에 등을 대고 누워 두 팔로 바를 위로 밂 (팔꿈치를 굽혔다 폄)
+                lean = 1.5
+                crouch = 0.47
+                vz = -0.62
+                bend = 0.0
+                leg_add = -1.15
+                la = 1.57
+                ra = 1.57
+                el = 1.7 * q
+                er = 1.7 * q
+                arm_spread = -0.12
+                head_x = 0.0
+            _:
+                # 데드리프트: 허리를 숙여 바닥의 바를 잡고 일어섬 (팔은 늘어뜨려 바를 쥠)
+                bend = -1.05 * q
+                crouch = -0.22 * q
+                leg_add = 0.45 * q
+                lean = 0.05 * q
+                la = 1.05 * q + 0.05
+                ra = la
+                el = 0.0
+                er = 0.0
+                arm_spread = -0.12
+                head_x = 0.45 * q
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
+    elif worry_pose > 0.0:
+        # 걱정: 두 손으로 머리를 감싸고 발을 동동
+        la = 2.75
+        ra = 2.75
+        el = 2.3
+        er = 2.3
+        arm_spread = 0.7
+        head_x = 0.2
+        bend = -0.12
+        wobble = sin(_t * 9.0) * 0.06
+        crouch = absf(sin(_t * 9.0)) * 0.04
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
+    elif drum_mode:
+        el = 0.35
+        er = 0.35
+        twist = 0.0
+        bend = 0.0
         # 북 치기 (뒷북의 달인): drum_l/drum_r 가 1 이면 막 내리친 순간, 0 이면 들고 있는 자세
         # 친 순간 팔을 확 내리고(바로 그 자세로) 천천히 들어 올림 → 빠르게 쳐도 한 번 한 번이 보이게
         drum_l = maxf(drum_l - delta * 5.0, 0.85 if drum_hold_l else 0.0)
@@ -1609,33 +2069,353 @@ func _animate(delta: float) -> void:
         crouch = -0.09 * hit
         lean = 0.08 + 0.12 * hit
         k = 1.0 if hit > 0.6 else maxf(k, clampf(delta * 20.0, 0.0, 1.0))
+    elif cheer_pose > 0.0:
+        # 시상식 환호: 두 팔을 머리 위로 번쩍 들고 번갈아 흔듦 (작게면 가슴 앞에서 박수)
+        var w := sin(_t * 9.0)
+        if cheer_pose >= 0.75:
+            la = 2.95 + w * 0.15
+            ra = 2.95 - w * 0.15
+            arm_spread = 0.8 + w * 0.2
+            el = 0.15
+            er = 0.15
+            head_x = -0.25
+        else:
+            var clap := absf(sin(_t * 7.0))
+            la = 1.3
+            ra = 1.3
+            arm_spread = -0.25 + clap * 0.45
+            el = 0.9
+            er = 0.9
+            head_x = -0.1
+        lean = -0.05
+        bend = 0.05
+        twist = sin(_t * 3.0) * 0.15
+        k = maxf(k, clampf(delta * 16.0, 0.0, 1.0))
+    elif golf_mode:
+        # 골프 자세: 공을 앞에 두고 옆으로 서서(칠 쪽 = 왼쪽) 허리를 숙이고 두 손 모아 채를 쥠
+        # golf_swing < 0 백스윙(허리·어깨를 오른쪽으로 비틀며 채를 듦), > 0 휘두른 뒤(왼쪽으로 돌아 마무리)
+        var sw := golf_swing
+        bend = -0.42 + absf(sw) * 0.12
+        twist = sw * 1.05
+        # 허리를 숙인 만큼(0.42) 팔을 더 들어야 채 끝이 공(앞 0.78) 바닥에 닿는다
+        la = 0.9 + absf(sw) * 0.55
+        ra = la
+        arm_spread = -0.3 - absf(sw) * 0.1
+        el = 0.25 + absf(sw) * 0.25
+        er = el
+        lean = 0.0
+        crouch = -0.08
+        head_x = 0.35
+        k = maxf(k, clampf(delta * 22.0, 0.0, 1.0))
     elif is_stunned():
         la = 2.6 + sin(_t * 18.0) * 0.5
         ra = 2.6 - sin(_t * 18.0) * 0.5
+        el = 0.3
+        er = 0.3
         arm_spread = 0.5
         wobble = sin(_t * 22.0) * 0.3
         lean = 0.15
+        bend = 0.1
+        twist = sin(_t * 9.0) * 0.25
     elif push_anim > 0.0:
         la = 1.55
         ra = 1.55
+        el = 0.0
+        er = 0.0
         arm_spread = 0.0
         lean = -0.35
+        bend = -0.15
+        twist = 0.0
     elif charging:
+        # 돌진 준비: 무릎을 굽혀 웅크리고 윗몸을 숙이며 두 팔을 뒤로 당김, 고개는 앞을 봄 (다 차면 부르르)
         var c := get_charge_ratio()
-        la = -0.6 - 0.6 * c
+        la = -0.5 - 0.75 * c
         ra = la
-        lean = 0.12 + 0.1 * c
-        crouch = -0.1 * c
+        el = 0.5 + 0.4 * c
+        er = el
+        arm_spread = 0.15 + 0.15 * c
+        bend = -0.25 - 0.3 * c
+        lean = 0.05
+        crouch = -0.06 - 0.12 * c
+        head_x = 0.25 + 0.3 * c
+        twist = 0.0
         if c >= 0.999:
             jitter = sin(_t * 60.0) * 0.025
 
-    left_leg.rotation.x = s + _air_blend * 0.5
-    right_leg.rotation.x = -s - _air_blend * 0.2
+    if flinch_t > 0.0 and not downed:
+        # 움찔: 윗몸·고개가 뒤로 젖혀지고 팔이 들리며 살짝 떨림 (맞은 순간 가장 크게)
+        var fk := clampf(flinch_t / 0.22, 0.0, 1.0) * flinch_amt
+        fk = fk * fk * (3.0 - 2.0 * fk)
+        flinch_t = maxf(flinch_t - delta, 0.0)
+        bend += 0.45 * fk
+        lean += 0.18 * fk
+        head_x -= 0.45 * fk
+        arm_spread += 0.5 * fk
+        la += 0.5 * fk
+        ra += 0.35 * fk
+        jitter += sin(_t * 70.0) * 0.035 * fk
+        k = 1.0
+    left_leg.rotation.x = s + _air_blend * 0.5 + leg_add
+    right_leg.rotation.x = -s - _air_blend * 0.2 + leg_add
     left_arm.rotation.x = lerpf(left_arm.rotation.x, la, k)
     right_arm.rotation.x = lerpf(right_arm.rotation.x, ra, k)
     left_arm.rotation.z = lerpf(left_arm.rotation.z, -arm_spread, k)
     right_arm.rotation.z = lerpf(right_arm.rotation.z, arm_spread, k)
     visual.rotation.x = lerpf(visual.rotation.x, lean, k)
-    visual.rotation.z = lerpf(visual.rotation.z, wobble, k)
-    visual.position = Vector3(jitter, crouch, 0.0)
+    visual.rotation.z = lerpf(visual.rotation.z - _bank, wobble, k)     # _bank 는 _animate_motion 이 따로 더함
+    visual.position = Vector3(jitter, crouch, lerpf(visual.position.z, vz, k))
+    torso.rotation.x = lerpf(torso.rotation.x, bend, k)
+    torso.rotation.y = lerpf(torso.rotation.y, twist, k)
+    torso.position.y = WAIST + breathe
+    left_fore.rotation.x = lerpf(left_fore.rotation.x, el, k)
+    right_fore.rotation.x = lerpf(right_fore.rotation.x, er, k)
+    head.rotation.x = lerpf(head.rotation.x, head_x - bend * 0.5, k)
+    if _ghost_head:
+        _ghost_head.rotation.x = head.rotation.x + torso.rotation.x
     head.rotation.z = lerpf(head.rotation.z, sin(_anim_time * 0.5) * 0.08 * _anim_amp + wobble * 0.6, k)
+    _animate_motion(delta, grounded, hspeed)
+
+
+## 움직임 연출: 착지하면 위아래로 눌렸다 펴지고, 뛰어오르면 살짝 늘어나고, 달리며 방향을 틀면 안쪽으로 기울고, 먼지가 인다
+## 모두 visual(겉모습)만 바꾼다 — 위치·속도·충돌·조작은 그대로
+func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
+    var still := golf_mode or drum_mode or lift_mode > 0
+    if not grounded:
+        _fall_v = minf(_fall_v, velocity.y)
+        if _was_grounded and velocity.y > 2.0 and not still:
+            _stretch = 1.0
+            _puff(false, 0.6)
+    elif not _was_grounded:
+        var hit := clampf((-_fall_v - 3.0) / 12.0, 0.0, 1.0)      # 낙하 3m/s 이하는 거의 없음, 15m/s 이상이면 최대
+        if hit > 0.05 and not still:
+            _squash = maxf(_squash, 0.35 + 0.65 * hit)
+            _puff(false, 0.4 + 0.6 * hit)
+        _fall_v = 0.0
+    _was_grounded = grounded
+    # 찌그러짐은 빠르게 되돌아오며 살짝 튕김 (감쇠 진동)
+    _squash = maxf(_squash - delta * 4.5, 0.0)
+    _stretch = maxf(_stretch - delta * 3.0, 0.0)
+    var sq := sin(_squash * PI * 0.5) * 0.24 - sin(_squash * PI * 2.0) * 0.03 * _squash
+    var st := _stretch * 0.12
+    var sy := 1.0 - sq + st
+    var sxz := 1.0 + sq * 0.6 - st * 0.45
+    if flat_timer > 0.0:
+        flat_timer -= delta
+        visual.scale = visual.scale.lerp(Vector3(1.55, 0.2, 1.55) * body_scale, clampf(delta * 30.0, 0.0, 1.0))
+        if flat_timer <= 0.0:
+            _stretch = 1.0
+    else:
+        visual.scale = Vector3(sxz, sy, sxz) * body_scale
+    # 방향 틀 때 안쪽으로 기울기 (빨리 달릴수록 크게)
+    var yaw_rate := wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.001)
+    _prev_yaw = rotation.y
+    var bank_goal := 0.0
+    if grounded and not still:
+        bank_goal = clampf(yaw_rate * 0.035 * clampf(hspeed / move_speed, 0.0, 1.2), -0.22, 0.22)
+    _bank = lerpf(_bank, bank_goal, clampf(delta * 10.0, 0.0, 1.0))
+    visual.rotation.z += _bank
+    # 달릴 때 발이 땅에 닿는 순간마다 작은 먼지
+    if grounded and hspeed > move_speed * 0.7 and not still:
+        var sg := signf(sin(_anim_time))
+        if sg != _step_sign:
+            _step_sign = sg
+            _puff(true, 1.0)
+    _update_dizzy(delta)
+
+
+## 먼지 한 번 (step = 발걸음 작은 먼지)
+func _puff(step: bool, strength: float) -> void:
+    if DisplayServer.get_name() == "headless" or not is_inside_tree() or not visible:
+        return
+    if fx_level < (3 if step else 2):
+        return
+    var p := _dust_step if step else _dust
+    if p == null:
+        p = _make_dust(step)
+        if step:
+            _dust_step = p
+        else:
+            _dust = p
+    p.global_position = global_position + Vector3(0, 0.05, 0)
+    p.scale_amount_min = (0.5 if step else 0.7) * strength
+    p.scale_amount_max = (0.8 if step else 1.2) * strength
+    p.restart()
+
+
+func _make_dust(step: bool) -> CPUParticles3D:
+    if _dust_mat == null:
+        var m := StandardMaterial3D.new()
+        m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        m.vertex_color_use_as_albedo = true
+        m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+        m.albedo_color = Color(1, 1, 1)
+        # 가운데가 진하고 가장자리로 흐려지는 동그란 점
+        var gt := GradientTexture2D.new()
+        gt.width = 32
+        gt.height = 32
+        gt.fill = GradientTexture2D.FILL_RADIAL
+        gt.fill_from = Vector2(0.5, 0.5)
+        gt.fill_to = Vector2(0.5, 0.0)
+        var gg := Gradient.new()
+        gg.set_color(0, Color(1, 1, 1, 1))
+        gg.set_color(1, Color(1, 1, 1, 0))
+        gg.add_point(0.55, Color(1, 1, 1, 0.8))
+        gt.gradient = gg
+        m.albedo_texture = gt
+        _dust_mat = m
+    var p := CPUParticles3D.new()
+    p.top_level = true
+    p.emitting = false
+    p.one_shot = true
+    p.explosiveness = 1.0
+    p.amount = 4 if step else 10
+    p.lifetime = 0.35 if step else 0.5
+    var q := QuadMesh.new()
+    q.size = Vector2(0.3, 0.3)
+    q.material = _dust_mat
+    p.mesh = q
+    p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+    p.emission_ring_axis = Vector3.UP
+    p.emission_ring_radius = 0.25
+    p.emission_ring_inner_radius = 0.1
+    p.emission_ring_height = 0.0
+    p.direction = Vector3(0, 0.4, 0)
+    p.spread = 90.0
+    p.flatness = 0.7
+    p.initial_velocity_min = 0.6 if step else 1.2
+    p.initial_velocity_max = 1.2 if step else 2.4
+    p.gravity = Vector3(0, 0.6, 0)
+    p.damping_min = 3.0
+    p.damping_max = 4.0
+    var c := Curve.new()
+    c.add_point(Vector2(0.0, 0.6))
+    c.add_point(Vector2(0.3, 1.0))
+    c.add_point(Vector2(1.0, 0.0))
+    p.scale_amount_curve = c
+    var g := Gradient.new()
+    g.set_color(0, Color(0.97, 0.95, 0.9, 0.85))
+    g.set_color(1, Color(0.97, 0.95, 0.9, 0.0))
+    p.color_ramp = g
+    add_child(p)
+    return p
+
+
+
+## 날리기 (발사대·트램펄린·물기둥): v.y 로 솟고 v 의 수평은 땅에 닿을 때까지 유지
+func launch(v: Vector3) -> void:
+    velocity.y = v.y
+    air_carry = Vector3(v.x, 0.0, v.z)
+    _air_carry_t = 0.25
+    _jump_arc = false
+    knock = Vector3.ZERO
+    dash_timer = 0.0
+    if charging:
+        _cancel_charge()
+
+
+## 물에 맞음 (보기만): 움찔 + 몸이 눌렸다 펴짐. amt 0~1.5 (큰 피해일수록 크게)
+func water_hit(amt: float) -> void:
+    flinch_t = 0.22
+    flinch_amt = clampf(amt, 0.4, 1.5)
+    _squash = maxf(_squash, 0.25 + 0.35 * clampf(amt, 0.0, 1.0))
+
+
+## 맞은 순간: 맞은 쪽(밀린 방향 반대)에서 노란·흰 별이 튄다 (원격 캐릭터는 동기화가 경직 시작 때 부름)
+func hit_fx(impulse: Vector3 = Vector3.ZERO) -> void:
+    if DisplayServer.get_name() == "headless" or not is_inside_tree() or not visible:
+        return
+    if _hit_fx == null:
+        var p := CPUParticles3D.new()
+        p.top_level = true
+        p.emitting = false
+        p.one_shot = true
+        p.explosiveness = 1.0
+        p.amount = 12
+        p.lifetime = 0.45
+        var q := QuadMesh.new()
+        q.size = Vector2(0.26, 0.26)
+        q.material = _star_material()
+        p.mesh = q
+        p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+        p.emission_sphere_radius = 0.15
+        p.spread = 180.0
+        p.initial_velocity_min = 3.0
+        p.initial_velocity_max = 5.5
+        p.gravity = Vector3(0, -6.0, 0)
+        p.damping_min = 4.0
+        p.damping_max = 6.0
+        p.angle_min = -180.0
+        p.angle_max = 180.0
+        var c := Curve.new()
+        c.add_point(Vector2(0.0, 1.0))
+        c.add_point(Vector2(0.6, 0.8))
+        c.add_point(Vector2(1.0, 0.0))
+        p.scale_amount_curve = c
+        var g := Gradient.new()
+        g.set_color(0, Color(1.0, 1.0, 0.85, 1.0))
+        g.set_color(1, Color(1.0, 0.75, 0.2, 0.0))
+        p.color_ramp = g
+        add_child(p)
+        _hit_fx = p
+    var back := Vector3(-impulse.x, 0.0, -impulse.z).normalized() * 0.3
+    _hit_fx.global_position = global_position + Vector3(0, 0.9 * body_scale, 0) + back
+    _hit_fx.restart()
+
+
+## 경직 중 머리 위를 빙글빙글 도는 별 세 개
+func _update_dizzy(delta: float) -> void:
+    var on := is_stunned() and not dead and not golf_mode
+    if not on:
+        if _dizzy:
+            _dizzy.visible = false
+        return
+    if DisplayServer.get_name() == "headless":
+        return
+    if _dizzy == null:
+        _dizzy = Node3D.new()
+        head.add_child(_dizzy)
+        _dizzy.position = Vector3(0, 0.48, 0)
+        for i in 3:
+            var mi := MeshInstance3D.new()
+            var q := QuadMesh.new()
+            q.size = Vector2(0.2, 0.2)
+            q.material = _star_material()
+            mi.mesh = q
+            mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+            var a := TAU * i / 3.0
+            mi.position = Vector3(cos(a) * 0.32, 0.0, sin(a) * 0.32)
+            _dizzy.add_child(mi)
+    _dizzy.visible = true
+    _dizzy.rotation.y += delta * 6.0
+    for i in _dizzy.get_child_count():
+        var mi: Node3D = _dizzy.get_child(i)
+        mi.position.y = sin(_t * 8.0 + i * 2.1) * 0.04
+
+
+## 별 모양 점 (흰색 → 파티클·정점 색으로 물들임, 경직 별은 노랑)
+static func _star_material() -> Material:
+    if _star_mat == null:
+        var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+        var pts := PackedVector2Array()
+        for i in 10:
+            var a := -PI * 0.5 + TAU * i / 10.0
+            var r := 22.0 if i % 2 == 0 else 9.5
+            pts.append(Vector2(24, 25) + Vector2(cos(a), sin(a)) * r)
+        for y in 48:
+            for x in 48:
+                # 테두리를 부드럽게: 4점 표본
+                var hit := 0
+                for o: Vector2 in [Vector2(0.25, 0.25), Vector2(0.75, 0.25), Vector2(0.25, 0.75), Vector2(0.75, 0.75)]:
+                    if Geometry2D.is_point_in_polygon(Vector2(x, y) + o, pts):
+                        hit += 1
+                img.set_pixel(x, y, Color(1, 1, 1, hit / 4.0))
+        var m := StandardMaterial3D.new()
+        m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        m.vertex_color_use_as_albedo = true
+        m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+        m.albedo_color = Color(1.0, 0.88, 0.25)
+        m.albedo_texture = ImageTexture.create_from_image(img)
+        _star_mat = m
+    return _star_mat

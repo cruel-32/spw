@@ -26,18 +26,24 @@ const Toon := preload("res://scripts/world/toon.gd")
 const START_DELAY := 3.0            ## 모두 준비되고 곡이 시작하기까지
 const BOT_SKILL := 0.55
 const ANNOUNCE_AHEAD := 3.5          ## 차례 노트를 시작 몇 초 전에 알리나 (노트 길 LOOK_AHEAD 2.2초보다 넉넉히)
-const MY_DRUM_DB := 0.0             ## 내 북소리 (반주에는 북이 없다 — 내가 쳐야 곡이 완성됨)
-const OTHER_DRUM_DB := -17.0        ## 다른 캐릭터(봇·다른 사람)가 치는 소리: 작게 (내 소리가 잘 들리게). 진행자는 소리 없이 모습만
+const MY_DRUM_DB := -3.0            ## 내 북소리 (반주에도 북 파트가 있지만, 치는 맛이 나게 또렷하게)
+const OTHER_DRUM_DB := -99.0        ## 다른 캐릭터(봇·다른 사람)·진행자: 소리 없이 움직임만 (북은 반주에 들어 있음, 여럿이 치면 헷갈림)
 const BOT_COLORS := Fighter.SLOT_COLORS
 const SND := {"don": preload("res://audio/drum/don.wav"), "ka": preload("res://audio/drum/ka.wav"),
         "cue": preload("res://audio/drum/cue.wav"), "miss": preload("res://audio/drum/miss.wav")}
 const MaskedHost := preload("res://scripts/world/masked_host.gd")
+const Settings := preload("res://scripts/core/settings.gd")
 ## 북 색: 팀 색(빨강·파랑·초록·노랑)과 헷갈리지 않게 주황(둥)·보라(딱)
 const DON_COLOR := Color(0.96, 0.56, 0.16)
 const KA_COLOR := Color(0.60, 0.36, 0.86)
 const FEVER_COLOR := Color(1.0, 0.82, 0.2)
 const MUSIC_DB := 2.0
+const CLOCK_SLEW := 0.06            ## 화면 시계가 반주를 따라갈 때 속도를 최대 이만큼(6%)만 바꿈
+const MUSIC_RESEEK := 0.3           ## 반주가 시계와 이만큼(초) 넘게 어긋나면 반주를 시계로 옮김
+const CLOCK_SNAP := 2.0             ## 이만큼 넘게 어긋나면(앱 멈춤 등) 시계를 바로 맞춤
 const ROLL_DB := -9.0
+const DUCK_DB := 3.5                ## 내가 칠 때 반주를 이만큼 살짝 줄였다가(바로) 되돌림 — 내 북 소리가 앞에 들리게
+const DUCK_RELEASE := 0.16          ## 되돌아오는 시간(초)
 
 @export var bot_count := 3          ## 혼자 연습: 나 + 봇 3 (2팀)
 
@@ -55,8 +61,16 @@ var view_attacker := {}             ## turn -> fighter slot (-1 = 진행자)
 var view_final := {}                ## turn -> true (칠 노트 확정)
 var view_taken := {}                ## turn -> {note index: judge, -(index+1): 피버 뗌 판정} 내가 맞힌 노트
 var view_hold := {}                 ## lane -> [turn, note index] 내가 피버를 누르고 있는 중
+var view_roll := {}                 ## "turn:note" -> 내가 친 연타 수
+var _roll_sent := {}                ## "turn:note" -> true (서버로 보냄)
+var my_roll_count := 0              ## 지금 연타 중이면 친 횟수 (HUD), 아니면 0
+var my_roll_t := -10.0
+var _duck := 0.0                    ## 1 = 막 침 (반주 살짝 줄임) → 0
 var scores := {}                    ## fighter slot -> 총점
+var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
+var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
 var final_rank: Array = []          ## 끝난 뒤 [{name, score, team, rank}]
+var final_players: Array = []       ## 팀전이 끝난 뒤 개인 순위 [{rank, name, team, detail, slot}]
 var last_judge := ""                ## 내 마지막 판정 (HUD)
 var last_judge_time := -10.0
 var winner_text := ""
@@ -97,6 +111,30 @@ const VIEW_NAMES := ["자동 연출", "무대 정면", "전체 시점"]
 var view_mode := 0
 
 
+## 난이도는 첫 차례가 발표되기 조금 전까지만 바꿀 수 있다 (서버와 노트 번호가 맞아야 해서)
+func diff_locked(margin: float = 1.5) -> bool:
+    if turns.is_empty() or t0 < 0.0:
+        return false
+    return song_time() > float(turns[0].start) - ANNOUNCE_AHEAD - margin
+
+
+func set_my_diff(d: int) -> void:
+    d = clampi(d, 0, 2)
+    if diff_locked() or my_slot < 0:
+        return
+    my_diff = d
+    Settings.values["drum_diff"] = d
+    Settings.save_all()
+    if is_client():
+        send_to_server(["diff", d])
+    else:
+        diffs[my_slot] = d
+
+
+func diff_of(slot: int) -> int:
+    return int(diffs.get(slot, Chart.DIFF_DEFAULT))
+
+
 func cycle_view() -> String:
     view_mode = (view_mode + 1) % 3
     return VIEW_NAMES[view_mode]
@@ -104,7 +142,8 @@ func cycle_view() -> String:
 
 var _overview_look := Vector3.ZERO
 # 시간 (화면)
-var _mix_clock := -999.0            ## 반주 재생 위치로 맞춘 곡 시간 (지금 섞이는 소리)
+var _mix_clock := -999.0            ## 화면·판정 시계 (곡 시간). 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 천천히(최대 ±CLOCK_SLEW) 따라감 — 절대 튀지 않음
+var _lat := -1.0                    ## 소리 출력 지연 (부드럽게 — 웹 등에서 값이 출렁여도 노트가 흔들리지 않게)
 var _loop_base := 0                 ## 반주를 튼 회차 (반주 시계: 몇 바퀴째인지 직접 센다)
 var _loops := 0
 var _last_pos := 0.0
@@ -127,6 +166,9 @@ func _ready() -> void:
     _spawn_fighters()
     if is_server():
         return
+    my_diff = clampi(Settings.get_i("drum_diff"), 0, 2)
+    if my_slot >= 0:
+        diffs[my_slot] = my_diff
     _build_stage()
     _build_audio()
     _lighten_scene()
@@ -134,6 +176,7 @@ func _ready() -> void:
         Net.game_message.connect(on_server_message)
         Net.disconnected.connect(_on_net_disconnected)
         send_loaded_when_settled()      # 화면이 부드럽게 그려지기 시작한 뒤에 (PartyGame)
+        send_to_server(["diff", my_diff])
     # "게임 시작 준비 중…" 표시를 시작 신호(t0)가 오면 닫는다 (다른 게임은 add_common_ui 가 붙임)
     var watch: Node = LOADING_WATCH.new()
     watch.game = self
@@ -143,6 +186,7 @@ func _ready() -> void:
     var hud: Control = HUD_SCRIPT.new()
     hud.game = self
     layer.add_child(hud)
+    add_chat_ui(layer, KEY_T)          # Enter 는 '딱' 북이라 채팅은 T
     if TOUCH_SCRIPT.should_enable():
         layer.add_child(ROTATE_HINT.new())
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -482,7 +526,8 @@ func _snd(name: String, db: float = 0.0, pitch: float = 1.0) -> void:
         return
     var p: AudioStreamPlayer = _sfx_pool.pop_front()
     _sfx_pool.append(p)
-    p.stream = Chart.song_drum(song_id, 0) if name == "don" else (Chart.song_drum(song_id, 1) if name == "ka" else SND[name])
+    var kit := Chart.kit_at(song_id, song_time()) if name == "don" or name == "ka" else 0     # 구간마다 바뀌는 북 소리
+    p.stream = Chart.song_drum(song_id, 0, kit) if name == "don" else (Chart.song_drum(song_id, 1, kit) if name == "ka" else SND[name])
     p.volume_db = db
     p.pitch_scale = pitch
     p.play()
@@ -503,8 +548,7 @@ func mix_time() -> float:
 func heard_time() -> float:
     if t0 < 0.0:
         return -999.0
-    var lat := AudioServer.get_output_latency() if not is_server() else 0.0
-    return mix_time() - lat
+    return mix_time() - maxf(_lat, 0.0)
 
 
 ## 키를 누른 순간의 곡 시각: 화면 시계는 프레임마다 갱신되므로 마지막 갱신 뒤 흐른 시간을 더한다
@@ -539,17 +583,16 @@ func is_responder(_slot: int, _turn: int) -> bool:
 
 
 # ================================================================ 입력
-## PC·웹: Space = 둥, Enter = 딱 (F·J 도 됨). 버튼보다 먼저 받아서 Space·Enter 가 화면 버튼을 누르지 않게 한다
+## PC·웹: 둥 = F·Space, 딱 = J·Enter (F·J 는 옵션에서 바꿈). 버튼보다 먼저 받아서 Space·Enter 가 화면 버튼을 누르지 않게 한다
 func _input(event: InputEvent) -> void:
     var key := event as InputEventKey
-    if key == null or key.echo:
+    if key == null or key.echo or Settings.popup_open:
         return
     var lane := -1
-    match key.physical_keycode:
-        KEY_SPACE, KEY_F:
-            lane = 0
-        KEY_ENTER, KEY_KP_ENTER, KEY_J:
-            lane = 1
+    if key.is_action(&"drum_don"):
+        lane = 0
+    elif key.is_action(&"drum_ka"):
+        lane = 1
     if lane < 0:
         return
     get_viewport().set_input_as_handled()
@@ -571,8 +614,16 @@ func press(lane: int) -> void:
         send_to_server(["key", lane, 1])        # 다른 사람 화면에서 내 캐릭터가 치도록 (판정과 별개)
     _strike(my_slot, lane)
     _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
-    _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": MY_DRUM_DB + ROLL_DB, "mine": true})   # 피버 '드르륵' (누르고 있는 동안)
+    _duck = 1.0
+    _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
+    # 연타 중이면: 판정 없이 친 횟수만 센다 (둥·딱 아무거나)
+    var rk := _active_roll(t)
+    if rk != "":
+        view_roll[rk] = int(view_roll.get(rk, 0)) + 1
+        my_roll_count = int(view_roll[rk])
+        my_roll_t = t
+        return
     var rt := _response_turn_at(t, lane)
     if rt >= 0 and is_responder(my_slot, rt) and view_final.has(rt):
         var notes: Array = view_notes.get(rt, [])
@@ -586,6 +637,40 @@ func press(lane: int) -> void:
                 view_hold[lane] = [rt, n_i]
         _show_judge(String(r[1]))
         _send_result(["res", rt, n_i, r[1], lane])
+
+
+## 지금 시각 t 에 걸친 내 연타 노트 → "turn:note" (없으면 "")
+func _active_roll(t: float) -> String:
+    for i in view_notes:
+        var tr: Dictionary = turns[int(i)]
+        if t < float(tr.start) - 0.2 or t > Chart.turn_end(tr) + 0.2:
+            continue
+        var notes: Array = view_notes[i]
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
+            if Chart.is_roll(n) and t >= Chart.note_time(tr, n) - 0.05 and t <= Chart.note_end_time(tr, n) + 0.05:
+                return "%d:%d" % [int(i), n_i]
+    return ""
+
+
+## 끝난 연타는 친 횟수를 서버로 (한 번만)
+func _flush_rolls(t: float) -> void:
+    for i in view_notes:
+        var tr: Dictionary = turns[int(i)]
+        var notes: Array = view_notes[i]
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
+            if not Chart.is_roll(n):
+                continue
+            var key := "%d:%d" % [int(i), n_i]
+            if _roll_sent.has(key) or t < Chart.note_end_time(tr, n) + 0.1:
+                continue
+            _roll_sent[key] = true
+            var c := int(view_roll.get(key, 0))
+            if c > 0:
+                _send_result(["roll", int(i), n_i, c, 0])
+    if my_roll_count > 0 and t - my_roll_t > 0.6:
+        my_roll_count = 0
 
 
 ## 내 판정 결과를 서버로 (오프라인이면 바로 반영)
@@ -706,6 +791,9 @@ func _process(delta: float) -> void:
     if is_server():
         return
     _sync_music(delta)
+    if _music and state != State.ENDED:
+        _duck = maxf(_duck - delta / DUCK_RELEASE, 0.0)
+        _music.volume_db = MUSIC_DB - DUCK_DB * _duck * _duck
     var t := song_time()
     if t0 >= 0.0 and state == State.COUNTDOWN and t >= 0.0:
         state = State.PLAYING
@@ -738,6 +826,8 @@ func _process(delta: float) -> void:
         _popups = keep_p
     _update_rolls(mt, ht)
     _check_hold_miss(ht)
+    if my_slot >= 0 and t0 >= 0.0:
+        _flush_rolls(ht)
     var cur := phase_at(ht)
     _update_camera(delta, ht, cur, -1)
 
@@ -908,15 +998,18 @@ func _shot_pose(age: float) -> Array:
 
 ## 반주가 기준 시계: 반주가 몇 바퀴째인지 직접 세서 곡 시간을 낸다 (화면·판정 모두 이것)
 ##   사운드카드 시계와 컴퓨터 시계는 조금씩 다르게 가서(0.1% 안팎) 곡 후반엔 차이가 쌓인다.
-##   예전엔 그 차이가 0.3초를 넘으면 반주를 컴퓨터 시계로 다시 맞춰서 노트가 순간이동했다 → 이제는 반주를 따라간다
-##   화면 시계는 실제 흐른 시간만큼 매끄럽게 가고, 반주 위치와의 작은 들쭉날쭉(오디오 버퍼 단위)은 천천히 흡수
-##   반주가 멈췄다 나오는 등 1초 넘게 어긋날 때만 다시 맞춘다
+##   화면·판정 시계(_mix_clock)는 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 속도를 최대 6%만 바꿔 천천히 따라간다
+##   → 노트는 정해진 시각에 정해진 자리를 지나가며 절대 순간이동하지 않는다 (연타로 소리가 몰려도, 웹에서 반주 위치가 들쭉날쭉해도)
+##   반주가 0.3초 넘게 어긋나면 노트가 아니라 반주를 시계 쪽으로 옮기고, 2초 넘게(앱 멈춤 등) 어긋날 때만 시계를 바로 맞춘다
+##   (예전: 0.25초 넘게 어긋나면 시계를 반주 위치로 바로 옮겨서 노트가 순간이동했음)
 func _sync_music(_delta: float) -> void:
     if _music == null or t0 < 0.0:
         return
     var now_us := Time.get_ticks_usec()
     var real_dt := 0.0 if _real_prev < 0 else (now_us - _real_prev) / 1000000.0
     _real_prev = now_us
+    var lat_now := AudioServer.get_output_latency()
+    _lat = lat_now if _lat < 0.0 else lerpf(_lat, lat_now, minf(real_dt * 0.5, 1.0))
     var t := song_time()
     var loop_len := 100000.0                    # 곡은 반복하지 않음 (한 바퀴 = 곡 전체)
     var song_len := float(Chart.song_data(song_id).length)
@@ -927,23 +1020,32 @@ func _sync_music(_delta: float) -> void:
             _mix_clock = -999.0
         return
     if not _music.playing:
-        _start_music(t, loop_len)
+        if _mix_clock > -900.0 and absf(_mix_clock + real_dt - t) < CLOCK_SNAP:
+            _mix_clock += real_dt               # 반주가 끊겼다 → 시계는 그대로 가고 반주만 그 자리에서 다시
+            _start_music(_mix_clock, loop_len)
+        else:
+            _start_music(t, loop_len)
         return
     var pos := _music.get_playback_position()
     if pos < _last_pos - loop_len * 0.5:
         _loops += 1                         # 한 바퀴 돌았음
     _last_pos = pos
     var at := (_loop_base + _loops) * loop_len + pos + AudioServer.get_time_since_last_mix()
-    if absf(at - t) > 1.0:                  # 반주가 크게 어긋남(멈춤 등) → 다시 맞춤
+    if absf(at - t) > CLOCK_SNAP and absf(_mix_clock - t) > CLOCK_SNAP:   # 서버 시계와 아주 크게 어긋남(앱 멈춤 등) → 반주·시계를 다시 맞춤
         _music.stop()
         _start_music(t, loop_len)
         return
+    # 시계는 실제 흐른 시간만큼 간다. 반주 위치와의 차이는 속도를 살짝(최대 ±CLOCK_SLEW) 바꿔 천천히 따라감
+    #   (반주 위치는 웹 등에서 덩어리로 갱신돼 들쭉날쭉 → 그대로 쓰면 노트가 순간이동. 연타로 소리가 몰려 반주가 잠깐 밀려도 마찬가지)
     _mix_clock += real_dt
     var err := at - _mix_clock
-    if absf(err) > 0.25:
-        _mix_clock = at
+    if absf(err) > CLOCK_SNAP:
+        _mix_clock = at                     # 앱이 멈췄다 돌아오는 등 아주 크게 어긋날 때만
+    elif absf(err) > MUSIC_RESEEK:
+        _music.seek(maxf(_mix_clock - (_loop_base + _loops) * loop_len, 0.0))   # 반주를 시계에 맞춤 (노트는 그대로)
+        _last_pos = _music.get_playback_position()
     else:
-        _mix_clock += err * minf(real_dt * 1.2, 1.0)
+        _mix_clock += clampf(err * 2.0 * real_dt, -CLOCK_SLEW * real_dt, CLOCK_SLEW * real_dt)
 
 
 func _start_music(t: float, loop_len: float) -> void:
@@ -984,8 +1086,18 @@ func on_server_message(msg: Array) -> void:
                 var down := int(msg[3]) == 1
                 if down:
                     _strike(s, lane)
-                    _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
+                    if OTHER_DRUM_DB > -90.0:
+                        _snd("don" if lane == 0 else "ka", OTHER_DRUM_DB)
                 _set_hold(s, lane, down)
+        "rl":
+            var s := int(msg[1])
+            if s != my_slot and s >= 0 and s < fighters.size():
+                _judge_pop(s, "연타 %d" % int(msg[2]))
+        "diffs":
+            var d: Dictionary = msg[1]
+            for k in d:
+                if int(k) != my_slot:
+                    diffs[int(k)] = int(d[k])
         "tres":
             pass
         "score":
@@ -998,6 +1110,7 @@ func on_server_message(msg: Array) -> void:
                 scores[int(k)] = int(d[k])
             final_rank = msg[2]
             winner_text = String(msg[3]) if msg.size() > 3 else ""
+            final_players = msg[4] if msg.size() > 4 and msg[4] is Array else []
             state = State.ENDED
             if not _hosts.is_empty():
                 _hosts[0].gesture("cheer")
@@ -1012,15 +1125,18 @@ func on_server_message(msg: Array) -> void:
 func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     var list := []
     for n in notes:
-        list.append([int(n[0]), int(n[1]), int(n[2]) if n.size() > 2 else -1])
-    view_notes[i] = list
+        var e := [int(n[0]), int(n[1]), int(n[2]) if n.size() > 2 else -1]
+        if n.size() > 3 and int(n[3]) == 1:
+            e.append(1)
+        list.append(e)
+    view_notes[i] = Chart.notes_for(turns[i], list, my_diff)        # 내가 칠 노트 (내 난이도)
     view_final[i] = true
     if attack:
         var now := mix_time()
         for n in list:
             var at := Chart.note_time(turns[i], n)
             if at > now - 0.05:
-                var until := Chart.note_end_time(turns[i], n) if Chart.is_fever(n) else -1.0
+                var until := Chart.note_end_time(turns[i], n) if Chart.has_span(n) else -1.0
                 _bot_hits.append([at, who, int(n[1]), -99.0, false, until])     # 진행자: 소리 없이 움직임만 (북 소리는 캐릭터가 칠 때만)
     _schedule_responders(i, list)
 
@@ -1035,9 +1151,15 @@ func _schedule_responders(i: int, notes: Array) -> void:
         # 판정: 서버가 점수를 매길 때와 같은 씨앗 → 머리 위 판정과 점수가 일치
         var js := Chart.bot_judgements(Chart.units(notes), BOT_SKILL, i * 1000 + f.slot)
         var k := 0
-        for n in notes:
+        for n_i in notes.size():
+            var n: Array = notes[n_i]
             var jit := randf_range(-0.03, 0.04)
             var at := Chart.note_time(turns[i], n) + jit
+            if Chart.is_roll(n):
+                var cnt := Chart.bot_roll(turns[i], n, BOT_SKILL, i * 1000 + f.slot * 31 + n_i)
+                _bot_hits.append([at, f.slot, 0, OTHER_DRUM_DB, false, Chart.note_end_time(turns[i], n)])
+                _popups.append([Chart.note_end_time(turns[i], n), f.slot, "연타 %d" % cnt])
+                continue
             var fever := Chart.is_fever(n)
             var until := Chart.note_end_time(turns[i], n) + jit if fever else -1.0
             var j: String = js[k] if k < js.size() else "good"
@@ -1075,6 +1197,8 @@ func _judge_pop(slot: int, j: String) -> void:
 
 
 static func _judge_color(j: String) -> Color:
+    if j.begins_with("연타"):
+        return Color(1.0, 0.82, 0.2)
     if j == "off":
         return Color(1.0, 0.65, 0.35)       # 엇박 (점수 절반)
     match j:
@@ -1138,7 +1262,13 @@ func _difficulty(i: int) -> float:
 func _announce(i: int) -> void:
     var tr: Dictionary = turns[i]
     var notes: Array = tr.notes
-    _auth[i] = {"attacker": -1, "notes": notes, "rhold": {}, "taken": {}, "fixed": true}
+    var by := {}
+    var fac := {}
+    for f in fighters:
+        var d := diff_of(f.slot)
+        by[f.slot] = Chart.notes_for(tr, notes, d)
+        fac[f.slot] = Chart.diff_factor(notes, by[f.slot], d)
+    _auth[i] = {"attacker": -1, "notes": notes, "notes_by": by, "factor": fac, "rhold": {}, "taken": {}, "fixed": true}
     _emit(["turn", i, -1, notes])
 
 
@@ -1154,10 +1284,15 @@ func on_client_message(pid: int, msg: Array) -> void:
     match String(msg[0]):
         "loaded":
             _loaded[pid] = true
-        "res", "resrel":
+        "res", "resrel", "roll":
             # 이전 라운드 화면에서 늦게 온 결과는 버림 (이 경기에 "loaded" 를 보낸 뒤의 것만)
             if _slot_of_peer.has(pid) and _loaded.has(pid):
                 _apply_result(int(_slot_of_peer[pid]), msg)
+        "diff":
+            # 난이도: 첫 차례 발표 전까지만 (늦게 온 것은 무시 — 노트 번호가 어긋나지 않게)
+            if _slot_of_peer.has(pid) and msg.size() >= 2 and not diff_locked(0.0) and _announced < 0:
+                diffs[int(_slot_of_peer[pid])] = clampi(int(msg[1]), 0, 2)
+                broadcast(["diffs", diffs.duplicate()])
         "key":
             # 누름·뗌을 모두에게 그대로 전달 (캐릭터 움직임용)
             if _slot_of_peer.has(pid) and _loaded.has(pid) and msg.size() >= 3:
@@ -1178,7 +1313,24 @@ func _apply_result(slot: int, msg: Array) -> void:
         return
     var a: Dictionary = _auth[i]
     var tr: Dictionary = turns[i]
+    var gogo := Chart.GOGO_MULT if Chart.is_gogo(tr) else 1.0
     match String(msg[0]):
+        "roll":
+            # ["roll", turn, 노트 번호, 친 횟수, 0] — 연타: 구간 길이만큼으로 자르고 한 번만
+            var n_i := int(msg[2])
+            var mine: Array = a.notes_by.get(slot, a.notes)
+            if not is_responder(slot, i) or n_i < 0 or n_i >= mine.size() or not Chart.is_roll(mine[n_i]):
+                return
+            var taken: Dictionary = a.taken.get(slot, {})
+            var key := "r%d" % n_i
+            if taken.has(key):
+                return
+            var c := clampi(int(msg[3]), 0, Chart.roll_cap(tr, mine[n_i]))
+            taken[key] = c
+            a.taken[slot] = taken
+            _add_score(slot, int(round(c * Chart.ROLL_POINTS * gogo)))
+            if is_server():
+                broadcast(["rl", slot, c])
         "res", "resrel":
             var n_i := int(msg[2])
             var j := String(msg[3])
@@ -1186,19 +1338,20 @@ func _apply_result(slot: int, msg: Array) -> void:
             if not is_responder(slot, i) or not a.fixed or not j in RESPONSE_JUDGES:
                 return
             var taken: Dictionary = a.taken.get(slot, {})
+            var mine: Array = a.notes_by.get(slot, a.notes)
             if msg[0] == "res":
                 if n_i >= 0:
-                    if n_i >= a.notes.size() or taken.has(n_i) or j == "extra":
+                    if n_i >= mine.size() or taken.has(n_i) or j == "extra":
                         return
                     taken[n_i] = j
                 elif j != "extra":
                     return
             else:
-                if n_i < 0 or n_i >= a.notes.size() or not Chart.is_fever(a.notes[n_i]) or taken.has(-(n_i + 1)):
+                if n_i < 0 or n_i >= mine.size() or not Chart.is_fever(mine[n_i]) or taken.has(-(n_i + 1)):
                     return
                 taken[-(n_i + 1)] = j
             a.taken[slot] = taken
-            _add_score(slot, int(Chart.POINTS[j]))
+            _add_score(slot, Chart.points(j, float(a.factor.get(slot, 1.0)) * gogo))
             if is_server():
                 broadcast(["j", slot, j, lane + (2 if msg[0] == "resrel" else 0)])
 
@@ -1210,22 +1363,31 @@ func _add_score(slot: int, pts: int) -> void:
 ## 차례가 끝남: 놓친 노트(피버 뗌 포함)는 MISS, 봇은 실력대로
 func _finalize(i: int) -> void:
     var a: Dictionary = _auth[i]
-    var units := Chart.units(a.notes)
     var res := {}
     for f in fighters:
         if not is_responder(f.slot, i):
             continue
+        var units := Chart.units(a.notes_by.get(f.slot, a.notes))
         var counts := {"perfect": 0, "good": 0, "bad": 0, "miss": 0}
         var pts := 0
         if _is_live_human(f) or (net_role == NetRole.OFFLINE and f.slot == my_slot):
             var taken: Dictionary = a.taken.get(f.slot, {})
+            var judged := 0
             for k in taken:
+                if k is String:
+                    continue                # 연타 ("r번호")
                 counts[taken[k]] += 1
-            counts.miss += maxi(units - taken.size(), 0)
+                judged += 1
+            counts.miss += maxi(units - judged, 0)
         else:
+            var tr: Dictionary = turns[i]
+            var gm := Chart.GOGO_MULT if Chart.is_gogo(tr) else 1.0
             for j in Chart.bot_judgements(units, BOT_SKILL, i * 1000 + f.slot):
                 counts[j] += 1
-                pts += int(Chart.POINTS[j])
+                pts += int(round(int(Chart.POINTS[j]) * gm))
+            for n_i in a.notes.size():
+                if Chart.is_roll(a.notes[n_i]):
+                    pts += int(round(Chart.bot_roll(tr, a.notes[n_i], BOT_SKILL, i * 1000 + f.slot * 31 + n_i) * Chart.ROLL_POINTS * gm))
             _add_score(f.slot, pts)
         res[f.slot] = [pts, counts.perfect, counts.good, counts.bad, counts.miss]
     _emit(["tres", i, res])
@@ -1271,8 +1433,28 @@ func _end() -> void:
             rank.append({"name": f.display_name, "score": int(scores[f.slot]), "team": -1, "rank": r, "slot": f.slot})
             placements.append({"rank": r, "members": [participant(f)], "team": ""})
         win = "%s 우승!" % order[0].display_name if not order.is_empty() else ""
-    _emit(["end", scores.duplicate(), rank, win])
-    report_result(placements)
+    var players := individual_scores() if teams >= 2 else []
+    _emit(["end", scores.duplicate(), rank, win, players])
+    report_result(placements, players)
+
+
+## 개인 순위 (팀전에서도 누가 잘했나): 점수 높은 순, 같은 점수는 같은 순위
+func individual_scores() -> Array:
+    var order: Array = fighters.duplicate()
+    order.sort_custom(func(x, y): return int(scores.get(x.slot, 0)) > int(scores.get(y.slot, 0)))
+    var out := []
+    var r := 0
+    var prev := -999999
+    for idx in order.size():
+        var f: Fighter = order[idx]
+        var sc := int(scores.get(f.slot, 0))
+        if sc != prev:
+            r = idx + 1
+            prev = sc
+        var dn := diff_of(f.slot)
+        out.append({"rank": r, "name": f.display_name, "key": participant(f).key, "team": Teams.team_name(f.team) if f.team >= 0 else "",
+                "detail": "%d점%s" % [sc, "" if dn == Chart.DIFF_DEFAULT else " (%s)" % Chart.DIFF_NAMES[dn]], "slot": f.slot})
+    return out
 
 
 ## 사람이 나가면: 팀전은 그 자리를 봇이 이어받고, 개인전은 그대로 (남은 노트는 MISS)

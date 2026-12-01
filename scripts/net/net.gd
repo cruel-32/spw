@@ -20,6 +20,7 @@ signal error_message(text: String)
 signal chat_received(nick: String, text: String, system: bool)
 signal game_started(room: Dictionary)
 signal game_message(msg: Array)          # 클라이언트: 서버의 게임 모듈이 보낸 메시지
+signal lobby_moved(pid: int, pos: Vector3, rot: float)   # 깜깜 저택 대기룸: 다른 사람이 움직임
 
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
 const Series := preload("res://scripts/core/series.gd")
@@ -27,7 +28,7 @@ const Teams := preload("res://scripts/core/teams.gd")
 const WordFilter := preload("res://scripts/core/word_filter.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
-const PROTOCOL_VERSION := 41
+const PROTOCOL_VERSION := 68
 const LOGIN_TIMEOUT := 6.0
 const DEFAULT_PORT := 7777
 const DEFAULT_TEAMS := 2                    # 새 방의 기본 모드: 2팀전 (0 = 개인전)
@@ -49,6 +50,9 @@ const ROOM_NAME_MAX := 20
 const CHAT_MAX := 120
 const CONNECT_TIMEOUT := 6.0
 const MATCH_SCENE := "res://scenes/match.tscn"
+const MANOR_GAME := "dark_manor"              ## 깜깜 저택 (파티 게임 목록과 따로 노는 단독 판)
+const MANOR_MIN := 6
+const MANOR_MAX := 12
 ## 신고 사유 (관리 서버 REPORT_REASONS 와 같아야 함)
 const REPORT_REASONS := {"abuse": "욕설·비하", "spam": "도배·광고", "nickname": "부적절한 닉네임", "cheat": "핵·부정 이용", "other": "기타"}
 const DEVICE_FILE := "user://device.cfg"
@@ -84,6 +88,9 @@ var _pending_logins := {}               # peer_id -> [nick] 계정 확인이 끝
 var _sanctions: Array = []              # 관리 서버의 제재 목록 [{device, kind, until, reason}]
 var _mod_http: HTTPRequest
 var _report_queue: Array = []           # 관리 서버로 보낼 신고 (차례로 전송)
+var _act_queue: Array = []              # 관리 서버로 보낼 접속·플레이 기록 (10초마다 모아서, 관리 서버가 30일 보관)
+var _act_http: HTTPRequest
+var _act_sending := 0
 var _report_http: HTTPRequest
 var _min_client_version := "0.0.0"     # release.json 의 min_supported (서버가 시작할 때 읽음)
 ## 점검 모드 (관리 서버 /api/status 를 주기적으로 읽음). 켜지면 새 로그인·방 만들기를 막는다
@@ -161,12 +168,25 @@ func is_host() -> bool:
 
 
 ## 시작할 수 없는 이유 (가능하면 ""). 클라이언트 버튼 상태와 서버 검증에 함께 사용
+## 깜깜 저택 최소 인원 (개발용: 서버 환경 변수 SPW_MANOR_MIN 으로 낮춰 혼자 시험)
+static func manor_min() -> int:
+    var e := OS.get_environment("SPW_MANOR_MIN")
+    return clampi(int(e), 1, MANOR_MIN) if e != "" else MANOR_MIN
+
+
 static func start_block_reason(r: Dictionary) -> String:
     if r.is_empty():
         return "방이 없습니다"
     if r.get("state", "") != "waiting":
         return "이미 게임 중입니다"
     var members: Array = r.get("members", [])
+    if String(r.get("kind", "")) == "manor":
+        if members.size() < manor_min():
+            return "깜깜 저택은 %d명 이상 모여야 시작할 수 있어요" % manor_min()
+        for m in members:
+            if not m.get("ready", false):
+                return "모두 의자에 앉아야 시작할 수 있어요"
+        return ""
     var round_games: Array = r.get("round_games", [r.get("game", "")])
     for i in round_games.size():
         var choice := String(round_games[i])
@@ -228,7 +248,8 @@ func _on_peer_disconnected(id: int) -> void:
     _pending_logins.erase(id)
     if _players.has(id):
         print("[server] 퇴장 %s (%d)" % [_players[id].nick, id])
-        _leave_room(id, "")
+        _leave_room(id, "접속 끊김")
+        _track(id, "logout", {"secs": int(Time.get_unix_time_from_system() - float(_players[id].get("login_t", Time.get_unix_time_from_system())))})
         _players.erase(id)
 
 
@@ -266,7 +287,8 @@ func _room_snapshot(rid: int) -> Dictionary:
         "id": r.id, "name": r.name, "host": r.host, "max": r.max, "game": r.game,
         "bot_fill": r.bot_fill, "state": r.state, "members": members,
         "rounds": r.rounds, "round_games": r.round_games, "series": _series_view(r),
-        "teams": r.teams,
+        "teams": r.teams, "kind": String(r.get("kind", "party")), "code": String(r.get("code", "")),
+        "private": bool(r.get("private", false)), "min": manor_min() if r.get("kind", "") == "manor" else 0,
     }
 
 
@@ -278,7 +300,7 @@ func _series_view(r: Dictionary) -> Dictionary:
     return {
         "round": s.round, "total": s.total, "phase": s.phase, "game": s.game, "games": s.games,
         "participants": s.participants, "standings": Series.standings(s), "last": s.last,
-        "ready": s.ready.keys(), "next_at": s.next_at,
+        "ready": s.ready.keys(), "next_at": s.next_at, "awards": s.get("awards", []),
     }
 
 
@@ -286,10 +308,13 @@ func _public_rooms() -> Array:
     var out := []
     for rid in _rooms:
         var r: Dictionary = _rooms[rid]
+        if bool(r.get("private", false)):
+            continue                # 비공개 방은 목록에 안 보임 (초대 코드로만)
         out.append({
             "id": rid, "name": r.name, "host_nick": _players[r.host].nick, "game": r.game,
             "count": r.members.size(), "max": r.max, "state": r.state, "bot_fill": r.bot_fill,
-            "rounds": r.rounds, "teams": r.teams,
+            "rounds": r.rounds, "teams": r.teams, "kind": String(r.get("kind", "party")),
+            "day": int(r.get("day", 0)),
         })
     out.sort_custom(func(a, b): return a.id < b.id)
     return out
@@ -326,6 +351,8 @@ func _leave_room(pid: int, reason: String) -> void:
     if rid == 0 or not _rooms.has(rid):
         return
     var r: Dictionary = _rooms[rid]
+    _track_game_quit(pid)
+    _track(pid, "room_leave", {"reason": reason}, rid)
     r.members.erase(pid)
     r.ready.erase(pid)
     r.returned.erase(pid)
@@ -370,6 +397,8 @@ func _check_all_returned(rid: int) -> void:
     r.ready.clear()
     r.returned.clear()
     r.series = {}
+    if r.has("day"):
+        r.day = 0
     _free_match(rid)
     _room_system_chat(rid, "모두 돌아왔습니다. 다시 레디해 주세요")
 
@@ -668,6 +697,8 @@ func _finish_login(id: int, nick: String) -> void:
     _players[id] = {"nick": nick, "room": 0, "dev": dev, "account": acc_id,
             "uid": (acc_id if acc_id != "" else dev).sha256_text().left(16)}
     print("[server] 로그인 %s (%d)" % [nick, id])
+    _players[id]["login_t"] = Time.get_unix_time_from_system()
+    _track(id, "login", {"ver": String(_client_versions.get(id, ""))})
     s_login_result.rpc_id(id, true, nick)
     s_room_list.rpc_id(id, _public_rooms())
 
@@ -713,6 +744,7 @@ func c_create_room(room_name: String, max_players: int, bot_fill: bool, game_id:
             r0.team.clear()
     _players[id].room = rid
     print("[server] 방 생성 #%d '%s' [%s] by %s" % [rid, room_name, module.id, _players[id].nick])
+    _track(id, "room_create", {"gname": String(module.display_name)}, rid)
     _send_room(rid)
     _room_system_chat(rid, "방이 만들어졌습니다")
     _broadcast_room_list()
@@ -723,6 +755,13 @@ func c_join_room(rid: int) -> void:
     var id := _sender()
     if not is_server or id == 0:
         return
+    if _rooms.has(rid) and bool(_rooms[rid].get("private", false)):
+        s_error.rpc_id(id, "비공개 방이에요. 초대 코드로 들어가 주세요")
+        return
+    _join_room_as(id, rid)
+
+
+func _join_room_as(id: int, rid: int) -> void:
     if int(_players[id].room) != 0:
         s_error.rpc_id(id, "이미 방에 있습니다")
         return
@@ -742,6 +781,7 @@ func c_join_room(rid: int) -> void:
     r.members.append(id)
     r.ready[id] = false
     _players[id].room = rid
+    _track(id, "room_join", {}, rid)
     _send_room(rid)
     _room_system_chat(rid, "%s 님이 들어왔습니다" % _players[id].nick)
     _broadcast_room_list()
@@ -763,7 +803,7 @@ func c_set_ready(is_ready: bool) -> void:
     if rid == 0:
         return
     var r: Dictionary = _rooms[rid]
-    if r.state != "waiting" or r.host == id:
+    if r.state != "waiting" or (r.host == id and String(r.get("kind", "")) != "manor"):
         return
     r.ready[id] = is_ready
     _send_room(rid)
@@ -784,6 +824,16 @@ func c_update_settings(settings: Dictionary) -> void:
         var n := WordFilter.mask(String(settings.name).strip_edges().left(ROOM_NAME_MAX))
         if n != "":
             r.name = n
+    if String(r.get("kind", "")) == "manor":
+        if settings.has("max"):
+            var want := clampi(int(settings.max), MANOR_MIN, MANOR_MAX)
+            if want < r.members.size():
+                s_error.rpc_id(id, "현재 인원(%d명)보다 적게 줄일 수 없습니다" % r.members.size())
+            else:
+                r.max = want
+        _send_room(rid)
+        _broadcast_room_list()
+        return
     var games_changed := false
     if settings.has("game"):            # 예전 클라이언트 호환: 1라운드 게임
         settings["round_game"] = [0, String(settings.game)]
@@ -804,6 +854,16 @@ func c_update_settings(settings: Dictionary) -> void:
             r.round_games[i] = g
             games_changed = true
             _room_system_chat(rid, "%d라운드 게임이 '%s'(으)로 바뀌었습니다" % [i + 1, Series.choice_name(g)])
+    if settings.has("all_random") and bool(settings.all_random):
+        # 방장의 '모두 랜덤': 지금 있는 라운드를 모두 랜덤으로 (알림 한 줄)
+        var changed := false
+        for k in r.rounds:
+            if r.round_games[k] != Series.RANDOM:
+                r.round_games[k] = Series.RANDOM
+                changed = true
+        if changed:
+            games_changed = true
+            _room_system_chat(rid, "모든 라운드가 '랜덤'으로 바뀌었습니다")
     if settings.has("teams"):
         var t := int(settings.teams)
         if Teams.MODES.has(t) and t != r.teams:
@@ -883,6 +943,11 @@ func c_chat(text: String) -> void:
     var recent: Array = r.get("chat", [])
     recent.append({"t": Time.get_datetime_string_from_system(true) + "Z", "nick": _players[id].nick, "text": text})
     r["chat"] = recent.slice(-ROOM_CHAT_KEEP)
+    # 깜깜 저택 경기 중: 누가 볼 수 있는지 게임이 정함 (보이는 사람에게만, 밤엔 이름 없이, 탈락자는 못 씀)
+    var g := _match_game(rid) if r.state == "playing" else null
+    if g and g.has_method(&"on_chat"):
+        g.on_chat(id, text)
+        return
     for pid in r.members:
         s_chat.rpc_id(pid, _players[id].nick, text, false)
 
@@ -923,6 +988,9 @@ func c_start_game() -> void:
             return
     elif r.get("_starting", false):
         return
+    if String(r.get("kind", "")) == "manor":
+        _start_manor(rid)
+        return
     r.state = "playing"
     r.returned.clear()
     r.series = Series.create(r.rounds, r.members)
@@ -944,6 +1012,7 @@ func c_return_to_room() -> void:
     if rid == 0:
         return
     _rooms[rid].returned[id] = true
+    _track_game_quit(id)               # 경기 도중이었으면 '도중에 나감'
     _match_player_left(rid, id)        # 경기 도중 나가면 기권
     _series_drop(_rooms[rid], id)      # 남은 라운드에서도 빠짐
     _check_all_returned(rid)
@@ -951,6 +1020,122 @@ func c_return_to_room() -> void:
         _maybe_next_round(rid)
     _send_room(rid)
     _broadcast_room_list()
+
+
+## 깜깜 저택 방 만들기 (파티 게임 방과 따로: 라운드·팀·봇 없음, 의자에 앉기 = 준비)
+@rpc("any_peer", "call_remote", "reliable")
+func c_create_manor(room_name: String, max_players: int, is_private: bool) -> void:
+    var id := _sender()
+    if not is_server or id == 0:
+        return
+    if not GameRegistry.MANOR_ENABLED:
+        s_error.rpc_id(id, "깜깜 저택은 지금 쉬는 중이에요")
+        return
+    if maintenance.on:
+        s_error.rpc_id(id, _maintenance_text())
+        return
+    if int(_players[id].room) != 0:
+        s_error.rpc_id(id, "이미 방에 있습니다")
+        return
+    room_name = WordFilter.mask(room_name.strip_edges().left(ROOM_NAME_MAX))
+    if room_name == "":
+        room_name = "%s의 저택" % _players[id].nick
+    var rid := _next_room_id
+    _next_room_id += 1
+    _rooms[rid] = {
+        "id": rid, "name": room_name, "host": id, "game": MANOR_GAME, "kind": "manor",
+        "max": clampi(max_players, MANOR_MIN, MANOR_MAX), "bot_fill": false,
+        "state": "waiting", "members": [id], "ready": {}, "returned": {},
+        "rounds": 1, "round_games": [MANOR_GAME], "series": {}, "teams": 0, "team": {},
+        "private": is_private, "code": _new_room_code() if is_private else "", "day": 0,
+    }
+    _players[id].room = rid
+    print("[server] 저택 방 생성 #%d '%s'%s by %s" % [rid, room_name, " (비공개)" if is_private else "", _players[id].nick])
+    _send_room(rid)
+    _room_system_chat(rid, "저택 방이 만들어졌습니다" + ("  ·  초대 코드 %s" % _rooms[rid].code if is_private else ""))
+    _broadcast_room_list()
+
+
+## 초대 코드로 들어가기 (비공개 저택 방)
+@rpc("any_peer", "call_remote", "reliable")
+func c_join_code(code: String) -> void:
+    var id := _sender()
+    if not is_server or id == 0:
+        return
+    code = code.strip_edges()
+    for rid in _rooms:
+        if String(_rooms[rid].get("code", "")) != "" and String(_rooms[rid].code) == code:
+            _join_room_as(id, rid)
+            return
+    s_error.rpc_id(id, "그 코드의 방이 없어요")
+
+
+## 대기룸에서 내 캐릭터 위치 (같은 방 사람들에게 전달)
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func c_lobby_pos(pos: Vector3, rot: float) -> void:
+    var id := _sender()
+    if not is_server or id == 0:
+        return
+    var rid := int(_players[id].room)
+    if rid == 0 or _rooms[rid].state != "waiting":
+        return
+    for pid in _rooms[rid].members:
+        if pid != id and _peer_alive(pid):
+            s_lobby_pos.rpc_id(pid, id, pos, rot)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func s_lobby_pos(pid: int, pos: Vector3, rot: float) -> void:
+    lobby_moved.emit(pid, pos, rot)
+
+
+func _new_room_code() -> String:
+    for tries in 50:
+        var c := "%04d" % randi_range(0, 9999)
+        var used := false
+        for rid in _rooms:
+            used = used or String(_rooms[rid].get("code", "")) == c
+        if not used:
+            return c
+    return "%06d" % randi_range(0, 999999)
+
+
+## 깜깜 저택 시작 (시리즈 없이 한 판)
+func _start_manor(rid: int) -> void:
+    var r: Dictionary = _rooms[rid]
+    var players: Array = r.members.filter(func(pid): return _peer_alive(pid))
+    r.state = "playing"
+    r.returned.clear()
+    r.series = {}
+    r.day = 1
+    var snap := _room_snapshot(rid)
+    snap["game"] = MANOR_GAME
+    snap["members"] = snap.members.filter(func(m): return players.has(int(m.id)))
+    snap["seed"] = randi()
+    snap["bot_fill"] = false
+    snap["teams"] = 0
+    snap["dolls"] = int(OS.get_environment("SPW_MANOR_DOLLS")) if OS.get_environment("SPW_MANOR_DOLLS") != "" else 0   # 개발용 인형 (클라이언트도 같은 수를 만듦)
+    print("[server] 저택 시작 #%d %d명" % [rid, players.size()])
+    for pid in players:
+        _track_game_start(pid, rid, MANOR_GAME, {"round": 1, "total": 1, "players": players.size()})
+    for pid in players:
+        s_game_start.rpc_id(pid, snap)
+    _create_match(rid, snap)
+    _send_room(rid)
+    _broadcast_room_list()
+
+
+## 게임이 날짜를 알림 (방 목록에 'N일째')
+func set_room_day(rid: int, day: int) -> void:
+    if _rooms.has(rid) and int(_rooms[rid].get("day", 0)) != day:
+        _rooms[rid].day = day
+        _broadcast_room_list()
+
+
+## 게임이 채팅을 특정 사람에게만 (보이는 사람에게만 — 깜깜 저택)
+func send_chat_to(pid: int, nick: String, text: String) -> void:
+    if _peer_alive(pid):
+        s_chat.rpc_id(pid, nick, text, false)
 
 
 # ================================================================ 서버 → 클라이언트
@@ -1087,6 +1272,19 @@ func join_room(rid: int) -> void:
     c_join_room.rpc_id(1, rid)
 
 
+func create_manor(room_name: String, max_players: int, is_private: bool) -> void:
+    c_create_manor.rpc_id(1, room_name, max_players, is_private)
+
+
+func join_code(code: String) -> void:
+    c_join_code.rpc_id(1, code)
+
+
+func send_lobby_pos(pos: Vector3, rot: float) -> void:
+    if is_online():
+        c_lobby_pos.rpc_id(1, pos, rot)
+
+
 func leave_room() -> void:
     c_leave_room.rpc_id(1)
 
@@ -1196,6 +1394,11 @@ func _start_admin_poll() -> void:
     timer.timeout.connect(poll)
     poll.call()
     _start_moderation_poll(base)
+    var at := Timer.new()
+    at.wait_time = 10.0
+    at.autostart = true
+    add_child(at)
+    at.timeout.connect(_flush_activity)
 
 
 func _maintenance_text() -> String:
@@ -1233,6 +1436,8 @@ func _start_round(rid: int) -> void:
     else:
         snap["teams"] = 0
     print("[server] 라운드 %d/%d #%d [%s] %d명" % [s.round, s.total, rid, s.game, players.size()])
+    for pid in players:
+        _track_game_start(pid, rid, String(s.game), {"round": int(s.round), "total": int(s.total), "players": players.size()})
     _room_system_chat(rid, "라운드 %d/%d: %s" % [s.round, s.total, module.display_name])
     for pid in players:
         s_game_start.rpc_id(pid, snap)
@@ -1241,14 +1446,28 @@ func _start_round(rid: int) -> void:
 
 
 ## 게임 모듈이 경기 결과를 알림 (PartyGame.report_result)
-func on_match_result(rid: int, placements: Array) -> void:
+func on_match_result(rid: int, placements: Array, players: Array = [], looks: Dictionary = {}) -> void:
     if not _rooms.has(rid):
         return
     var r: Dictionary = _rooms[rid]
     var s: Dictionary = r.series
     if s.is_empty() or s.phase != "playing":
         return
-    Series.apply_result(s, placements)
+    Series.apply_result(s, placements, players, looks)
+    # 기록: 이번 판 순위 (사람만, 끝까지 남은 사람)
+    var n_ranks := 0
+    for p in placements:
+        n_ranks = maxi(n_ranks, int(p.get("rank", 0)))
+    for p in placements:
+        for mem in p.get("members", []):
+            var key := String(mem.get("key", ""))
+            if key.begins_with("p:"):
+                var pid := int(key.substr(2))
+                if _players.has(pid) and float(_players[pid].get("game_t", 0.0)) > 0.0:
+                    _track(pid, "game_end", {"rank": int(p.get("rank", 0)), "of": n_ranks,
+                        "secs": int(Time.get_unix_time_from_system() - float(_players[pid].game_t)), "gname": _game_name(String(_players[pid].get("game", "")))},
+                        rid, String(_players[pid].get("game", "")))
+                    _players[pid].game_t = 0.0
     if s.phase == "between":
         s.next_at = server_now() + Series.BETWEEN_SEC
     var top: Array = s.last.rows.filter(func(row): return row.rank == 1)
@@ -1391,6 +1610,73 @@ func y_report(target: int, reason: String, detail: String) -> void:
     print("[server] 신고 %s → %s (%s)" % [_players[id].nick, _players[target].nick, reason])
     _send_next_report()
     s_chat.rpc_id(id, "", "%s 님 신고가 접수됐어요. 운영자가 확인할게요 (내용은 신고한 사람에게만 보여요)" % _players[target].nick, true)
+
+
+# ---- 접속·플레이 기록 (서버 → 관리 서버 /internal/activity, 10초마다 모아서). 관리 서버가 사람별로 30일 보관
+## 누가(계정 번호·기기 ID·닉네임) 언제 무엇을(접속·종료, 방 만들기·들어가기·나가기, 게임 시작·끝·도중에 나감) 했는지
+func _track(pid: int, kind: String, detail: Dictionary = {}, rid: int = 0, game: String = "") -> void:
+    if not is_server or not _players.has(pid) or OS.get_environment("ADMIN_URL") == "":
+        return
+    var pl: Dictionary = _players[pid]
+    if rid == 0:
+        rid = int(pl.get("room", 0))
+    var room := ""
+    if rid != 0 and _rooms.has(rid):
+        room = "%s (#%d)" % [String(_rooms[rid].name), rid]
+        if game == "":
+            game = String(_rooms[rid].get("game", ""))
+    var dev := String(pl.get("dev", ""))
+    _act_queue.append({"t": Time.get_unix_time_from_system(), "kind": kind, "account": String(pl.get("account", "")),
+        "device": "" if dev.begins_with("srv") else dev, "nick": String(pl.nick), "room": room, "game": game, "detail": detail})
+    while _act_queue.size() > 5000:          # 관리 서버가 오래 꺼져 있어도 메모리가 넘치지 않게
+        _act_queue.pop_front()
+
+
+func _game_name(game_id: String) -> String:
+    var m = GameRegistry.get_or_default(game_id)
+    return String(m.display_name) if m and String(m.id) == game_id else game_id
+
+
+func _track_game_start(pid: int, rid: int, game: String, detail: Dictionary) -> void:
+    if not _players.has(pid):
+        return
+    _track_game_quit(pid)
+    _players[pid]["game_t"] = Time.get_unix_time_from_system()
+    _players[pid]["game"] = game
+    detail["gname"] = _game_name(game)
+    _track(pid, "game_start", detail, rid, game)
+
+
+## 경기 도중 나감 (방으로 돌아가기·방 나가기·접속 끊김). 끝난 경기면 아무것도 안 함
+func _track_game_quit(pid: int) -> void:
+    if not _players.has(pid) or float(_players[pid].get("game_t", 0.0)) <= 0.0:
+        return
+    var g := String(_players[pid].get("game", ""))
+    _track(pid, "game_quit", {"secs": int(Time.get_unix_time_from_system() - float(_players[pid].game_t)), "gname": _game_name(g)}, 0, g)
+    _players[pid].game_t = 0.0
+
+
+func _flush_activity() -> void:
+    var base := OS.get_environment("ADMIN_URL")
+    if base == "" or _act_queue.is_empty():
+        return
+    if _act_http == null:
+        _act_http = HTTPRequest.new()
+        _act_http.timeout = 10.0
+        add_child(_act_http)
+        _act_http.request_completed.connect(func(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray):
+            if result == HTTPRequest.RESULT_SUCCESS and code == 200:
+                _act_queue = _act_queue.slice(_act_sending)
+            else:
+                print("[server] 접속 기록 전송 실패 (%d/%d) — 다음에 다시 보냄" % [result, code])
+            _act_sending = 0)
+    if _act_http.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED or _act_sending > 0:
+        return
+    _act_sending = mini(_act_queue.size(), 300)
+    var err := _act_http.request(base.trim_suffix("/") + "/internal/activity", ["Content-Type: application/json"],
+            HTTPClient.METHOD_POST, JSON.stringify({"events": _act_queue.slice(0, _act_sending)}))
+    if err != OK:
+        _act_sending = 0
 
 
 func _send_next_report() -> void:

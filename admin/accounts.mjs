@@ -213,6 +213,7 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         db.prepare("DELETE FROM play_days WHERE account_id = ?").run(acc.id);
         db.prepare("DELETE FROM ad_rewards WHERE account_id = ?").run(acc.id);
         db.prepare("DELETE FROM accounts WHERE id = ?").run(acc.id);
+        db.prepare("DELETE FROM activity WHERE account = ?").run(acc.public_id);     // 접속·플레이 기록도
     }
 
     // 오래된 기록 정리: 지난 판수(8일), 만료 토큰, 광고 거래 번호(30일)

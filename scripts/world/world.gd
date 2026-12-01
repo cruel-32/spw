@@ -8,6 +8,9 @@ const Procedural := preload("res://scripts/world/procedural.gd")
 const TERRAIN_SCRIPT := preload("res://scripts/world/terrain.gd")
 const GRASS_SCRIPT := preload("res://scripts/world/grass.gd")
 const Toon := preload("res://scripts/world/toon.gd")
+const Settings := preload("res://scripts/core/settings.gd")
+const Water := preload("res://scripts/world/water.gd")
+const FighterScript := preload("res://scripts/character/fighter.gd")
 const SKY_SHADER := preload("res://shaders/sky.gdshader")
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const GRASS_SHADER := preload("res://shaders/grass.gdshader")
@@ -36,32 +39,43 @@ var _menu_fighters: Array = []
 var _menu_t := 0.0
 
 
+var _show_ground := true          ## false = 하늘 위 게임: 땅은 충돌·높이만, 풀·나무·바위·유적 없음
+
+
 func _ready() -> void:
 	# 게임마다 경기장 크기가 다를 수 있다 (지형의 평평한 구역·풀·나무 배치가 이 값을 씀)
 	if not menu_mode:
 		var cfg: Dictionary = server_config if not server_config.is_empty() else Net.match_config
 		var m = GameRegistry.get_or_default(String(cfg.get("game_id", offline_game_id)))
-		if m != null and float(m.arena_half) > 0.0:
-			arena_half = float(m.arena_half)
+		if m != null and float(m.arena_half_for(cfg)) > 0.0:
+			arena_half = float(m.arena_half_for(cfg))
+		if m != null and not bool(m.show_ground):
+			_show_ground = false
 	if not server_config.is_empty():
 		# 서버: 보이는 것 없이 판정에 필요한 지형 충돌만
 		_build_terrain()
 		_start_game()
 		return
-	# 웹(WebGL)·모바일은 GPU 부담을 줄이기 위해 풀 밀도를 낮춘다
+	# 그래픽 품질 (옵션, 자동이면 웹·모바일 보통 / PC 높음) — 머티리얼·물·효과를 만들기 전에 정해 둔다
+	var q := Settings.quality()
+	Toon.outline_enabled = q >= 2
+	Water.quality = q
+	FighterScript.fx_level = q
+	# 보통 이하: GPU 부담을 줄이기 위해 풀 밀도를 낮춘다
 	if _low_spec():
-		grass_density = minf(grass_density, 1.0)
-		grass_radius = minf(grass_radius, 60.0)
+		grass_density = minf(grass_density, 1.0 if q >= 2 else 0.5)
+		grass_radius = minf(grass_radius, 60.0 if q >= 2 else 40.0)
 	rng.seed = 20261124
 	_setup_input()
 	noise_tex = _make_noise_texture(512, 0.012, 3, 7)
 	_build_environment()
 	_build_terrain()
-	_build_grass()
-	_scatter_trees()
-	_scatter_rocks()
-	_build_ruins()
-	_batch_scenery()
+	if _show_ground:
+		_build_grass()
+		_scatter_trees()
+		_scatter_rocks()
+		_build_ruins()
+		_batch_scenery()
 	_apply_low_spec()
 	if menu_mode:
 		_start_menu_showcase()
@@ -71,6 +85,7 @@ func _ready() -> void:
 
 # ---------------------------------------------------------------- 입력
 func _setup_input() -> void:
+	preload("res://scripts/core/settings.gd").ensure()     # 옵션의 키 설정·소리 크기 (저장해 둔 값) 먼저
 	_add_key_action(&"move_forward", [KEY_W, KEY_UP])
 	_add_key_action(&"move_back", [KEY_S, KEY_DOWN])
 	_add_key_action(&"move_left", [KEY_A, KEY_LEFT])
@@ -125,7 +140,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.4
+	env.ambient_light_energy = 0.34
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
 
@@ -144,8 +159,8 @@ func _build_environment() -> void:
 	env.glow_hdr_threshold = 1.3
 
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.14
+	env.adjustment_contrast = 1.09
 
 	# Forward+ 전용 효과 (Compatibility 렌더러에선 지원 안 됨)
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
@@ -169,6 +184,8 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 120.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS     # 4구간 → 2구간: 그림자 그리기 절반 (가까운 그림자 선명도는 거의 같음)
+	sun.directional_shadow_split_1 = 0.2
 	add_child(sun)
 
 
@@ -186,7 +203,11 @@ func _build_terrain() -> void:
 	terrain = TERRAIN_SCRIPT.new()
 	terrain.name = "Terrain"
 	terrain.flat_half = arena_half + 4.0
-	terrain.headless = not server_config.is_empty()
+	# 넓은 경기장(워터그라운드 큰 도시): 둘레 산맥이 경기장 모서리를 덮지 않게 지형을 넓힘
+	var need := (arena_half + 4.0) * 1.42 + 8.0 + 56.0 + 16.0
+	if need > 128.0:
+		terrain.size = int(ceil(need * 2.0 / 64.0)) * 64
+	terrain.headless = not server_config.is_empty() or not _show_ground
 	add_child(terrain)
 	terrain.generate(mat)
 
@@ -224,10 +245,11 @@ func _scatter_trees() -> void:
 	var tries := 0
 	while placed < tree_count and tries < 3000:
 		tries += 1
-		var x := rng.randf_range(-100.0, 100.0)
-		var z := rng.randf_range(-100.0, 100.0)
+		var span := maxf(100.0, arena_half + 30.0)        # 넓은 경기장이면 그 둘레에
+		var x := rng.randf_range(-span, span)
+		var z := rng.randf_range(-span, span)
 		var d := Vector2(x, z).length()
-		if d > 95.0 or _in_arena_zone(x, z, SCENERY_MARGIN):
+		if d > span - 5.0 + maxf(arena_half - 70.0, 0.0) * 0.42 or _in_arena_zone(x, z, SCENERY_MARGIN):
 			continue
 		if terrain.get_slope(x, z) > 0.25 or terrain.get_height(x, z) > 14.0:
 			continue
@@ -293,8 +315,9 @@ func _scatter_rocks() -> void:
 	var tries := 0
 	while placed < rock_count and tries < 3000:
 		tries += 1
-		var x := rng.randf_range(-105.0, 105.0)
-		var z := rng.randf_range(-105.0, 105.0)
+		var rspan := maxf(105.0, arena_half + 35.0)
+		var x := rng.randf_range(-rspan, rspan)
+		var z := rng.randf_range(-rspan, rspan)
 		if _in_arena_zone(x, z, SCENERY_MARGIN):
 			continue
 		var s := rng.randf_range(0.5, 2.6)
@@ -363,7 +386,7 @@ func _build_ruins() -> void:
 # ---------------------------------------------------------------- 성능
 ## 웹(WebGL)·모바일: 그리기 부담을 줄인다
 func _low_spec() -> bool:
-	return OS.has_feature("web") or OS.has_feature("mobile") or OS.get_environment("SPW_LOW_SPEC") != ""
+	return Settings.quality() <= 2
 
 
 func _apply_low_spec() -> void:
@@ -375,6 +398,13 @@ func _apply_low_spec() -> void:
 	if sun:
 		sun.directional_shadow_max_distance = 60.0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	if Settings.quality() <= 1:
+		# 낮음: 3D 화면을 75% 해상도로 그려 늘림(글자·버튼은 그대로 선명), 계단 현상 보정 끔, 그림자는 가까이만
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().scaling_3d_scale = 0.75
+		if sun:
+			sun.directional_shadow_max_distance = 35.0
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 
 
 ## 배경 소품(나무·바위·유적)의 메쉬 수백 개를 재질·구역별로 합쳐 그리기 호출 수를 크게 줄인다

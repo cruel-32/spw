@@ -1,6 +1,6 @@
 class_name RockDodgeGame
 extends PartyGame
-## [게임 모듈] 3D 돌피하기 — 규칙
+## [게임 모듈] 돌피하기 — 규칙
 ## - 사각형 아레나(투명 벽) 안에서 플레이어 + 봇 대결, 마지막 생존자 승리
 ## - 하늘에서 무작위 낙석. 풍향/풍속이 계속 바뀌고 낙석은 바람을 받아 사선으로 떨어진다
 ## - 시간이 갈수록 낙석 빈도·크기·속도·바람이 강해진다
@@ -445,6 +445,11 @@ func _on_fighter_died(f: Fighter) -> void:
 func _placements() -> Array:
     if teams >= 2:
         return _team_placements()
+    return _solo_placements()
+
+
+## 개인 순위 (개인전 순위 = 팀전에서도 '누가 잘했나' 보여 주는 데 씀)
+func _solo_placements() -> Array:
     var order := fighters.duplicate()
     order.sort_custom(func(a: Fighter, b: Fighter):
         var ta: float = INF if not a.dead else float(_death_elapsed.get(a.slot, 0.0))
@@ -1114,3 +1119,8 @@ static var _debug_on := OS.get_environment("SPW_DEBUG") != ""
 func _debug(text: String) -> void:
     if _debug_on:
         print("[server:debug] ", text)
+
+
+## 개인 기록 (팀전 개인 순위용)
+func individual_detail(f: Fighter) -> String:
+    return "끝까지 생존" if not f.dead else "%.1f초 생존" % float(_death_elapsed.get(f.slot, 0.0))

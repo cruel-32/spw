@@ -22,6 +22,8 @@ extends Node3D
 
 const TOUCH_SCRIPT := preload("res://scripts/ui/touch_controls.gd")
 const ROTATE_HINT := preload("res://scripts/ui/rotate_hint.gd")
+const TEAMS_LIB := preload("res://scripts/core/teams.gd")
+const GAME_CHAT := preload("res://scripts/ui/game_chat.gd")
 const LOADING_WATCH := preload("res://scripts/ui/loading_watch.gd")
 const MENU_SCENE := "res://scenes/app.tscn"
 
@@ -127,12 +129,26 @@ func add_common_ui(layer: CanvasLayer) -> void:
     var watch: Node = LOADING_WATCH.new()
     watch.game = self
     add_child(watch)
+    add_chat_ui(layer)
     if TOUCH_SCRIPT.should_enable() and human:
         var touch: Control = TOUCH_SCRIPT.new()
         touch.game = self
         touch.fighter = human
         layer.add_child(touch)
         layer.add_child(ROTATE_HINT.new())
+
+
+## 경기 중 채팅 (채팅 창 + 머리 위 말풍선). 메뉴 막대의 "채팅" 버튼·Enter 로 연다. hotkey: PC 단축키
+var chat_ui: Control
+
+
+func add_chat_ui(layer: CanvasLayer, hotkey: int = KEY_ENTER) -> void:
+    if is_server() or chat_ui != null:
+        return
+    chat_ui = GAME_CHAT.new()
+    chat_ui.game = self
+    chat_ui.hotkey = hotkey
+    layer.add_child(chat_ui)
 
 
 ## 서버가 모두의 "loaded" 를 기다리는 최대 시간 (느린 기기·한 명이 끊겨도 영원히 기다리지 않게)
@@ -197,9 +213,47 @@ static func mixed_spots(teams_of: Array) -> Array:
 ## 서버: 경기가 끝났을 때 순위를 알린다 → 라운드 승점(1등 3·2등 2·3등 1) 계산 (scripts/core/series.gd)
 ##   placements = [{"rank": 1, "members": [participant(f)], "team": ""}, ...]
 ##   팀 게임은 한 항목의 members 에 팀원 전부를 넣고 team 에 팀 이름. 동점은 같은 rank
-func report_result(placements: Array) -> void:
+func report_result(placements: Array, players: Array = []) -> void:
+    if net_role == NetRole.OFFLINE:
+        _solo_places = placements          # 혼자 하기 기록 (순위)
     if is_server():
-        Net.on_match_result(room_id(), placements)
+        if players.is_empty():
+            players = individual_rows()
+        Net.on_match_result(room_id(), placements, players, looks())
+
+
+## 참가자 겉모습 (시상식 단상에 같은 모습으로 세움): key -> [외형 번호, 몸 색, 팀 번호]
+func looks() -> Dictionary:
+    var out := {}
+    for f in fighters:
+        out[participant(f).key] = [f._look_index(), f.body_color.to_html(false), f.team]
+    return out
+
+
+## 팀전이어도 개인 순위·기록을 보여 준다: [{rank, name, team, detail}] (개인전이면 빈 배열 — 순위표가 곧 개인 순위)
+##   게임은 _solo_placements()(개인전 순위)와 individual_detail(f)(기록 글: 12.3초 · 5타 · 8,420점 …)를 주면 된다
+func individual_rows() -> Array:
+    if int(get("teams") if get("teams") != null else 0) < 2 or not has_method(&"_solo_placements"):
+        return []
+    var out := []
+    for p in call(&"_solo_placements"):
+        for m in p.members:
+            var f := _fighter_by_key(String(m.key))
+            out.append({"rank": int(p.rank), "name": String(m.name), "key": String(m.key),
+                    "team": TEAMS_LIB.team_name(f.team) if f and f.team >= 0 else "",
+                    "detail": individual_detail(f) if f else ""})
+    return out
+
+
+func individual_detail(_f: Fighter) -> String:
+    return ""
+
+
+func _fighter_by_key(key: String) -> Fighter:
+    for f in fighters:
+        if participant(f).key == key:
+            return f
+    return null
 
 
 ## 순위표에 넣을 참가자 정보 (사람은 접속 id, 봇은 이름으로 라운드 사이에도 같은 사람으로 센다)
@@ -219,6 +273,62 @@ func leave_to_menu() -> void:
     if is_online_match():
         Net.return_to_room()
     get_tree().change_scene_to_file(MENU_SCENE)
+
+
+# ---------------------------------------------------------------- 혼자 하기 기록 (Activity → 관리 페이지 '접속 기록')
+## 시작·끝(내 순위·걸린 시간)·도중에 나감(다시 하기·메뉴로·앱 끔). 게임마다 따로 할 일 없음:
+##   끝 = state 가 ENDED 가 된 때, 순위 = report_result 로 받은 것 또는 _placements()
+var _solo_t := 0.0
+var _solo_done := false
+var _solo_places: Array = []
+
+
+func _notification(what: int) -> void:
+    if net_role != NetRole.OFFLINE or not is_instance_valid(Account.activity) or not Account.activity.enabled:
+        return
+    if what == NOTIFICATION_READY:
+        _solo_t = Time.get_unix_time_from_system()
+        Account.activity.track("solo_start", module_id, {"gname": _solo_gname()})
+        get_tree().process_frame.connect(_solo_watch)
+    elif what == NOTIFICATION_EXIT_TREE and _solo_t > 0.0 and not _solo_done:
+        _solo_done = true
+        Account.activity.track("solo_quit", module_id, {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t)})
+        Account.activity.flush()
+
+
+func _solo_gname() -> String:
+    return String(Net._game_name(module_id))
+
+
+func _solo_watch() -> void:
+    if _solo_done or state != State.ENDED:
+        return
+    _solo_done = true
+    if get_tree().process_frame.is_connected(_solo_watch):
+        get_tree().process_frame.disconnect(_solo_watch)
+    var places: Array = _solo_places
+    if places.is_empty() and has_method(&"_placements"):
+        places = call(&"_placements")
+    var d := {"gname": _solo_gname(), "secs": int(Time.get_unix_time_from_system() - _solo_t), "bots": 0}
+    for f in fighters:
+        if is_instance_valid(f) and f.peer_id == 0:
+            d.bots = int(d.bots) + 1
+    var of := 0
+    var my_key := ""
+    if is_instance_valid(human):
+        my_key = String(participant(human).key)
+    for p in places:
+        of = maxi(of, int(p.get("rank", 0)))
+        for mem in p.get("members", []):
+            if my_key != "" and String(mem.get("key", "")) == my_key:
+                d["rank"] = int(p.get("rank", 0))
+                if String(p.get("team", "")) != "":
+                    d["team"] = String(p.team)
+    if of > 0:
+        d["of"] = of
+    if is_instance_valid(Account.activity):
+        Account.activity.track("solo_end", module_id, d)
+        Account.activity.flush()
 
 
 func restart_offline() -> void:

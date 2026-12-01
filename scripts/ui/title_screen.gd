@@ -12,6 +12,8 @@ var _server: OptionButton
 var _servers: Array = []
 var _status: Label
 var _buttons: Array[Button] = []
+var _connect_btn: Button
+var _busy := false
 var _pending_nick := ""
 var _retry_left := 0
 var _retry_url := ""
@@ -41,7 +43,7 @@ func _ready() -> void:
     var news := NewsUI.new()
     news.app = app
     top.add_child(news.news_button)
-    top.add_child(UI.sound_button())
+    top.add_child(UI.options_button())
     var help_btn := UI.pill_button("조작법", UI.YELLOW, UI.INK)
     help_btn.pressed.connect(_show_help)
     top.add_child(help_btn)
@@ -124,6 +126,9 @@ func _ready() -> void:
     _account_row = UI.hbox(10)
     cv.add_child(_account_row)
     Account.changed.connect(_refresh_account)
+    Account.changed.connect(_update_connect_btn)
+    Account.login_waiting.connect(func(_p): _update_connect_btn())
+    Account.login_failed.connect(func(_m): _update_connect_btn())
     Account.providers_loaded.connect(func(_l): _refresh_account())
     Account.login_waiting.connect(func(_p): _refresh_account())
     Account.login_failed.connect(func(m):
@@ -147,6 +152,13 @@ func _ready() -> void:
     connect_btn.pressed.connect(_on_connect_pressed)
     entry.add_child(connect_btn)
     _buttons.append(connect_btn)
+    _connect_btn = connect_btn
+    _update_connect_btn()
+    if UI.WebText.needed():
+        # 사파리·아이폰 웹: 글자 입력은 브라우저 입력 창으로 받는다 (Godot 웹 입력이 WebKit 에서 안 먹는 경우가 있음)
+        var tip := UI.label("사파리·아이폰에서는 닉네임 칸을 누르면 입력 창이 떠요. 그래도 입력이 안 되면 크롬 브라우저나 PC 버전을 써 주세요.", 14, UI.MUTED)
+        tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        cv.add_child(tip)
 
     _status = UI.label("", 16, UI.MUTED)
     _status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -265,15 +277,48 @@ const HELP_PAGES := [
     ]],
     ["크레이지 봄버", [
         ["폭탄", "좌클릭/E  ·  모바일: 던지기 버튼. 탭하면 발밑에 놓고, 누르고 있다가 떼면 멀리 던져요. 떨어지면 조금 구르다 둥글게 펑! 블록·기둥 뒤에 숨으면 막아 줘요 (내 폭탄에도 맞으니 조심)"],
-        ["던지기", "달리거나 점프하면서 던지면 더 멀리 날아가요. 쿨타임 중엔 눌러도 안 나가요 (아래 막대가 다 차면 다시)"],
+        ["던지기", "방향은 밀치기처럼 몸이 보는 쪽 — 누르고 있는 동안 이동 키(스틱)로 몸을 돌려요. 달리거나 점프하면서 던지면 더 멀리! 쿨타임 중엔 눌러도 안 나가요 (아래 막대가 다 차면 다시)"],
         ["점프", "Space  ·  모바일: 점프 버튼. 블록 두 층까지 한 번에 올라가요. 높이 뛰면 불길을 피할 수 있어요"],
         ["아이템", "초록 시계 = 쿨타임 줄임 · 보라 폭탄 = 폭탄 +1 · 하늘색 화살표 = 속도 · 주황 불꽃 = 폭발 범위 넓게"],
         ["유령", "탈락하면 바깥 테두리를 돌며 던지기 키로 안쪽에 폭탄을 던져요"],
     ]],
+    ["꽈당 레이스", [
+        ["달리기", "돌피하기와 같은 조작. 장애물을 피해 결승선까지 먼저! 코스는 15가지 구간 중 판마다 8개가 무작위로 이어져요"],
+        ["떨어지면", "탈락 없이 마지막으로 지난 깃발(체크포인트)에서 다시 시작해요"],
+        ["밀치기", "좌클릭/E 짧게 = 밀기, 길게 = 차징 돌진. 남을 밀어 떨어뜨릴 수 있어요"],
+        ["점수", "먼저 들어온 순서대로 인원수점부터 1점씩. 1등이 들어오면 남은 시간이 45초로, 절반이 들어오면 20초로 줄어요 (제한 300초)"],
+    ]],
+    ["또르르 골프", [
+        ["시점·방향", "마우스 움직이기 또는 A·D  ·  모바일: 화면 끌기. 시점을 자유롭게 돌리고, 카메라가 보는 쪽(노란 화살표)으로 쳐요 (Esc = 커서 보이기)"],
+        ["각도", "W/S 또는 ↑↓  ·  모바일: ▲▼. 공을 띄우는 각도(0~60°) — 울타리·연못·계단을 넘길 때"],
+        ["치기", "왼쪽 클릭 또는 Space 를 누르고 있다 떼요  ·  모바일: 치기 버튼. 오래 누를수록 세게 (Q 취소). 누르고 있는 동안 마우스를 움직이면 둘러보기만 하고 칠 방향·각도는 그대로"],
+        ["홀", "16가지 중 6개 홀을 모두 동시에 쳐요. 공끼리는 안 부딪혀요. 물·낭떠러지에 빠지면 1타 더하고 친 자리로"],
+        ["점수", "총 타수가 적을수록 1등. 홀마다 90초·최대 파+4타, 시간 안에 못 넣으면 지금 타수+2"],
+        ["시점", "V 또는 전체 보기 버튼으로 홀 전체를 내려다봐요 · 휠로 확대"],
+    ]],
+    ["워터그라운드", [
+        ["시작", "카운트다운 10초 동안 물총 다섯 가지 중 하나를 고르면(1~5 또는 클릭) 바로 움직여요. 쏘기는 시작 신호 뒤부터"],
+        ["조준·쏘기", "오른쪽 클릭을 누르고 있으면 조준, 왼쪽 클릭 쏘기  ·  모바일: 왼쪽 스틱 위 조준 버튼(켜기·끄기), 오른쪽 쏘기 버튼"],
+        ["총", "두 자루까지 — 1·2 키(모바일: 오른쪽 아래 총 칸)로 바꾸기, R 재장전. 탄을 다 쓰면 맨손 밀치기(길게 = 차징 돌진)"],
+        ["아이템", "총·물병(체력)·탄약통·우비(막이)·운동화(빨라짐) — 주우면 사라지고 잠시 뒤 다른 곳에 새로"],
+        ["장치", "발사대(4초마다 펑!) · 트램펄린 · 화살표 가속 트랙 · 반대편으로 가는 맨홀 · 7초마다 솟는 물기둥. 건물은 1층 문으로 들어가 경사로로 옥상까지"],
+        ["점수", "3분 동안 쓰러뜨린 수(KO)가 많을수록 1등. 쓰러져도 3초 뒤 다시. Tab = 점수표"],
+    ]],
+    ["헬창 3대 측정하기", [
+        ["무게", "종목마다 기본 무게(스쿼트 130·벤치 70·데드 150kg)에서 W/S(↑↓)·±버튼으로 5kg 씩 최대 +150 (3대 합계 350~800kg). 무거울수록 어려워요. Enter = 준비 완료"],
+        ["버튼", "왼쪽 A·←·F, 오른쪽 D·→·J  ·  화면 아래 큰 ◀ 왼쪽·오른쪽 ▶ 버튼"],
+        ["스쿼트", "초록 원 ↑ '올려!'가 뜨면 그쪽 버튼을 빨리, 빨강 네모 ✕ '참아!'면 누르지 말고 참기 — 둘 다 한 칸씩 올라가요(양쪽 합산). '참아!'를 누르면 내려가고 바가 기욺"],
+        ["벤치프레스", "바늘이 도는(밝은) 쪽 원형 게이지의 바늘이 색칠된 곳(빨강 가운데일수록 많이)에 올 때 그쪽 버튼. 좌우 번갈아, 놓치면 그쪽이 내려가요"],
+        ["데드리프트", "신호 뒤 왼쪽·오른쪽 버튼을 꼭 번갈아 연타해 게이지를 목표선까지! (같은 쪽을 연달아 누르면 힘이 안 들어가요) 미리 누르면 부정 출발"],
+        ["기회", "종목마다 2번 — 1차에 성공하면 2차엔 더 무겁게 도전(실패해도 1차 기록이 남아요), 1차에 실패하면 한 번 더"],
+        ["점수", "두 번 중 성공한 무거운 쪽을 더한 3대 합계가 가장 무거운 사람이 1등 (팀전은 팀 합계). 채팅은 T"],
+    ]],
     ["공통", [
         ["시점", "오른쪽 위 시점 버튼 (PC 는 V 키): 기본 시점 → 넓은 시점 → 전체 시점(휠로 끝까지 민 거리)"],
         ["확대", "마우스 휠로 카메라를 당기거나 밀어요"],
-        ["메뉴", "Esc = 마우스 커서 보이기. 오른쪽 위에서 소리 켜고 끄기 · 다시 하기 · 나가기"],
+        ["채팅", "오른쪽 위 채팅 버튼 또는 Enter (뒷북의 달인·헬창 3대 측정하기는 T) → 쓰고 Enter. 채팅 창과 내 캐릭터 머리 위 말풍선에 보여요 (Esc 닫기)"],
+        ["메뉴", "Esc = 마우스 커서 보이기. 오른쪽 위 옵션 = 시점 감도·키 설정·소리 크기·그래픽 품질 (저장하면 다음에도 유지) · 다시 하기 · 나가기"],
+        ["그래픽", "옵션 > 소리 · 화면 > 그래픽 품질: 느린 기기는 '낮음'으로 (외곽선·먼지를 끄고 화면을 조금 낮은 해상도로). 다음 판부터 적용"],
     ]],
 ]
 
@@ -289,7 +334,7 @@ func _build_help() -> void:
     var title := UI.heading("조작법", 30)
     title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     top.add_child(title)
-    var x := UI.pill_button("✕", UI.RED)
+    var x := UI.pill_button("×", UI.RED)
     x.focus_mode = Control.FOCUS_NONE
     x.pressed.connect(func(): _help.visible = false)
     top.add_child(x)
@@ -505,17 +550,19 @@ func _exit_tree() -> void:
     Net.login_result.disconnect(_on_login_result)
 
 
-## 게임이 하나면 바로 시작, 여러 개면 고르는 메뉴
+## 고르는 메뉴 (파티 게임들 + 깜깜 저택)
 func _on_offline_pressed(btn: Button) -> void:
     var mods: Array = GameRegistry.all()
-    if mods.size() == 1:
-        app.start_offline_practice(mods[0].id)
-        return
     var menu := PopupMenu.new()
     menu.add_theme_font_size_override("font_size", 20)
     for i in mods.size():
         menu.add_item(mods[i].display_name, i)
-    menu.id_pressed.connect(func(i): app.start_offline_practice(mods[i].id))
+    # 깜깜 저택 (파티 게임 목록엔 없는 단독 판): 봇 7명과 혼자 연습
+    if GameRegistry.MANOR_ENABLED:
+        menu.add_separator()
+        menu.add_item("깜깜 저택 (실험 중 · 봇과 연습)", 1000)
+    menu.id_pressed.connect(func(i):
+        app.start_offline_practice("dark_manor" if i == 1000 else mods[i].id))
     add_child(menu)
     menu.popup(Rect2i(Vector2i(btn.global_position + Vector2(0, btn.size.y)), Vector2i(int(btn.size.x), 0)))
 
@@ -608,11 +655,28 @@ func _on_login_result(ok: bool, message: String) -> void:
 
 
 func _set_busy(busy: bool) -> void:
+    _busy = busy
     for b in _buttons:
         if is_instance_valid(b):
             b.disabled = busy
     _nick.editable = not busy
     _server.disabled = busy
+    _update_connect_btn()
+
+
+## 출발 버튼: 로그인 결과를 기다리는 동안(브라우저에서 로그인 → 앱이 확인하기까지)은 "확인 중" 으로 못 누르게
+##   (예전: 로그인 직후 바로 누르면 아직 로그인 전 상태라 "로그인해 주세요" 가 나왔음)
+func _update_connect_btn() -> void:
+    if not is_instance_valid(_connect_btn):
+        return
+    if Account.is_waiting():
+        _connect_btn.text = "확인 중…"
+        _connect_btn.disabled = true
+        _connect_btn.add_theme_font_size_override("font_size", 24)
+    else:
+        _connect_btn.text = "출발!"
+        _connect_btn.disabled = _busy
+        _connect_btn.add_theme_font_size_override("font_size", 30)
 
 
 func _set_status(text: String, color: Color) -> void:

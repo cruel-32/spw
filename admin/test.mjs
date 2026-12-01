@@ -229,3 +229,93 @@ test("소셜 로그인 → 계정·판수·광고 보상·계정 삭제", async 
         assert.equal(db.prepare("SELECT COUNT(*) AS n FROM accounts").get().n, 1);
     } finally { srv.close(); }
 });
+
+test("접속·플레이 기록: 받기·사람별 요약·자세히·30일 정리", async () => {
+    const db = openDb(":memory:");
+    const app = createApp({ db, clientId: "", ownerEmails: ["owner@gmail.com"], verifyGoogle: fakeVerify, secureCookie: false });
+    const srv = http.createServer(app);
+    await new Promise((r) => srv.listen(0, r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    let cookie = "";
+    const call = async (method, path, body) => {
+        const r = await fetch(base + path, { method, body: body === undefined ? undefined : JSON.stringify(body),
+            headers: { "Content-Type": "application/json", "X-SPW-Admin": "1", cookie } });
+        const sc = r.headers.get("set-cookie");
+        if (sc) cookie = sc.split(";")[0];
+        return { status: r.status, data: await r.json().catch(() => ({})) };
+    };
+    try {
+        const t = Date.now() / 1000;
+        const dev = "a".repeat(32);
+        const ev = (dt, kind, extra = {}) => ({ t: t - 3600 + dt, kind, account: "ABCDEF123456", device: dev, nick: "철수", ...extra });
+        const r = await call("POST", "/internal/activity", { events: [
+            ev(0, "login", { detail: { ver: "0.44.0" } }),
+            ev(5, "room_create", { room: "방 (#1)", game: "water_battle", detail: { gname: "워터그라운드" } }),
+            ev(10, "game_start", { room: "방 (#1)", game: "water_battle", detail: { gname: "워터그라운드", round: 1, total: 3, players: 2 } }),
+            ev(190, "game_end", { room: "방 (#1)", game: "water_battle", detail: { rank: 1, of: 6, secs: 180, gname: "워터그라운드" } }),
+            ev(300, "logout", { detail: { secs: 300 } }),
+            { t, kind: "login", device: "b".repeat(32), nick: "손님" },
+            { t, kind: "hack", account: "ABCDEF123456" },                          // 모르는 종류
+            { t: t - 40 * 86400, kind: "login", account: "ABCDEF123456" },          // 30일 넘은 것
+            { t, kind: "login" },                                                   // 사람 없음
+        ] });
+        assert.equal(r.data.added, 6);
+        assert.equal((await call("GET", "/admin/api/activity/users")).status, 401);
+        await call("POST", "/admin/api/login", { credential: "ok:owner@gmail.com" });
+        let u = await call("GET", "/admin/api/activity/users");
+        assert.equal(u.data.users.length, 2);
+        const cs = u.data.users.find((x) => x.account === "ABCDEF123456");
+        assert.equal(cs.nick, "철수");
+        assert.equal(cs.logins, 1);
+        assert.equal(cs.games, 1);
+        assert.equal(cs.play_secs, 180);
+        assert.equal(cs.online, false);
+        u = await call("GET", "/admin/api/activity/users?q=손님");
+        assert.deepEqual(u.data.users.map((x) => x.nick), ["손님"]);
+        const d = await call("GET", "/admin/api/activity?user=a:ABCDEF123456");
+        assert.equal(d.data.events.length, 5);
+        assert.equal(d.data.events[0].kind, "logout");
+        assert.deepEqual(d.data.games, [{ game: "water_battle", n: 1, solo: 0, wins: 1, secs: 180 }]);
+        assert.equal((await call("GET", "/admin/api/activity?user=zzz")).status, 400);
+        // 게임(앱)이 직접 보내는 기록: 앱 켬·끔, 혼자 하기 (기기 ID 필수, 몸의 계정·온라인 종류는 무시)
+        const cdev = "c".repeat(32);
+        const pub = async (body) => {
+            const r = await fetch(base + "/api/activity", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+            return { status: r.status, data: await r.json().catch(() => ({})) };
+        };
+        assert.equal((await pub({ events: [{ t, kind: "app_open" }] })).status, 400);
+        const c = await pub({ device: cdev, events: [
+            { t: t - 100, kind: "app_open", nick: "영희", detail: { ver: "0.46.0", platform: "android" } },
+            { t: t - 90, kind: "solo_start", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정하기" } },
+            { t: t - 30, kind: "solo_end", nick: "영희", game: "gym_lift", detail: { gname: "헬창 3대 측정하기", rank: 1, of: 4, secs: 60 } },
+            { t: t - 20, kind: "solo_start", nick: "영희", game: "bomber", detail: { gname: "크레이지 봄버" } },
+            { t: t - 10, kind: "solo_quit", nick: "영희", game: "bomber", detail: { gname: "크레이지 봄버", secs: 10 } },
+            { t: t - 5, kind: "app_close", nick: "영희", detail: { secs: 95 } },
+            { t, kind: "game_end", nick: "영희", account: "ABCDEF123456", detail: { rank: 1, secs: 999 } },   // 온라인 기록은 게임 서버만
+            "이상한 값",
+        ] });
+        assert.equal(c.status, 200);
+        assert.equal(c.data.added, 6);
+        u = await call("GET", "/admin/api/activity/users?q=영희");
+        assert.equal(u.data.users.length, 1);
+        const yh = u.data.users[0];
+        assert.equal(yh.account, "");
+        assert.equal(yh.device, cdev);
+        assert.equal(yh.app_opens, 1);
+        assert.equal(yh.app_secs, 95);
+        assert.equal(yh.solo_games, 2);
+        assert.equal(yh.solo_finished, 1);
+        assert.equal(yh.games, 0);
+        assert.equal(yh.play_secs, 70);
+        const yd = await call("GET", "/admin/api/activity?user=d:" + cdev);
+        assert.deepEqual(yd.data.games.map((g) => [g.game, g.n, g.solo, g.wins, g.secs]).sort(), [["bomber", 0, 1, 0, 10], ["gym_lift", 0, 1, 1, 60]]);
+        // 기기마다 1분에 20번까지
+        let last = 0;
+        for (let i = 0; i < 25; i++) last = (await pub({ device: "d".repeat(32), events: [] })).status;
+        assert.equal(last, 429);
+        // 30일 지나면 지움
+        app.purgeOld(Date.now() + 31 * 864e5);
+        u = await call("GET", "/admin/api/activity/users");
+        assert.equal(u.data.users.length, 0);
+    } finally { srv.close(); }
+});

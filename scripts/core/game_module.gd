@@ -24,6 +24,7 @@ var game_script_path := ""      # PartyGame 을 상속한 게임 스크립트 �
 var thumbnail_path := ""        # 메뉴의 게임 카드 이미지 (16:9 권장, 없으면 색 카드)
 var accent := Color(0.2, 0.55, 0.95)   # 게임 카드 강조 색
 var arena_half := 0.0           # 평평한 경기장 반폭(m). 0 = 월드 기본값 (넓은 경기장이 필요한 게임만)
+var show_ground := true         # false = 하늘 위 게임(바다가 땅을 가림): 땅·풀·나무를 그리지 않음 (지형 높이·충돌은 그대로)
 
 
 ## 썸네일 텍스처 (없으면 null). 서버(헤드리스)에서도 안전
@@ -31,6 +32,11 @@ func thumbnail() -> Texture2D:
     if thumbnail_path == "" or not ResourceLoader.exists(thumbnail_path):
         return null
     return load(thumbnail_path)
+
+
+## 이 경기의 경기장 반폭 (경기 설정·인원에 따라 달라지는 게임은 덮어씀). cfg = 온라인 경기 설정 (오프라인은 빈 것)
+func arena_half_for(_cfg: Dictionary) -> float:
+    return arena_half
 
 
 func create_game() -> Node3D:
