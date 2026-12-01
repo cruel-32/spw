@@ -35,7 +35,8 @@ const SEND_HZ := 30.0
 const HISTORY_SEC := 1.0
 const COUNTDOWN := 8.0
 const ITEM_R := 1.4                    ## 이만큼 가까이 가면 주움
-const ITEM_RESPAWN := 15.0             ## 주운 자리에 새 아이템이 나오기까지
+const ITEM_RESPAWN_MIN := 8.0          ## 주운 뒤 새 아이템이 (아무 빈 자리에) 나오기까지 8~18초
+const ITEM_RESPAWN_MAX := 18.0
 const ITEM_FILL := 0.7                 ## 처음에 자리의 이만큼 채움
 const HP_ITEM := 45.0
 const ARMOR_ITEM := 50.0
@@ -89,7 +90,8 @@ var slow_until := {}                   ## slot -> 거품 끝
 var picked := {}                       ## slot -> 카운트다운에 무기를 고름 (움직여도 됨)
 var _bot_inv := {}                     ## (권한 쪽 봇) slot -> [{k, mag, res}], 고른 칸은 weapon[slot]
 var _bot_reload := {}                  ## (권한 쪽 봇) slot -> 재장전 끝
-var _spot_t: Array = []                ## (권한 쪽) 아이템 자리마다 다음에 나올 시각 (-1 = 지금 있음)
+var _spot_t: Array = []                ## (권한 쪽) 아이템 자리마다 -1 = 아이템 있음, 0 = 비어 있음
+var _regen: Array = []                 ## (권한 쪽) 새 아이템이 나올 시각들 (자리는 그때 무작위로)
 var _item_seq := 0
 var _items_root: Node3D
 
@@ -487,11 +489,9 @@ func _shot_sound(wk: String, mine: bool, pos: Vector3 = Vector3.ZERO) -> void:
 		"shotgun":
 			pitch = 0.8
 			db = -1.0
-		"gatling", "hose":
+		"gatling":
 			pitch = 1.25
 			db = -11.0
-		"bubble":
-			pitch = 1.5
 	if mine:
 		Sfx.play("water_shot", db, pitch * randf_range(0.95, 1.05))
 	elif human:
@@ -560,17 +560,17 @@ func _proj_node(wk: String) -> Node3D:
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			m.albedo_color.a = 0.85
 		_mats[key] = m
-	if wk == "balloon" or wk == "bubble":
+	if wk == "balloon":
 		var s := SphereMesh.new()
-		s.radius = 0.22 if wk == "balloon" else 0.17
-		s.height = 0.5 if wk == "balloon" else 0.34
+		s.radius = 0.22
+		s.height = 0.5
 		s.radial_segments = 10
 		s.rings = 6
 		mi.mesh = s
 	else:
 		var c := CapsuleMesh.new()
-		c.radius = 0.09 if wk == "sniper" else (0.11 if wk == "hose" else 0.075)
-		c.height = 1.8 if wk == "sniper" else (1.0 if wk == "hose" else 0.8)
+		c.radius = 0.09 if wk == "sniper" else 0.075
+		c.height = 1.8 if wk == "sniper" else 0.8
 		c.radial_segments = 6
 		c.rings = 1
 		mi.mesh = c
@@ -1010,12 +1010,14 @@ func bot_needs_ammo(f: Fighter) -> bool:
 
 # ================================================================ 아이템 (권한 쪽이 놓고 줍기 판정, 모두에게 알림)
 ## 종류: "g:총이름" · "hp" 물병 · "ammo" 탄약통 · "armor" 우비 · "speed" 운동화
+## 처음: 자리의 70% 에 무작위 아이템. 주운 아이템은 사라지고, 8~18초 뒤 아무 빈 자리(사람과 먼 곳)에 무작위로 새로
 func _items_init() -> void:
 	_spot_t.clear()
+	_regen.clear()
 	for i in arena.item_spots.size():
-		_spot_t.append(-1.0 if _rng.randf() < ITEM_FILL else _rng.randf_range(2.0, ITEM_RESPAWN))
+		_spot_t.append(0.0)
 	for i in arena.item_spots.size():
-		if float(_spot_t[i]) < 0.0:
+		if _rng.randf() < ITEM_FILL:
 			_item_spawn(i, false)
 
 
@@ -1045,6 +1047,27 @@ func _item_spawn(spot: int, notify: bool) -> void:
 		broadcast(["it_add", id, k, p])
 
 
+## 빈 아이템 자리 하나 (무작위, 10m 안에 사람이 없는 곳 우선)
+func _free_spot() -> int:
+	var free: Array = []
+	for i in _spot_t.size():
+		if float(_spot_t[i]) >= 0.0:
+			free.append(i)
+	if free.is_empty():
+		return -1
+	for tries in 12:
+		var i: int = free[_rng.randi_range(0, free.size() - 1)]
+		var p: Vector3 = arena.position + (arena.item_spots[i] as Vector3)
+		var ok := true
+		for f in fighters:
+			if not f.dead and f.global_position.distance_to(p) < 10.0:
+				ok = false
+				break
+		if ok:
+			return i
+	return free[_rng.randi_range(0, free.size() - 1)]
+
+
 func _items_list() -> Array:
 	var out := []
 	for id in items:
@@ -1054,10 +1077,14 @@ func _items_list() -> Array:
 
 ## 권한 쪽 매 프레임: 가까이 온 사람이 주움, 빈 자리는 시간이 되면 새로
 func _items_tick(now: float) -> void:
-	for i in _spot_t.size():
-		var t := float(_spot_t[i])
-		if t >= 0.0 and now >= t:
-			_item_spawn(i, true)
+	for k in range(_regen.size() - 1, -1, -1):
+		if now >= float(_regen[k]):
+			var spot := _free_spot()
+			if spot >= 0:
+				_item_spawn(spot, true)
+				_regen.remove_at(k)
+			else:
+				_regen[k] = now + 2.0
 	if items.is_empty():
 		return
 	for f in fighters:
@@ -1130,7 +1157,8 @@ func _take_item(f: Fighter, id: int) -> bool:
 					_bot_inv[f.slot] = bi
 			weapon[f.slot] = gk
 	items.erase(id)
-	_spot_t[int(it.spot)] = now + ITEM_RESPAWN
+	_spot_t[int(it.spot)] = 0.0
+	_regen.append(now + _rng.randf_range(ITEM_RESPAWN_MIN, ITEM_RESPAWN_MAX))
 	_emit(["it_take", id, f.slot, k, extra])
 	return true
 
@@ -1714,22 +1742,6 @@ func _gun_model(wk: String) -> Node3D:
 			var b := _gsph(root, 0.12, Vector3(0, 0.02, -0.44), _gmat(Color(1.0, 0.5, 0.65)))
 			b.scale = Vector3(1, 1, 0.8)
 			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.05), dark)
-		"hose":
-			_gcyl(root, 0.07, 0.45, Vector3(0, 0, -0.1), _gmat(Color(0.85, 0.2, 0.2)), true)
-			_gcyl(root, 0.045, 0.2, Vector3(0, 0, -0.42), _gmat(Color(0.85, 0.75, 0.3)), true)
-			_gcyl(root, 0.16, 0.12, Vector3(0, -0.05, 0.22), _gmat(Color(0.85, 0.2, 0.2)), true)
-			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.0), dark)
-		"burst":
-			_gbox(root, Vector3(0.12, 0.13, 0.48), Vector3(0, 0, -0.03), body)
-			for bx: float in [-0.035, 0.0, 0.035]:
-				_gcyl(root, 0.018, 0.22, Vector3(bx, 0.02, -0.36), dark, true)
-			_gcyl(root, 0.06, 0.2, Vector3(0, 0.12, 0.02), water, true)
-			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.12, 0.08), dark)
-		"bubble":
-			_gsph(root, 0.15, Vector3(0, 0.02, 0.02), body)
-			_gcyl(root, 0.06, 0.3, Vector3(0, 0.02, -0.25), dark, true)
-			_gcyl(root, 0.1, 0.04, Vector3(0, 0.02, -0.41), water, true)
-			_gbox(root, Vector3(0.07, 0.15, 0.08), Vector3(0, -0.14, 0.08), dark)
 		"gatling":
 			_gbox(root, Vector3(0.2, 0.18, 0.36), Vector3(0, 0, 0.02), body)
 			for i in 6:

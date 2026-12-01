@@ -75,6 +75,7 @@ func _ready() -> void:
 	_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_build_picker()
 	_build_board()
+	_build_slots()
 	if _touch:
 		_reload_btn = UI.plain_button("재장전")
 		_reload_btn.focus_mode = Control.FOCUS_NONE
@@ -111,7 +112,7 @@ func _build_picker() -> void:
 	_picker_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_picker_title)
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = WPN.LIST.size()
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
 	v.add_child(grid)
@@ -120,10 +121,14 @@ func _build_picker() -> void:
 		var w: Dictionary = WPN.W[k]
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(200, 118)
+		b.custom_minimum_size = Vector2(190, 200)
 		b.add_theme_font_size_override("font_size", 14)
 		b.text = "%d  %s\n%s\n%s" % [i + 1, String(w.name), String(w.kind), String(w.desc)]
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.icon = icon(k)                                    # 총 그림 (위) + 글 (아래)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.add_theme_constant_override("icon_max_width", 170)
 		var kk := k
 		b.pressed.connect(func(): game.choose_weapon(kk))
 		grid.add_child(b)
@@ -133,6 +138,73 @@ func _build_picker() -> void:
 	v.add_child(_picker_tip)
 	_picker.visible = false
 	add_child(_picker)
+
+
+## 총 그림 (tools/render_weapon_icons.gd 로 만든 것)
+static func icon(k: String) -> Texture2D:
+	var path := "res://games/water_battle/icons/%s.png" % k
+	return load(path) if ResourceLoader.exists(path) else null
+
+
+## 오른쪽 아래 1·2 칸: 가진 총 그림 + 번호 + 남은 탄, 든 칸은 노란 테두리
+var _slot_box: HBoxContainer
+var _slots: Array = []                 ## [[패널, 그림, 글]]
+
+
+func _build_slots() -> void:
+	_slot_box = UI.hbox(8)
+	_slot_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_slot_box)
+	for i in WPN.MAX_GUNS:
+		var pc := PanelContainer.new()
+		pc.mouse_filter = Control.MOUSE_FILTER_STOP if _touch else Control.MOUSE_FILTER_IGNORE
+		var v := UI.vbox(0)
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pc.add_child(v)
+		var tr := TextureRect.new()
+		tr.custom_minimum_size = Vector2(120, 60)
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(tr)
+		var l := UI.label("", 14, UI.CREAM)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(l)
+		var idx := i
+		if _touch:
+			pc.add_to_group("touch_block")
+			pc.gui_input.connect(func(e: InputEvent):
+				if (e is InputEventScreenTouch and e.pressed) or (e is InputEventMouseButton and e.pressed):
+					game.select_gun(idx))
+		_slot_box.add_child(pc)
+		_slots.append([pc, tr, l])
+
+
+func _update_slots(scr: Vector2, top: float, show: bool) -> void:
+	_slot_box.visible = show
+	if not show:
+		return
+	var fist: bool = game.my_weapon() == WPN.FIST
+	for i in _slots.size():
+		var pc: PanelContainer = _slots[i][0]
+		var tr: TextureRect = _slots[i][1]
+		var l: Label = _slots[i][2]
+		var on: bool = i == game.cur and not fist and i < game.inv.size()
+		pc.add_theme_stylebox_override("panel", UI.box(Color(0.1, 0.13, 0.22, 0.72), 10, 6,
+				UI.YELLOW if on else Color(1, 1, 1, 0.25), 3 if on else 1, 0))
+		if i < game.inv.size():
+			var g: Dictionary = game.inv[i]
+			var mag: int = int(game.ammo) if i == game.cur else int(g.mag)
+			var tot: int = mag + int(g.res)
+			tr.texture = icon(String(g.k))
+			tr.modulate = Color.WHITE if tot > 0 else Color(1, 1, 1, 0.35)
+			l.text = "%d  %s" % [i + 1, ("%d발" % tot) if tot > 0 else "빔"]
+		else:
+			tr.texture = null
+			l.text = "%d  빈 칸" % (i + 1)
+	_slot_box.reset_size()
+	_slot_box.position = Vector2(scr.x - _slot_box.size.x - 28, top - _slot_box.size.y)
 
 
 func _build_board() -> void:
@@ -150,7 +222,7 @@ func _build_board() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).physical_keycode
-		if game.picker_open and k >= KEY_1 and k <= KEY_8:
+		if game.picker_open and k >= KEY_1 and k < KEY_1 + WPN.LIST.size():
 			game.choose_weapon(WPN.LIST[k - KEY_1])
 		elif k == KEY_1 or k == KEY_2:
 			game.select_gun(k - KEY_1)               # 1·2 = 가진 총 바꾸기
@@ -239,28 +311,23 @@ func _process(delta: float) -> void:
 			res = int(game.inv[game.cur].res)
 		_wpn_label.text = "%s%s  ·  %s" % [("%d " % (game.cur + 1)) if game.inv.size() > 1 and not _touch else "", String(w.name), String(w.kind)]
 		_ammo_label.text = ("재장전…" if game.reload_t > 0.0 else "%d / %d" % [int(game.ammo), res])
-		var alt := ""
-		for i in game.inv.size():
-			if i == game.cur:
-				continue
-			var g: Dictionary = game.inv[i]
-			var tot := int(g.mag) + int(g.res)
-			alt = "%s: %s %s" % [("%d" % (i + 1)) if not _touch else "바꾸기", String(WPN.get_w(String(g.k)).name), ("%d발" % tot) if tot > 0 else "빔"]
-		_alt_label.text = alt
+		_alt_label.text = "1·2 키로 바꾸기" if game.inv.size() > 1 and not _touch else ""
 	for l: Label in [_wpn_label, _ammo_label, _alt_label]:
 		l.reset_size()
 		l.visible = me != null
 	_ammo_label.position = Vector2(scr.x - _ammo_label.size.x - 28, ay)
 	_wpn_label.position = Vector2(scr.x - _wpn_label.size.x - 28, ay - 26)
 	_alt_label.position = Vector2(scr.x - _alt_label.size.x - 28, ay + _ammo_label.size.y + 2)
+	_update_slots(scr, ay - 34.0, me != null and alive and not game.picker_open)
+	var btn_y: float = (_slot_box.position.y if _slot_box.visible else ay - 30.0) - 62.0
 	if _reload_btn:
 		_reload_btn.visible = alive and not fist
 		_reload_btn.reset_size()
-		_reload_btn.position = Vector2(scr.x - _reload_btn.size.x - 28, ay - 70)
+		_reload_btn.position = Vector2(scr.x - _reload_btn.size.x - 28, btn_y)
 	if _swap_btn:
 		_swap_btn.visible = alive and game.inv.size() >= 2
 		_swap_btn.reset_size()
-		_swap_btn.position = Vector2(scr.x - _swap_btn.size.x - 28 - (_reload_btn.size.x + 10.0 if _reload_btn else 0.0), ay - 70)
+		_swap_btn.position = Vector2(scr.x - _swap_btn.size.x - 28 - (_reload_btn.size.x + 10.0 if _reload_btn else 0.0), btn_y)
 	_pick_btn.visible = me != null and game.state == game.State.PLAYING
 	_pick_btn.text = "닫기" if game._picker_hold else "다시 나올 때 무기"
 	_pick_btn.reset_size()
@@ -298,7 +365,7 @@ func _process(delta: float) -> void:
 	if show_pick:
 		var cd: bool = game.state == game.State.COUNTDOWN
 		_picker_title.text = "무기를 고르세요" if cd else "다시 나올 때 무기"
-		_picker_tip.text = "숫자 1~8 · 고르면 바로 움직일 수 있어요 (쏘기는 시작 뒤)" if cd else "숫자 1~8 · 다음에 다시 나올 때 그 무기로 · 경기장의 총·물병·탄약통도 주워요"
+		_picker_tip.text = "숫자 1~5 · 고르면 바로 움직일 수 있어요 (쏘기는 시작 뒤)" if cd else "숫자 1~5 · 다음에 다시 나올 때 그 무기로 · 경기장의 총·물병·탄약통도 주워요"
 		var nx := String(game.next_weapon.get(me.slot, "")) if me else ""
 		for k in _cards:
 			var b: Button = _cards[k]

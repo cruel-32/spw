@@ -4,10 +4,10 @@ extends RefCounted
 ##   speed·grav: 물방울 속도·중력 · range: 날아가는 거리 · hip/aim: 퍼짐(도) · mag: 탄창 · res: 여분 탄(탄창 밖)
 ##   reload: 재장전 초 · splash: 터지면 반경 피해 (물풍선) · move: 들고 있을 때 이동 배율 · fov: 조준 시야각
 ##   spin: 쏘기 전 돌리는 시간 · knock: 맞으면 밀려나는 세기 · slow: 맞으면 느려지는 초 (거품)
-## 처음·다시 나올 때 여덟 가지 모두 고를 수 있고, 경기장에도 모든 총이 아이템으로 떨어짐
+## 처음·다시 나올 때 다섯 가지 모두 고를 수 있고, 경기장에도 모든 총이 아이템으로 떨어짐
 ## 탄(탄창+여분)을 다 쓰면 그 총은 빈 총 — 가진 총이 모두 비면 맨손 밀치기 (총이나 탄약통을 주울 때까지)
 
-const LIST := ["rifle", "shotgun", "sniper", "balloon", "gatling", "hose", "burst", "bubble"]
+const LIST := ["rifle", "shotgun", "sniper", "balloon", "gatling"]
 const FIST := ""                        ## 맨손 (탄이 다 떨어짐)
 const MAX_GUNS := 2                     ## 동시에 들 수 있는 총
 
@@ -32,18 +32,6 @@ const W := {
 		"auto": true, "rate": 16.0, "dmg": 7, "pellets": 1, "speed": 60.0, "grav": 2.5, "range": 40.0,
 		"hip": 5.0, "aim": 3.0, "mag": 90, "res": 180, "reload": 3.0, "splash": 0.0, "move": 0.78, "fov": 56.0, "spin": 0.4,
 		"knock": 0.0, "slow": 0.0, "color": Color(0.55, 0.85, 1.0)},
-	"hose": {"name": "소방 호스", "kind": "물줄기", "desc": "가까이서 쉬지 않고 뿜어 밀어냄",
-		"auto": true, "rate": 20.0, "dmg": 5, "pellets": 1, "speed": 34.0, "grav": 6.0, "range": 15.0,
-		"hip": 3.5, "aim": 2.2, "mag": 160, "res": 160, "reload": 2.6, "splash": 0.0, "move": 0.9, "fov": 62.0, "spin": 0.0,
-		"knock": 1.1, "slow": 0.0, "color": Color(0.85, 0.95, 1.0)},
-	"burst": {"name": "삼단 물총", "kind": "세 발 연속", "desc": "한 번에 세 줄기 · 가운데 거리 강자",
-		"auto": false, "rate": 2.4, "dmg": 15, "pellets": 3, "speed": 85.0, "grav": 1.5, "range": 60.0,
-		"hip": 2.4, "aim": 0.9, "mag": 8, "res": 16, "reload": 1.8, "splash": 0.0, "move": 1.0, "fov": 48.0, "spin": 0.0,
-		"knock": 0.0, "slow": 0.0, "color": Color(0.4, 0.95, 0.55)},
-	"bubble": {"name": "거품 대포", "kind": "끈적 거품", "desc": "맞으면 2초 동안 느려짐",
-		"auto": false, "rate": 3.0, "dmg": 18, "pellets": 1, "speed": 32.0, "grav": 1.2, "range": 38.0,
-		"hip": 2.2, "aim": 1.0, "mag": 10, "res": 20, "reload": 2.0, "splash": 0.0, "move": 1.0, "fov": 54.0, "spin": 0.0,
-		"knock": 0.0, "slow": 2.0, "color": Color(0.85, 0.55, 1.0)},
 }
 
 

@@ -5,7 +5,7 @@ extends "res://scripts/core/game_module.gd"
 func _init() -> void:
 	id = "water_battle"
 	display_name = "물틀그라운드"
-	description = "물총 여덟 가지 중 하나를 골라 도시에서 물총 싸움! 건물에 들어가 숨고 옥상에서 저격하고, 떨어진 총·물병·탄약을 줍고, 발사대·트램펄린·가속 트랙·맨홀로 날아다녀요. 탄이 떨어지면 맨손 밀치기! 흠뻑 젖혀 쓰러뜨린 수가 많을수록 1등 — 이겼닭! 오늘 저녁은 물닭이다"
+	description = "물총 다섯 가지 중 하나를 골라 도시에서 물총 싸움! 건물에 들어가 숨고 옥상에서 저격하고, 떨어진 총·물병·탄약을 줍고, 발사대·트램펄린·가속 트랙·맨홀로 날아다녀요. 탄이 떨어지면 맨손 밀치기! 흠뻑 젖혀 쓰러뜨린 수가 많을수록 1등 — 이겼닭! 오늘 저녁은 물닭이다"
 	min_players = 2
 	max_players = 12
 	supports_bots = true
