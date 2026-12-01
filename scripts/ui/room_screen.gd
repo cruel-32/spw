@@ -299,7 +299,7 @@ func _my_entry(r: Dictionary) -> Dictionary:
 
 # ---------------------------------------------------------------- 경기 설정
 ## 경기: 라운드 1~5 칸 고정 (2열 × 3줄, R1 R2 / R3 R4 / R5). 쓰는 라운드는 [R1][게임 ▼], 안 쓰는 줄은 '+ 라운드 추가'(방장, 바로 다음 줄만)·흐린 칸
-##   줄을 누르면 그 라운드 게임의 썸네일·소개를 오른쪽에. 마지막 라운드 줄 끝 × = 빼기
+##   줄을 누르면 그 라운드 게임의 썸네일·소개를 오른쪽에. 라운드 줄 끝 × = 그 라운드 빼기 (뒤 라운드가 앞으로 당겨짐)
 ## 참가자 제목 옆: [팀 수 ▼] [최대 n명] [봇 채우기]  (방장이 아니면 작은 배지)
 func _build_settings(r: Dictionary, editable: bool) -> void:
     var rg: Array = r.get("round_games", [String(r.get("game", ""))])
@@ -496,12 +496,12 @@ func _acc_open(i: int, rg: Array, editable: bool) -> Control:
         dice.disabled = choice == Series.RANDOM
         dice.pressed.connect(func(): Net.update_settings({"round_game": [i, Series.RANDOM]}))
         head.add_child(dice)
-        if i == rg.size() - 1 and rg.size() > Series.MIN_ROUNDS:
-            var x := _tiny_button("×", "%d라운드 빼기" % (i + 1))
+        if rg.size() > Series.MIN_ROUNDS:       # 어느 라운드든 빼기 → 뒤 라운드가 앞으로 당겨짐
+            var x := _tiny_button("×", "%d라운드 빼기 (뒤 라운드가 앞으로)" % (i + 1))
             x.custom_minimum_size = Vector2(26, 24)
             x.pressed.connect(func():
-                _focus_round = maxi(i - 1, 0)
-                Net.update_settings({"rounds": rg.size() - 1}))
+                _focus_round = mini(i, rg.size() - 2)
+                Net.update_settings({"remove_round": i}))
             head.add_child(x)
     else:
         var l := UI.heading(Series.choice_name(choice), 16)

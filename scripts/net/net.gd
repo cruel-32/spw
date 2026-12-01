@@ -847,6 +847,13 @@ func c_update_settings(settings: Dictionary) -> void:
             r.rounds = n
             games_changed = true
             _room_system_chat(rid, "라운드 수가 %d(으)로 바뀌었습니다" % n)
+    if settings.has("remove_round"):    # 라운드 하나 빼기 → 뒤 라운드가 앞으로 당겨짐
+        var i := int(settings.remove_round)
+        if i >= 0 and i < r.rounds and r.rounds > Series.MIN_ROUNDS:
+            (r.round_games as Array).remove_at(i)
+            r.rounds -= 1
+            games_changed = true
+            _room_system_chat(rid, "%d라운드를 뺐습니다 (뒤 라운드가 앞으로 · 모두 %d라운드)" % [i + 1, r.rounds])
     if settings.has("round_game") and settings.round_game is Array and settings.round_game.size() == 2:
         var i := int(settings.round_game[0])
         var g := String(settings.round_game[1])

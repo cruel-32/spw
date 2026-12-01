@@ -334,17 +334,8 @@ func _draw_squat(lg, scr: Vector2) -> void:
 			if String(e[1]) == "pass" and int(e[0]) == s and float(lg.t) - float(e[2]) < 0.5:
 				_ov.draw_string(_font, Vector2(cx - 80, cy + 10), "잘 참았어!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0.5, 1.0, 0.6))
 		_ov.draw_string(_font, Vector2(cx - 80, cy - 110), ["왼쪽 (A·←)", "오른쪽 (D·→)"][s], HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color(1, 1, 1, 0.9))
-	# 진행 막대 하나 (위 가운데, 가로 — 인형을 가리지 않게): '올려!' 를 누르거나 '참아!' 를 참고 넘기면 한 칸씩
-	var bw := 420.0
-	var by := 112.0                         # 위 제목·시간 막대 밑 (아래 가운데는 바 기울기 표시)
-	var bx := (scr.x - bw) * 0.5
-	_ov.draw_rect(Rect2(bx, by, bw, 26), Color(0, 0, 0, 0.55))
-	var pk := float(lg.sq_total)
-	_ov.draw_rect(Rect2(bx, by, bw * pk, 26), Color(1.0, 0.8, 0.3))
-	for k in range(1, int(lg.sq_need)):
-		var xx := bx + bw * float(k) / float(lg.sq_need)
-		_ov.draw_line(Vector2(xx, by), Vector2(xx, by + 26), Color(0, 0, 0, 0.35), 2.0)
-	_ov.draw_string(_font, Vector2(scr.x * 0.5 - 150, by - 8), "들어 올리기 %d / %d" % [roundi(pk * float(lg.sq_need)), int(lg.sq_need)], HORIZONTAL_ALIGNMENT_CENTER, 300, 22, Color(1, 1, 1))
+	# 진행 막대 하나 (위 가운데): '올려!' 를 누르거나 '참아!' 를 참고 넘기면 한 칸씩
+	_draw_total_bar(scr, float(lg.sq_total), int(lg.sq_need))
 
 
 ## 벤치프레스: 원형 게이지 둘 (색칠된 영역: 바깥 노랑·안 주황·가운데 빨강), 바늘, 지금 누를 쪽 강조
@@ -353,26 +344,22 @@ func _draw_bench(lg, scr: Vector2) -> void:
 		var c := Vector2(_side_x(scr, s), scr.y * 0.45)
 		var r := 95.0
 		var active: bool = lg.bp_active == s and lg.bp_hold <= 0.0
-		var full: bool = float(lg.bp_prog[s]) >= 1.0
 		var judging: bool = lg.bp_active == s and lg.bp_hold > 0.0       # 방금 누른 쪽 (판정 보여 주는 중)
-		# 지금 누를 쪽만 또렷하게. 차례가 아닌 쪽·다 든 쪽은 흐리게 + 바늘 멈춤 (헷갈리지 않게)
+		# 지금 누를 쪽만 또렷하게. 차례가 아닌 쪽은 흐리게 + 바늘 멈춤 (헷갈리지 않게)
 		var a: float = 1.0 if active or judging else 0.22
 		_ov.draw_circle(c, r + 14, Color(0, 0, 0, 0.45 if active else 0.6))
 		_ov.draw_arc(c, r, 0, TAU, 64, Color(1, 1, 1, 0.25 * a), 18.0)
-		if not full:
-			var zc := deg_to_rad(float(lg.bp_zone[s]) - 90.0)
-			var w := deg_to_rad(float(lg.bp_ok_w))
-			_ov.draw_arc(c, r, zc - w, zc + w, 32, Color(1.0, 0.85, 0.25, a), 18.0)
-			_ov.draw_arc(c, r, zc - w * 0.55, zc + w * 0.55, 24, Color(1.0, 0.55, 0.2, a), 18.0)
-			_ov.draw_arc(c, r, zc - w * 0.2, zc + w * 0.2, 12, Color(1.0, 0.2, 0.25, a), 18.0)
-			var na := deg_to_rad(float(lg.bp_ang[s]) - 90.0)
-			var tip := c + Vector2(cos(na), sin(na)) * (r + 10)
-			_ov.draw_line(c, tip, Color(0, 0, 0, 0.7 * a), 8.0)
-			_ov.draw_line(c, tip, Color(1, 1, 1, a), 4.0)
-			_ov.draw_circle(c, 9, Color(1, 1, 1, maxf(a, 0.4)))
-		if full:
-			_ov.draw_string(_font, c + Vector2(-80, 14), "완료 ✓", HORIZONTAL_ALIGNMENT_CENTER, 160, 36, Color(0.55, 1.0, 0.6))
-		elif not active and not judging:
+		var zc := deg_to_rad(float(lg.bp_zone[s]) - 90.0)
+		var w := deg_to_rad(float(lg.bp_ok_w))
+		_ov.draw_arc(c, r, zc - w, zc + w, 32, Color(1.0, 0.85, 0.25, a), 18.0)
+		_ov.draw_arc(c, r, zc - w * 0.55, zc + w * 0.55, 24, Color(1.0, 0.55, 0.2, a), 18.0)
+		_ov.draw_arc(c, r, zc - w * 0.2, zc + w * 0.2, 12, Color(1.0, 0.2, 0.25, a), 18.0)
+		var na := deg_to_rad(float(lg.bp_ang[s]) - 90.0)
+		var tip := c + Vector2(cos(na), sin(na)) * (r + 10)
+		_ov.draw_line(c, tip, Color(0, 0, 0, 0.7 * a), 8.0)
+		_ov.draw_line(c, tip, Color(1, 1, 1, a), 4.0)
+		_ov.draw_circle(c, 9, Color(1, 1, 1, maxf(a, 0.4)))
+		if not active and not judging:
 			_ov.draw_string(_font, c + Vector2(-80, r + 56), "기다려", HORIZONTAL_ALIGNMENT_CENTER, 160, 26, Color(1, 1, 1, 0.5))
 		if active:
 			_ov.draw_arc(c, r + 22, 0, TAU, 64, Color(0.4, 0.9, 1.0, 0.6 + 0.3 * sin(float(lg.t) * 10.0)), 5.0)
@@ -382,11 +369,22 @@ func _draw_bench(lg, scr: Vector2) -> void:
 			var names := {"perfect": "완벽!", "good": "좋아!", "ok": "통과", "miss": "놓침!"}
 			var cols := {"perfect": Color(1.0, 0.4, 0.4), "good": Color(1.0, 0.7, 0.3), "ok": Color(1.0, 0.9, 0.4), "miss": Color(0.7, 0.8, 1.0)}
 			_ov.draw_string(_font, c + Vector2(-80, 12), String(names[last]), HORIZONTAL_ALIGNMENT_CENTER, 160, 30, cols[last])
-		# 진행 (아래 막대)
-		var pk := float(lg.bp_prog[s])
-		_ov.draw_rect(Rect2(c.x - 90, c.y - r - 46, 180, 14), Color(0, 0, 0, 0.45))
-		_ov.draw_rect(Rect2(c.x - 90, c.y - r - 46, 180 * pk, 14), Color(1.0, 0.8, 0.3))
-		_ov.draw_string(_font, c + Vector2(-80, -r - 54), ["왼쪽 (A·←)", "오른쪽 (D·→)"][s], HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color(1, 1, 1, 0.9))
+		_ov.draw_string(_font, c + Vector2(-80, -r - 30), ["왼쪽 (A·←)", "오른쪽 (D·→)"][s], HORIZONTAL_ALIGNMENT_CENTER, 160, 18, Color(1, 1, 1, 0.9 if active else 0.45))
+	_draw_total_bar(scr, float(lg.bp_total), 0)
+
+
+## 위 가운데 진행 막대 하나 (스쿼트·벤치: 양쪽 합산). steps > 0 이면 칸 나눔·"n / steps"
+func _draw_total_bar(scr: Vector2, pk: float, steps: int) -> void:
+	var bw := 420.0
+	var by := 112.0                         # 위 제목·시간 막대 밑 (아래 가운데는 바 기울기 표시)
+	var bx := (scr.x - bw) * 0.5
+	_ov.draw_rect(Rect2(bx, by, bw, 26), Color(0, 0, 0, 0.55))
+	_ov.draw_rect(Rect2(bx, by, bw * clampf(pk, 0.0, 1.0), 26), Color(1.0, 0.8, 0.3))
+	for k in range(1, steps):
+		var xx := bx + bw * float(k) / float(steps)
+		_ov.draw_line(Vector2(xx, by), Vector2(xx, by + 26), Color(0, 0, 0, 0.35), 2.0)
+	var txt := ("들어 올리기 %d / %d" % [roundi(pk * float(steps)), steps]) if steps > 0 else ("들어 올리기 %d%%" % roundi(pk * 100.0))
+	_ov.draw_string(_font, Vector2(scr.x * 0.5 - 150, by - 8), txt, HORIZONTAL_ALIGNMENT_CENTER, 300, 22, Color(1, 1, 1))
 
 
 ## 데드리프트: 가운데 큰 게이지(목표선) + 양손 연타 막대

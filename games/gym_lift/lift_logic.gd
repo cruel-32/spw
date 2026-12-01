@@ -29,8 +29,10 @@ var sq_imp := [0.0, 0.0]                   ## 잘못 눌러서 내려간 양 (�
 var sq_card: Array = [{}, {}]              ## side -> {type: "go"|"no", t0, life} (빈 것 = 표식 없음)
 var _sq_next := 0.8
 
-# ---- 벤치프레스: 양쪽 원형 게이지
-var bp_prog := [0.0, 0.0]
+# ---- 벤치프레스: 양쪽 원형 게이지 (왼쪽·오른쪽 번갈아), 진행은 양쪽 합산 하나
+var bp_total := 0.0
+var bp_prog := [0.0, 0.0]                  ## 보기용 (둘 다 bp_total)
+var bp_imp := [0.0, 0.0]                   ## 놓친 쪽이 잠깐 내려감 (기울기 보기용, 서서히 회복 — 실패 조건 아님)
 var bp_ang := [0.0, 180.0]                 ## 바늘 각도 (도, 0 = 위, 시계 방향)
 var bp_zone := [0.0, 0.0]                  ## 칠해진 영역 가운데 각도
 var bp_active := 0                         ## 지금 누를 쪽
@@ -57,9 +59,9 @@ func setup(k: int, difficulty: float, seed_v: int) -> void:
 	bp_ok_w = lerpf(40.0, 10.0, d)
 	bp_ang = [rng.randf() * 360.0, rng.randf() * 360.0]
 	bp_zone = [_new_zone(bp_ang[0]), _new_zone(bp_ang[1])]
-	# 필요한 연타 속도(번갈아, 초당): 기본 무게 약 7.5번 · +75 약 12번 · +150 약 20번
-	dl_fill = lerpf(0.03, 0.0165, d)
-	dl_decay = lerpf(0.10, 0.20, d)
+	# 필요한 연타 속도(번갈아, 초당): 기본 무게 약 7번 · +75 약 11번 · +150 약 18번
+	dl_fill = lerpf(0.032, 0.0175, d)
+	dl_decay = lerpf(0.09, 0.18, d)
 
 
 func duration() -> float:
@@ -202,9 +204,9 @@ func _bp_step(dt: float) -> void:
 	# 바늘은 지금 누를 쪽만 돈다 (다른 쪽은 멈춤 — 누를 차례가 아닌 게 한눈에)
 	if bp_hold <= 0.0:
 		bp_ang[bp_active] = fposmod(float(bp_ang[bp_active]) + bp_speed * dt, 360.0)
-	if absf(bp_tilt_raw()) > 0.6:
-		_finish(false, "바가 한쪽으로 기울었어요")
-	elif float(bp_prog[0]) >= 1.0 and float(bp_prog[1]) >= 1.0:
+	for s in 2:
+		bp_imp[s] = maxf(float(bp_imp[s]) - dt * 0.5, 0.0)
+	if bp_total >= 1.0 - 0.0001:
 		_finish(true)
 
 
@@ -228,26 +230,25 @@ func _bp_press(s: int) -> void:
 		return
 	var j := bp_judge(bp_off(s))
 	bp_last[s] = j
+	# 합산 (예전 쪽마다 0.3·0.2·0.11 의 절반 — 전체 양은 같음)
 	match j:
 		"perfect":
-			bp_prog[s] = minf(float(bp_prog[s]) + 0.3, 1.0)
+			bp_total += 0.15
 		"good":
-			bp_prog[s] = minf(float(bp_prog[s]) + 0.2, 1.0)
+			bp_total += 0.1
 		"ok":
-			bp_prog[s] = minf(float(bp_prog[s]) + 0.11, 1.0)
+			bp_total += 0.055
 		_:
-			bp_prog[s] = maxf(float(bp_prog[s]) - (0.08 + 0.05 * d), 0.0)
+			bp_total -= 0.04 + 0.08 * d               # 놓치면 내려감 (무거울수록 많이)
+			bp_imp[s] = float(bp_imp[s]) + 0.5
+	bp_total = clampf(bp_total, 0.0, 1.0)
+	bp_prog = [bp_total, bp_total]
 	_ev(s, j)
 	bp_hold = 0.35
-	# 이미 다 든 쪽은 건너뜀
-	if float(bp_prog[1 - s]) >= 1.0 and float(bp_prog[s]) < 1.0:
-		bp_hold = 0.0
-		bp_zone[s] = _new_zone(float(bp_ang[s]))
-		bp_last[s] = ""
 
 
 func bp_tilt_raw() -> float:
-	return float(bp_prog[1]) - float(bp_prog[0])
+	return clampf(float(bp_imp[0]) - float(bp_imp[1]), -0.6, 0.6)
 
 
 # ================================================================ 데드리프트
