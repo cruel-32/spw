@@ -1,0 +1,15 @@
+extends "res://scripts/core/game_module.gd"
+## 헬창 3대 측정 모듈 정보
+
+
+func _init() -> void:
+	id = "gym_lift"
+	display_name = "헬창 3대 측정"
+	description = "스쿼트 → 벤치프레스 → 데드리프트! 무게를 정하고(+5kg 마다 어려워짐, 최대 +100) 미니게임으로 1RM 도전. 성공한 무게를 더한 3대 합계가 가장 무거운 사람이 1등"
+	min_players = 2
+	max_players = 8
+	supports_bots = true
+	supports_teams = true
+	game_script_path = "res://games/gym_lift/gym_game.gd"
+	thumbnail_path = "res://games/gym_lift/thumbnail.png"
+	accent = Color(0.85, 0.3, 0.25)

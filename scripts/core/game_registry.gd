@@ -9,6 +9,7 @@ const MODULES := [
     preload("res://games/obstacle_race/module.gd"),
     preload("res://games/mini_golf/module.gd"),
     preload("res://games/water_battle/module.gd"),
+    preload("res://games/gym_lift/module.gd"),
 ]
 
 ## 깜깜 저택: 개발 잠시 중단 (0.41.0) — 꺼 두면 로비 탭·방 만들기·타이틀 연습·서버 방 만들기에서 모두 빠지고,

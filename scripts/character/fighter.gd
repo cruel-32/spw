@@ -116,6 +116,11 @@ var air_carry := Vector3.ZERO           ## 발사대 등으로 날아갈 때 땅
 var _air_carry_t := 0.0
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
+var lift_mode := 0                     ## 헬창 3대 측정: 1 스쿼트 · 2 벤치프레스(누움) · 3 데드리프트 (0 = 아님)
+var lift_p := 0.0                      ## 들어 올린 정도 0(바닥·가슴) ~ 1(다 듦)
+var lift_tilt := 0.0                   ## 바 기울기 -1~1 (+ = 오른쪽이 높음) — 몸이 따라 기울고 버팀
+var lift_strain := 0.0                 ## 힘쓰는 정도 0~1 (부르르 떨림)
+var worry_pose := 0.0                  ## 걱정: 두 손으로 머리를 감쌈 (헬창 3대 측정 보조)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
@@ -1937,6 +1942,7 @@ func _animate(delta: float) -> void:
     var breathe := sin(_t * 2.2) * 0.012 * (1.0 - clampf(_anim_amp * 3.0, 0.0, 1.0))
 
     var vz := 0.0
+    var leg_add := 0.0                 # 두 다리를 함께 앞(+)/뒤(-)로 (앉기·눕기)
     if downed:
         # 기절: 배를 깔고 엎드려 (몸 가운데가 제자리), 고개는 들어 앞을 보고, 팔을 번갈아 앞으로 뻗어 끌고 다리는 버둥
         var amt := clampf(hspeed / 1.2, 0.0, 1.0)
@@ -1987,6 +1993,64 @@ func _animate(delta: float) -> void:
         bend = -0.05
         lean = 0.0
         k = maxf(k, clampf(delta * 18.0, 0.0, 1.0))
+    elif lift_mode > 0:
+        # 헬창 3대 측정: 바를 든 자세. 들어 올린 정도(lift_p)에 따라 앉았다 일어서기 · 팔 펴기 · 허리 펴기
+        var q := 1.0 - clampf(lift_p, 0.0, 1.0)
+        var shake_amt := lift_strain * (0.5 + 0.5 * q)
+        jitter = sin(_t * 47.0) * 0.022 * shake_amt
+        wobble = lift_tilt * 0.12 + sin(_t * 31.0) * 0.02 * shake_amt
+        twist = 0.0
+        match lift_mode:
+            1:
+                # 스쿼트: 바를 어깨 뒤에 메고 엉덩이를 내림 (q = 앉은 깊이)
+                crouch = -0.42 * q
+                leg_add = 1.25 * q
+                bend = -0.38 * q
+                lean = 0.06 * q
+                la = 2.85
+                ra = 2.85
+                el = 2.2
+                er = 2.2
+                arm_spread = 0.55
+                head_x = -0.15
+            2:
+                # 벤치프레스: 벤치에 등을 대고 누워 두 팔로 바를 위로 밂 (팔꿈치를 굽혔다 폄)
+                lean = 1.5
+                crouch = 0.47
+                vz = -0.62
+                bend = 0.0
+                leg_add = -1.15
+                la = 1.57
+                ra = 1.57
+                el = 1.7 * q
+                er = 1.7 * q
+                arm_spread = -0.12
+                head_x = 0.0
+            _:
+                # 데드리프트: 허리를 숙여 바닥의 바를 잡고 일어섬 (팔은 늘어뜨려 바를 쥠)
+                bend = -1.05 * q
+                crouch = -0.22 * q
+                leg_add = 0.45 * q
+                lean = 0.05 * q
+                la = 1.05 * q + 0.05
+                ra = la
+                el = 0.0
+                er = 0.0
+                arm_spread = -0.12
+                head_x = 0.45 * q
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
+    elif worry_pose > 0.0:
+        # 걱정: 두 손으로 머리를 감싸고 발을 동동
+        la = 2.75
+        ra = 2.75
+        el = 2.3
+        er = 2.3
+        arm_spread = 0.7
+        head_x = 0.2
+        bend = -0.12
+        wobble = sin(_t * 9.0) * 0.06
+        crouch = absf(sin(_t * 9.0)) * 0.04
+        k = maxf(k, clampf(delta * 14.0, 0.0, 1.0))
     elif drum_mode:
         el = 0.35
         er = 0.35
@@ -2089,8 +2153,8 @@ func _animate(delta: float) -> void:
         ra += 0.35 * fk
         jitter += sin(_t * 70.0) * 0.035 * fk
         k = 1.0
-    left_leg.rotation.x = s + _air_blend * 0.5
-    right_leg.rotation.x = -s - _air_blend * 0.2
+    left_leg.rotation.x = s + _air_blend * 0.5 + leg_add
+    right_leg.rotation.x = -s - _air_blend * 0.2 + leg_add
     left_arm.rotation.x = lerpf(left_arm.rotation.x, la, k)
     right_arm.rotation.x = lerpf(right_arm.rotation.x, ra, k)
     left_arm.rotation.z = lerpf(left_arm.rotation.z, -arm_spread, k)
@@ -2113,7 +2177,7 @@ func _animate(delta: float) -> void:
 ## 움직임 연출: 착지하면 위아래로 눌렸다 펴지고, 뛰어오르면 살짝 늘어나고, 달리며 방향을 틀면 안쪽으로 기울고, 먼지가 인다
 ## 모두 visual(겉모습)만 바꾼다 — 위치·속도·충돌·조작은 그대로
 func _animate_motion(delta: float, grounded: bool, hspeed: float) -> void:
-    var still := golf_mode or drum_mode
+    var still := golf_mode or drum_mode or lift_mode > 0
     if not grounded:
         _fall_v = minf(_fall_v, velocity.y)
         if _was_grounded and velocity.y > 2.0 and not still:
