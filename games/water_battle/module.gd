@@ -1,11 +1,11 @@
 extends "res://scripts/core/game_module.gd"
-## 물총 대작전 모듈 정보
+## 물틀그라운드 (배틀그라운드 패러디 물총 싸움) 모듈 정보 — 폴더·id 는 예전 이름 water_battle 그대로
 
 
 func _init() -> void:
 	id = "water_battle"
-	display_name = "물총 대작전"
-	description = "무기를 하나 골라 물총 싸움! 큰 도시에서 엄폐물 뒤에 숨고 건물 옥상에서 저격하고, 떨어진 총·물병·탄약을 주워요. 탄이 다 떨어지면 맨손 밀치기! 흠뻑 젖혀 쓰러뜨린 수가 많을수록 1등"
+	display_name = "물틀그라운드"
+	description = "물총 여덟 가지 중 하나를 골라 도시에서 물총 싸움! 건물에 들어가 숨고 옥상에서 저격하고, 떨어진 총·물병·탄약을 줍고, 발사대·트램펄린·가속 트랙·맨홀로 날아다녀요. 탄이 떨어지면 맨손 밀치기! 흠뻑 젖혀 쓰러뜨린 수가 많을수록 1등 — 이겼닭! 오늘 저녁은 물닭이다"
 	min_players = 2
 	max_players = 12
 	supports_bots = true

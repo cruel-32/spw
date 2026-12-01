@@ -1,15 +1,13 @@
 extends RefCounted
-## 물총 대작전 무기. 모두 물 — 맞으면 젖음(체력 감소), 0 이 되면 흠뻑 젖어 쓰러짐
+## 물틀그라운드 무기. 모두 물 — 맞으면 젖음(체력 감소), 0 이 되면 흠뻑 젖어 쓰러짐
 ##   auto: 누르고 있으면 계속 · rate: 초당 발 수 · dmg: 한 발 피해 · pellets: 한 번에 나가는 물방울
 ##   speed·grav: 물방울 속도·중력 · range: 날아가는 거리 · hip/aim: 퍼짐(도) · mag: 탄창 · res: 여분 탄(탄창 밖)
 ##   reload: 재장전 초 · splash: 터지면 반경 피해 (물풍선) · move: 들고 있을 때 이동 배율 · fov: 조준 시야각
 ##   spin: 쏘기 전 돌리는 시간 · knock: 맞으면 밀려나는 세기 · slow: 맞으면 느려지는 초 (거품)
-## 처음·다시 나올 때 고르는 무기 = LIST, 경기장에 떨어진 것으로만 줍는 무기 = ITEM_ONLY
+## 처음·다시 나올 때 여덟 가지 모두 고를 수 있고, 경기장에도 모든 총이 아이템으로 떨어짐
 ## 탄(탄창+여분)을 다 쓰면 그 총은 빈 총 — 가진 총이 모두 비면 맨손 밀치기 (총이나 탄약통을 주울 때까지)
 
-const LIST := ["rifle", "shotgun", "sniper", "balloon", "gatling"]
-const ITEM_ONLY := ["hose", "burst", "bubble"]
-const ALL := ["rifle", "shotgun", "sniper", "balloon", "gatling", "hose", "burst", "bubble"]
+const LIST := ["rifle", "shotgun", "sniper", "balloon", "gatling", "hose", "burst", "bubble"]
 const FIST := ""                        ## 맨손 (탄이 다 떨어짐)
 const MAX_GUNS := 2                     ## 동시에 들 수 있는 총
 
@@ -34,7 +32,6 @@ const W := {
 		"auto": true, "rate": 16.0, "dmg": 7, "pellets": 1, "speed": 60.0, "grav": 2.5, "range": 40.0,
 		"hip": 5.0, "aim": 3.0, "mag": 90, "res": 180, "reload": 3.0, "splash": 0.0, "move": 0.78, "fov": 56.0, "spin": 0.4,
 		"knock": 0.0, "slow": 0.0, "color": Color(0.55, 0.85, 1.0)},
-	# ---- 주워야만 나오는 총
 	"hose": {"name": "소방 호스", "kind": "물줄기", "desc": "가까이서 쉬지 않고 뿜어 밀어냄",
 		"auto": true, "rate": 20.0, "dmg": 5, "pellets": 1, "speed": 34.0, "grav": 6.0, "range": 15.0,
 		"hip": 3.5, "aim": 2.2, "mag": 160, "res": 160, "reload": 2.6, "splash": 0.0, "move": 0.9, "fov": 62.0, "spin": 0.0,

@@ -112,15 +112,17 @@ var net_rejects := 0                # 서버: 속도 검사에 걸려 무시한 
 var dead := false
 var control_vel := Vector3.ZERO
 var knock := Vector3.ZERO
+var air_carry := Vector3.ZERO           ## 발사대 등으로 날아갈 때 땅에 닿을 때까지 유지되는 수평 속도
+var _air_carry_t := 0.0
 var stun_timer := 0.0
 var drum_mode := false                 ## 뒷북의 달인: 북 치는 자세 (drum_l/drum_r = 1 이면 방금 친 손)
 var cheer_pose := 0.0                 ## 시상식: 0 이 아니면 두 팔 번쩍 들고 흔듦 (1 = 크게, 0.5 = 박수치듯 작게)
 var aim_enabled := false               ## 조준 모드를 쓰는 게임 (깜깜 저택): 오른쪽 클릭을 누르고 있는 동안(터치: 조준 버튼 토글) 조준
 var aim_fov := 54.0                    ## 조준할 때 시야각 (저격총은 더 좁게 — 게임이 바꿈)
 var aiming := false                    ## 조준 중: 몸이 카메라 정면을 보고 옆걸음, 화면 가운데 조준점 (원격 캐릭터는 팔 든 자세만)
-var flinch_t := 0.0                    ## 맞아서 움찔 (물총 대작전: 맞을 때마다 잠깐 뒤로 젖혀짐)
+var flinch_t := 0.0                    ## 맞아서 움찔 (물틀그라운드: 맞을 때마다 잠깐 뒤로 젖혀짐)
 var flinch_amt := 1.0
-var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (물총 대작전)
+var gun_pose := false                  ## 두 손으로 물총을 앞으로 든 자세 (물틀그라운드)
 var downed := false                    ## 기절: 엎드려 기어다님 (깜깜 저택)
 var ghost := false                     ## 유령 잠옷 (깜깜 저택 저녁): 모두 똑같은 흰 천, 목소리도 같게 — set_ghost()
 var _ghost_node: Node3D
@@ -318,7 +320,7 @@ func can_act() -> bool:
         return false
     if game == null or game.is_playing():
         return true
-    # 카운트다운에도 움직이게 하는 게임 (물총 대작전: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
+    # 카운트다운에도 움직이게 하는 게임 (물틀그라운드: 무기를 고르면 바로 이동, 쏘기는 시작 뒤)
     return game.has_method(&"countdown_move") and bool(game.countdown_move(self))
 
 
@@ -1170,6 +1172,13 @@ func _physics_process(delta: float) -> void:
     control_vel = control_vel.lerp(desired, clampf(accel * delta, 0.0, 1.0))
 
     var h := control_vel + knock
+    if air_carry != Vector3.ZERO:
+        h += air_carry
+        _air_carry_t -= delta
+        if (_air_carry_t <= 0.0 and on_floor) or is_on_wall():
+            air_carry = air_carry * 0.0 if on_floor else air_carry * 0.5
+            if air_carry.length() < 0.5:
+                air_carry = Vector3.ZERO
     if dash_timer > 0.0:
         h = facing() * dash_speed + knock
         control_vel = Vector3.ZERO
@@ -2225,6 +2234,18 @@ func _make_dust(step: bool) -> CPUParticles3D:
     add_child(p)
     return p
 
+
+
+## 날리기 (발사대·트램펄린·물기둥): v.y 로 솟고 v 의 수평은 땅에 닿을 때까지 유지
+func launch(v: Vector3) -> void:
+    velocity.y = v.y
+    air_carry = Vector3(v.x, 0.0, v.z)
+    _air_carry_t = 0.25
+    _jump_arc = false
+    knock = Vector3.ZERO
+    dash_timer = 0.0
+    if charging:
+        _cancel_charge()
 
 
 ## 물에 맞음 (보기만): 움찔 + 몸이 눌렸다 펴짐. amt 0~1.5 (큰 피해일수록 크게)

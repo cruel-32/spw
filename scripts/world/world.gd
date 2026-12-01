@@ -203,7 +203,7 @@ func _build_terrain() -> void:
 	terrain = TERRAIN_SCRIPT.new()
 	terrain.name = "Terrain"
 	terrain.flat_half = arena_half + 4.0
-	# 넓은 경기장(물총 대작전 큰 도시): 둘레 산맥이 경기장 모서리를 덮지 않게 지형을 넓힘
+	# 넓은 경기장(물틀그라운드 큰 도시): 둘레 산맥이 경기장 모서리를 덮지 않게 지형을 넓힘
 	var need := (arena_half + 4.0) * 1.42 + 8.0 + 56.0 + 16.0
 	if need > 128.0:
 		terrain.size = int(ceil(need * 2.0 / 64.0)) * 64

@@ -1,5 +1,5 @@
 extends "res://games/rock_dodge/hud.gd"
-## 물총 대작전 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 시점·채팅·옵션·다시 하기·나가기 버튼,
+## 물틀그라운드 화면 (다른 파티 게임과 같은 틀: 왼쪽 위 조작 안내, 오른쪽 위 시점·채팅·옵션·다시 하기·나가기 버튼,
 ## 끝나면 결과 버튼 / 온라인은 라운드 결과 패널 — 돌피하기 화면 것을 그대로 씀)
 ##   위 가운데: 남은 시간 · 오른쪽: 내 순위·쓰러뜨림 알림 · 왼쪽 아래: 체력·우비·운동화/거품 · 오른쪽 아래: 든 총·탄, 다른 총
 ##   가운데: 조준점(퍼짐·맞힘·저격 조준경·밀치기 차징), 카운트다운·쓰러짐 글, 무기 고르기 창, Tab 점수표
@@ -39,7 +39,7 @@ func _ready() -> void:
 	if _touch:
 		_help.text = "왼쪽 스틱 이동 · 오른쪽 드래그 시점 · 조준 · 쏘기\n탄이 없으면 쏘기 버튼 = 밀치기 (길게 = 차징 돌진)"
 	else:
-		_help.text = "WASD 이동 · 마우스 시점 · 오른쪽 클릭 조준 · 왼쪽 클릭 쏘기\nR 장전 · Q 총 바꾸기 · Tab 점수 · 탄이 없으면 밀치기 (길게 = 차징 돌진)"
+		_help.text = "WASD 이동 · 마우스 시점 · 오른쪽 클릭 조준 · 왼쪽 클릭 쏘기\nR 장전 · 1·2 총 바꾸기 · Tab 점수 · 탄이 없으면 밀치기 (길게 = 차징 돌진)"
 	_help.position = Vector2(22, 20)
 	_build_menu_bar()
 	_build_result_box()
@@ -110,20 +110,23 @@ func _build_picker() -> void:
 	_picker_title = UI.title("무기를 고르세요", 34, UI.INK)
 	_picker_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_picker_title)
-	var row := UI.hbox(10)
-	v.add_child(row)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	v.add_child(grid)
 	for i in WPN.LIST.size():
 		var k: String = WPN.LIST[i]
 		var w: Dictionary = WPN.W[k]
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(176, 150)
-		b.add_theme_font_size_override("font_size", 15)
-		b.text = "%d\n%s\n%s\n\n%s" % [i + 1, String(w.name), String(w.kind), String(w.desc)]
+		b.custom_minimum_size = Vector2(200, 118)
+		b.add_theme_font_size_override("font_size", 14)
+		b.text = "%d  %s\n%s\n%s" % [i + 1, String(w.name), String(w.kind), String(w.desc)]
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var kk := k
 		b.pressed.connect(func(): game.choose_weapon(kk))
-		row.add_child(b)
+		grid.add_child(b)
 		_cards[k] = b
 	_picker_tip = UI.label("", 15, UI.MUTED)
 	_picker_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -147,8 +150,10 @@ func _build_board() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).physical_keycode
-		if k >= KEY_1 and k <= KEY_5 and (game.picker_open or game.state == game.State.COUNTDOWN):
+		if game.picker_open and k >= KEY_1 and k <= KEY_8:
 			game.choose_weapon(WPN.LIST[k - KEY_1])
+		elif k == KEY_1 or k == KEY_2:
+			game.select_gun(k - KEY_1)               # 1·2 = 가진 총 바꾸기
 		elif k == KEY_R:
 			game.start_reload()
 		elif k == KEY_Q:
@@ -232,7 +237,7 @@ func _process(delta: float) -> void:
 		var res := 0
 		if game.cur < game.inv.size():
 			res = int(game.inv[game.cur].res)
-		_wpn_label.text = "%s  ·  %s" % [String(w.name), String(w.kind)]
+		_wpn_label.text = "%s%s  ·  %s" % [("%d " % (game.cur + 1)) if game.inv.size() > 1 and not _touch else "", String(w.name), String(w.kind)]
 		_ammo_label.text = ("재장전…" if game.reload_t > 0.0 else "%d / %d" % [int(game.ammo), res])
 		var alt := ""
 		for i in game.inv.size():
@@ -240,7 +245,7 @@ func _process(delta: float) -> void:
 				continue
 			var g: Dictionary = game.inv[i]
 			var tot := int(g.mag) + int(g.res)
-			alt = "%s: %s %s" % ["Q" if not _touch else "바꾸기", String(WPN.get_w(String(g.k)).name), ("%d발" % tot) if tot > 0 else "빔"]
+			alt = "%s: %s %s" % [("%d" % (i + 1)) if not _touch else "바꾸기", String(WPN.get_w(String(g.k)).name), ("%d발" % tot) if tot > 0 else "빔"]
 		_alt_label.text = alt
 	for l: Label in [_wpn_label, _ammo_label, _alt_label]:
 		l.reset_size()
@@ -293,7 +298,7 @@ func _process(delta: float) -> void:
 	if show_pick:
 		var cd: bool = game.state == game.State.COUNTDOWN
 		_picker_title.text = "무기를 고르세요" if cd else "다시 나올 때 무기"
-		_picker_tip.text = "숫자 1~5 · 고르면 바로 움직일 수 있어요 (쏘기는 시작 뒤)" if cd else "숫자 1~5 · 다음에 다시 나올 때 그 무기로 · 경기장의 총·물병·탄약통도 주워요"
+		_picker_tip.text = "숫자 1~8 · 고르면 바로 움직일 수 있어요 (쏘기는 시작 뒤)" if cd else "숫자 1~8 · 다음에 다시 나올 때 그 무기로 · 경기장의 총·물병·탄약통도 주워요"
 		var nx := String(game.next_weapon.get(me.slot, "")) if me else ""
 		for k in _cards:
 			var b: Button = _cards[k]

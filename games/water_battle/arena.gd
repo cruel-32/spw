@@ -1,5 +1,5 @@
 extends Node3D
-## 물총 대작전 경기장: 길로 나뉜 도시 블록(블록 수 × 38m, 인원이 많을수록 넓게) — 블록마다 고층 건물(3~5층,
+## 물틀그라운드 경기장: 길로 나뉜 도시 블록(블록 수 × 38m, 인원이 많을수록 넓게) — 블록마다 고층 건물(3~5층,
 ## 안에 경사로·창문·옥상) / 컨테이너 마당 / 주차장 / 공원, 가운데 분수 광장, 길가 엄폐물, 아이템 자리
 ## 모든 단단한 것은 _body(StaticBody3D, 충돌층 1) 하나에 — 봇 길찾기 그물도 여기서 굽는다
 ## 같은 입력이면 늘 같은 모양 (서버·클라이언트가 따로 지어도 같음)
@@ -22,6 +22,8 @@ var towers: Array = []             ## [{c: 가운데, floors: 층 수, color}]
 var lookouts: Array = []           ## 봇이 올라가 볼 만한 자리 (옥상·창가·컨테이너 위)
 var covers: Array = []             ## 봇이 숨을 만한 자리 (엄폐물 옆)
 var item_spots: Array = []         ## 아이템이 나오는 자리 (길·마당·옥상)
+var doors: Array = []              ## 건물 1층 문 [{p, n, tg, open, leaves}] (자동문은 보기만)
+var gadgets: Array = []            ## 장치 [{t: cannon/tramp/track/hole/geyser, p, dir, ...}] — 날리기 판정은 water_game
 var _body: StaticBody3D
 var _boxes := {}
 var _mats := {}
@@ -39,12 +41,18 @@ func build(is_server: bool, n_blocks: int) -> void:
 	_body.collision_mask = 0
 	add_child(_body)
 	_ground()
-	# 블록 종류: 건물이 약 40%, 나머지는 섞어서 (가운데는 광장 — 블록 수가 짝수면 길 교차로에 분수)
+	# 블록 종류: 고층 건물 하나 35%, 건물 둘 25%, 나머지는 마당·주차장·공원 (가운데는 광장 — 블록 수가 짝수면 길 교차로에 분수)
 	var kinds: Array = []
 	var cells := n_blocks * n_blocks
-	var n_tower := int(round(cells * 0.4))
+	var n_tower := int(round(cells * 0.35))
+	var n_twin := int(round(cells * 0.25))
 	for i in cells:
-		kinds.append("tower" if i < n_tower else ["yard", "parking", "park"][i % 3])
+		if i < n_tower:
+			kinds.append("tower")
+		elif i < n_tower + n_twin:
+			kinds.append("twin")
+		else:
+			kinds.append(["yard", "parking", "park"][i % 3])
 	# 섞기 (같은 씨앗)
 	for i in range(cells - 1, 0, -1):
 		var j := _rng.randi_range(0, i)
@@ -63,6 +71,8 @@ func build(is_server: bool, n_blocks: int) -> void:
 			match k:
 				"tower":
 					_block_tower(c, a, cols[_rng.randi_range(0, cols.size() - 1)])
+				"twin":
+					_block_twin(c, a, cols[_rng.randi_range(0, cols.size() - 1)], cols[_rng.randi_range(0, cols.size() - 1)])
 				"yard":
 					_block_yard(c, a)
 				"parking":
@@ -73,6 +83,8 @@ func build(is_server: bool, n_blocks: int) -> void:
 					_plaza(c)
 	if n_blocks % 2 == 0:
 		_plaza(Vector3.ZERO)
+	_place_cannons()
+	_place_holes()
 	_road_cover()
 	_fence()
 	# 다시 나오는 자리: 울타리 안쪽 둘레 10m 간격
@@ -153,6 +165,8 @@ func _plaza(c: Vector3) -> void:
 		covers.append(c + _rot(Vector3(7.4, 0, 9.5), a))
 	item_spots.append(c + Vector3(5.5, 0, 5.5))
 	item_spots.append(c + Vector3(-5.5, 0, -5.5))
+	for q in 4:
+		_geyser(c + _rot(Vector3(0, 0, 6.6), q * PI * 0.5 + PI * 0.25))
 
 
 # ---------------------------------------------------------------- 고층 건물
@@ -214,13 +228,18 @@ func _tower_wall(t: Transform3D, side: int, y: float, ground: bool, col: Color, 
 	var n := _side_normal(side)
 	var tg := Vector3(-n.z, 0, n.x)
 	var base := n * (h - WALL_T * 0.5)
-	var door := ground and (side == 0 or side == 2)
 	# 구멍들 [가운데 위치(벽 따라), 폭, 아래, 위]
+	# 1층은 네 면 모두 문 (앞뒤는 가운데, 옆은 경사로 높은 쪽 아래로 — 경사로 밑으로 지나다님)
 	var holes: Array = []
-	if door:
+	if ground and (side == 0 or side == 2):
 		holes.append([0.0, 2.2, 0.0, 2.8])
 		holes.append([-3.2, 1.5, 1.0, 2.3])
 		holes.append([3.2, 1.5, 1.0, 2.3])
+		_door(t, base, n, tg, 0.0, trim)
+	elif ground:
+		holes.append([-2.4, 2.2, 0.0, 2.8])
+		holes.append([2.6, 1.8, 1.0, 2.3])
+		_door(t, base, n, tg, -2.4, trim)
 	else:
 		holes.append([-2.4, 1.8, 1.0, 2.3])
 		holes.append([2.4, 1.8, 1.0, 2.3])
@@ -246,6 +265,21 @@ func _tower_wall(t: Transform3D, side: int, y: float, ground: bool, col: Color, 
 			# 창틀 (보기만)
 			_box_t(_tr(t), base + n * 0.12 + tg * u + Vector3(0, y + lo - 0.05, 0), _along(tg, w + 0.2, 0.1) + Vector3(0, 0, 0), trim, false)
 		_box_t(_tr(t), base + tg * u + Vector3(0, y + (hi + FLOOR_H) * 0.5, 0), _along(tg, w, FLOOR_H - hi), col)
+
+
+## 문: 문틀·차양(보기만) + 자동문 두 짝 (사람이 다가가면 옆으로 열림 — 보기만, 막지 않음)
+func _door(t: Transform3D, base: Vector3, n: Vector3, tg: Vector3, u: float, trim: Color) -> void:
+	var c := base + tg * u
+	var frame := trim.darkened(0.2)
+	_box_t(t, c + n * 0.18 + tg * 1.18 + Vector3(0, 1.45, 0), _along(tg, 0.16, 2.9) + Vector3(0, 0, 0), frame, false)
+	_box_t(t, c + n * 0.18 - tg * 1.18 + Vector3(0, 1.45, 0), _along(tg, 0.16, 2.9), frame, false)
+	_box_t(t, c + n * 0.18 + Vector3(0, 2.88, 0), _along(tg, 2.52, 0.16), frame, false)
+	# 차양 (밖으로 1.2m)
+	var aw := Vector3(maxf(absf(tg.x) * 3.2, absf(n.x) * 1.3), 0.14, maxf(absf(tg.z) * 3.2, absf(n.z) * 1.3))
+	_box_t(t, c + n * 0.75 + Vector3(0, 3.15, 0), aw, Color(0.95, 0.45, 0.4), false)
+	var wp := t * (c + n * 0.02)        # 경기장 안 좌표
+	doors.append({"p": wp, "n": (t.basis * n).normalized(), "tg": (t.basis * tg).normalized(), "open": 0.0, "leaves": []})
+	covers.append(t * (c + n * 1.8))
 
 
 func _tr(t: Transform3D) -> Transform3D:
@@ -291,7 +325,8 @@ const CONT_COLS := [Color(0.85, 0.3, 0.28), Color(0.25, 0.52, 0.8), Color(0.3, 0
 
 ## 건물 블록: 한쪽에 고층 건물(3~5층), 나머지에 컨테이너·차·모래주머니·상자
 func _block_tower(c: Vector3, a: float, col: Color) -> void:
-	_tower(_bp(c, a, Vector3(-5.5, 0, -5.5)), _rng.randi_range(3, 5), col, a)
+	_tower(_bp(c, a, Vector3(-5.5, 0, -5.5)), _rng.randi_range(4, 6), col, a)
+	_tramp(_bp(c, a, Vector3(2.5, 0, -9.0)))
 	var cc := _rng.randi_range(0, 3)
 	_container(_bp(c, a, Vector3(6.5, 0, -7.0)), a + PI * 0.5, CONT_COLS[cc])
 	covers.append(_bp(c, a, Vector3(4.0, 0, -7.0)))
@@ -301,6 +336,18 @@ func _block_tower(c: Vector3, a: float, col: Color) -> void:
 	_crates(_bp(c, a, Vector3(11.0, 0, 1.0)), a)
 	item_spots.append(_bp(c, a, Vector3(7.0, 0, 1.5)))
 	item_spots.append(_bp(c, a, Vector3(-9.5, 0, 5.0)))
+
+
+## 건물 둘 블록: 대각선 두 귀퉁이에 낮은 건물(2~4층), 나머지 귀퉁이에 컨테이너·차, 사이에 트램펄린
+func _block_twin(c: Vector3, a: float, col1: Color, col2: Color) -> void:
+	_tower(_bp(c, a, Vector3(-6.0, 0, -6.0)), _rng.randi_range(2, 4), col1, a)
+	_tower(_bp(c, a, Vector3(6.0, 0, 6.0)), _rng.randi_range(2, 4), col2, a + PI)
+	_container(_bp(c, a, Vector3(7.5, 0, -7.0)), a + PI * 0.5, CONT_COLS[_rng.randi_range(0, 3)])
+	covers.append(_bp(c, a, Vector3(5.0, 0, -7.0)))
+	_car(_bp(c, a, Vector3(-7.0, 0, 8.0)), a, Color(0.95, 0.85, 0.4))
+	covers.append(_bp(c, a, Vector3(-7.0, 0, 6.0)))
+	_tramp(_bp(c, a, Vector3(-8.5, 0, 3.2)))
+	item_spots.append(_bp(c, a, Vector3(1.5, 0, -1.5)))
 
 
 ## 컨테이너 마당: 두 개 나란히 + 하나 위에(상자 계단으로 오름), 상자 더미, 낮은 벽
@@ -364,24 +411,270 @@ func _block_park(c: Vector3, a: float) -> void:
 	item_spots.append(_bp(c, a, Vector3(-1.5, 3.35, -1.5)))
 	_box(_bp(c, a, Vector3(-11.0, 0.6, 0)), _rot_size(Vector3(0.5, 1.2, 5.0), a), CONCRETE)
 	covers.append(_bp(c, a, Vector3(-9.8, 0, 0)))
+	_tramp(_bp(c, a, Vector3(0, 0, -9.0)))
+	_geyser(_bp(c, a, Vector3(0, 0, 9.0)))
 
 
-## 길가 엄폐: 길마다 몇 군데 차·방벽 (교차로는 비움)
+## 길: 구간(교차로 사이)마다 가속 트랙 30% / 엄폐물(차·방벽·모래주머니) 35% / 빈 길. 발사대 근처는 비움
 func _road_cover() -> void:
 	for i in range(1, blocks):
 		var x := -half + BLOCK * i
 		for j in blocks:
-			var u := -half + BLOCK * (j + 0.5) + _rng.randf_range(-6.0, 6.0)
-			match _rng.randi_range(0, 2):
-				0:
-					_car(Vector3(x + 2.0, 0, u), PI * 0.5, Color(0.95, 0.6, 0.35))
-					covers.append(Vector3(x - 0.5, 0, u))
-				1:
-					_box(Vector3(u, 0.55, x - 1.5), Vector3(3.0, 1.1, 0.6), CONCRETE)
-					covers.append(Vector3(u, 0, x - 2.8))
-				_:
-					_sandbags(Vector3(x, 0, u), 0.0)
-					covers.append(Vector3(x - 2.0, 0, u))
+			for vert: bool in [true, false]:
+				var mid := -half + BLOCK * (j + 0.5)
+				var seg_c := Vector3(x, 0, mid) if vert else Vector3(mid, 0, x)
+				var near_cannon := false
+				for g in gadgets:
+					if String(g.t) == "cannon" and (g.p as Vector3).distance_to(seg_c) < 22.0:
+						near_cannon = true
+				if near_cannon:
+					continue
+				var r := _rng.randf()
+				var along := Vector3(0, 0, 1) if vert else Vector3(1, 0, 0)
+				var side := Vector3(1, 0, 0) if vert else Vector3(0, 0, 1)
+				if r < 0.3:
+					var d := along * (1.0 if _rng.randf() < 0.5 else -1.0)
+					_track(seg_c - side * 1.9, d, 20.0)
+				elif r < 0.65:
+					var u := _rng.randf_range(-6.0, 6.0)
+					var p := seg_c + along * u
+					match _rng.randi_range(0, 2):
+						0:
+							_car(p + side * 2.0, 0.0 if not vert else PI * 0.5, Color(0.95, 0.6, 0.35))
+							covers.append(p - side * 0.5)
+						1:
+							_box(p - side * 1.5 + Vector3(0, 0.55, 0), Vector3(3.0, 1.1, 0.6) if not vert else Vector3(0.6, 1.1, 3.0), CONCRETE)
+							covers.append(p - side * 2.8)
+						_:
+							_sandbags(p, 0.0 if vert else PI * 0.5)
+							covers.append(p - side * 2.0)
+
+
+# ---------------------------------------------------------------- 장치 (날리기 판정은 water_game._gadgets_tick)
+## 발사대(대포): 네 변 가장자리 길 끝에서 안쪽을 향함. 4초마다 위에 선 사람을 포탄처럼 날림
+func _place_cannons() -> void:
+	if blocks < 2:
+		return
+	for sd in 4:
+		var a := sd * PI * 0.5
+		var p := _rot(Vector3(-half + BLOCK, 0, half - 9.0), a)
+		var d := _rot(Vector3(0, 0, -1), a)
+		_cannon(p, d, sd)
+
+
+func _cannon(p: Vector3, d: Vector3, idx: int) -> void:
+	var a := atan2(d.x, d.z)
+	_box(p + Vector3(0, 0.15, 0), Vector3(3.2, 0.3, 3.2), Color(0.35, 0.38, 0.45))
+	_box(p + Vector3(0, 0.31, 0), Vector3(2.6, 0.04, 2.6), Color(0.95, 0.75, 0.2), false)
+	var g := {"t": "cannon", "p": p + Vector3(0, 0.3, 0), "dir": d, "phase": idx * 0.9, "period": 4.0, "last": -1, "barrel": null, "lights": []}
+	if not server:
+		var pivot := Node3D.new()
+		pivot.position = p + Vector3(0, 0.32, 0) - d * 1.9
+		pivot.rotation.y = a
+		add_child(pivot)
+		var barrel := Node3D.new()
+		barrel.rotation.x = 0.75             # +Y(포신)를 앞(dir)쪽 위로
+		pivot.add_child(barrel)
+		var bm := CylinderMesh.new()
+		bm.top_radius = 0.55
+		bm.bottom_radius = 0.7
+		bm.height = 2.4
+		bm.radial_segments = 14
+		var mi := MeshInstance3D.new()
+		mi.mesh = bm
+		mi.material_override = _mat(Color(0.3, 0.32, 0.4))
+		mi.position = Vector3(0, 1.2, 0)
+		barrel.add_child(mi)
+		var rim := TorusMesh.new()
+		rim.inner_radius = 0.45
+		rim.outer_radius = 0.68
+		var ri := MeshInstance3D.new()
+		ri.mesh = rim
+		ri.material_override = _mat(Color(0.95, 0.75, 0.2))
+		ri.position = Vector3(0, 2.4, 0)
+		barrel.add_child(ri)
+		var wheel := CylinderMesh.new()
+		wheel.top_radius = 0.6
+		wheel.bottom_radius = 0.6
+		wheel.height = 0.25
+		for sx: float in [-0.8, 0.8]:
+			var w := MeshInstance3D.new()
+			w.mesh = wheel
+			w.material_override = _mat(Color(0.55, 0.35, 0.2))
+			w.position = Vector3(sx, 0.55, 0)
+			w.rotation.z = PI * 0.5
+			pivot.add_child(w)
+		g.barrel = barrel
+		# 패드 둘레 불빛 4개: 하나씩 켜지다 다 켜지면 발사
+		for k in 4:
+			var lm := SphereMesh.new()
+			lm.radius = 0.16
+			lm.height = 0.32
+			var l := MeshInstance3D.new()
+			l.mesh = lm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color(0.3, 0.3, 0.3)
+			m.emission_enabled = true
+			m.emission = Color(0, 0, 0)
+			l.material_override = m
+			l.position = p + _rot(Vector3(-1.2 + k * 0.8, 0.4, 1.45), a)
+			add_child(l)
+			g.lights.append(m)
+	gadgets.append(g)
+
+
+## 트램펄린: 밟으면 높이 튀어 오름 (2층 창문 높이까지)
+func _tramp(p: Vector3) -> void:
+	_box(p + Vector3(0, 0.2, 0), Vector3(2.8, 0.4, 2.8), Color(0.25, 0.3, 0.45))
+	var g := {"t": "tramp", "p": p + Vector3(0, 0.4, 0), "half": 1.35, "squash": 0.0, "mem": null}
+	if not server:
+		var mem := MeshInstance3D.new()
+		var mm := BoxMesh.new()
+		mm.size = Vector3(2.4, 0.06, 2.4)
+		mem.mesh = mm
+		mem.material_override = _mat(Color(0.2, 0.75, 0.95))
+		mem.position = p + Vector3(0, 0.43, 0)
+		add_child(mem)
+		g.mem = mem
+	gadgets.append(g)
+
+
+## 가속 트랙: 밟는 동안 화살표 방향으로 빠르게 밀림 (보기만 — 충돌 없음, 화살표가 흐름)
+func _track(p: Vector3, d: Vector3, length: float) -> void:
+	var w := 3.0
+	var size := Vector3(absf(d.x) * length + absf(d.z) * w, 0.04, absf(d.z) * length + absf(d.x) * w)
+	_box(p + Vector3(0, 0.07, 0), size, Color(0.2, 0.22, 0.3), false)
+	var g := {"t": "track", "p": p + Vector3(0, 0.07, 0), "dir": d, "len": length, "w": w, "arrows": []}
+	if not server:
+		var a := atan2(d.x, d.z)
+		var n := int(length / 2.5)
+		for i in n:
+			var ar := MeshInstance3D.new()
+			var pm := PrismMesh.new()
+			pm.size = Vector3(1.6, 1.1, 0.05)
+			ar.mesh = pm
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1.0, 0.85, 0.2)
+			ar.material_override = m
+			ar.rotation = Vector3(-PI * 0.5, a, 0)
+			add_child(ar)
+			g.arrows.append(ar)
+	gadgets.append(g)
+
+
+## 맨홀 순간이동: 짝끼리 연결 (경기장 반대편). 들어가면 짝 맨홀에서 튀어나옴
+func _place_holes() -> void:
+	if blocks < 2:
+		return
+	var e := half - BLOCK
+	var pairs := [[Vector3(-e, 0, -e), Vector3(e, 0, e)], [Vector3(-e, 0, e), Vector3(e, 0, -e)]]
+	for pr in pairs:
+		var i0 := gadgets.size()
+		_hole(pr[0] + Vector3(2.6, 0, 2.6), i0 + 1)
+		_hole(pr[1] + Vector3(-2.6, 0, -2.6), i0)
+
+
+func _hole(p: Vector3, pair: int) -> void:
+	_box(p + Vector3(0, 0.06, 0), Vector3(1.9, 0.06, 1.9), Color(0.3, 0.3, 0.32), false)
+	var g := {"t": "hole", "p": p + Vector3(0, 0.08, 0), "pair": pair, "ring": null}
+	if not server:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.6
+		tm.outer_radius = 0.85
+		ring.mesh = tm
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.6, 0.35, 1.0)
+		ring.material_override = m
+		ring.position = p + Vector3(0, 0.12, 0)
+		ring.scale = Vector3(1, 0.4, 1)
+		add_child(ring)
+		g.ring = ring
+	gadgets.append(g)
+
+
+## 물기둥(간헐천): 7초마다 1.3초 동안 솟구침 — 그 위에 있으면 하늘 높이
+func _geyser(p: Vector3) -> void:
+	_cyl(p + Vector3(0, 0.12, 0), 1.1, 0.24, Color(0.6, 0.6, 0.62), 16)
+	var g := {"t": "geyser", "p": p + Vector3(0, 0.24, 0), "phase": fposmod(p.x * 0.37 + p.z * 0.21, 7.0), "period": 7.0, "col": null}
+	if not server:
+		var col := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.5
+		cm.bottom_radius = 0.85
+		cm.height = 1.0
+		cm.radial_segments = 14
+		col.mesh = cm
+		col.material_override = _water_mat()
+		col.position = p + Vector3(0, 0.24, 0)
+		col.visible = false
+		add_child(col)
+		g.col = col
+	gadgets.append(g)
+
+
+## 보이기만: 자동문 열림, 대포 불빛·반동, 트랙 화살표 흐름, 맨홀 회전, 물기둥, 트램펄린 출렁
+func animate(now: float, delta: float, people: Array) -> void:
+	if server:
+		return
+	for d in doors:
+		if d.leaves.is_empty():
+			for k in 2:
+				var mi := MeshInstance3D.new()
+				var bm := BoxMesh.new()
+				bm.size = Vector3(1.1, 2.7, 0.06)
+				mi.mesh = bm
+				var m := StandardMaterial3D.new()
+				m.albedo_color = Color(0.65, 0.85, 0.95, 0.55)
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mi.material_override = m
+				mi.rotation.y = atan2(d.n.x, d.n.z)
+				add_child(mi)
+				d.leaves.append(mi)
+		var near := false
+		for f in people:
+			if (f as Node3D).global_position.distance_to(global_position + (d.p as Vector3)) < 3.5:
+				near = true
+				break
+		d.open = move_toward(float(d.open), 1.0 if near else 0.0, delta * 3.0)
+		for k in 2:
+			var sgn := -1.0 if k == 0 else 1.0
+			(d.leaves[k] as Node3D).position = (d.p as Vector3) + Vector3(0, 1.36, 0) + (d.tg as Vector3) * sgn * (0.55 + float(d.open) * 1.0)
+	for g in gadgets:
+		match String(g.t):
+			"cannon":
+				var cyc := fposmod(now + float(g.phase), float(g.period)) / float(g.period)
+				for k in g.lights.size():
+					var on := cyc >= float(k) / 4.0
+					(g.lights[k] as StandardMaterial3D).emission = Color(1.0, 0.45, 0.2) * 2.0 if on else Color(0, 0, 0)
+				if g.barrel:
+					var rec := clampf(1.0 - cyc * 8.0, 0.0, 1.0)
+					(g.barrel as Node3D).rotation.x = 0.75 - rec * 0.25
+			"track":
+				var n: int = g.arrows.size()
+				for i in n:
+					var u := fposmod(float(i) * 2.5 + now * 6.0, float(g.len)) - float(g.len) * 0.5
+					(g.arrows[i] as Node3D).position = (g.p as Vector3) + (g.dir as Vector3) * u + Vector3(0, 0.04, 0)
+			"hole":
+				if g.ring:
+					(g.ring as Node3D).rotation.y += delta * 3.0
+			"geyser":
+				if g.col:
+					var cyc2 := fposmod(now + float(g.phase), float(g.period))
+					var up := cyc2 < 1.3
+					var c: MeshInstance3D = g.col
+					c.visible = up or cyc2 > float(g.period) - 0.6
+					var hgt := 9.0 if up else 0.4 + (cyc2 - (float(g.period) - 0.6)) * 0.8
+					if up:
+						hgt = 9.0 * clampf(cyc2 / 0.25, 0.1, 1.0) * (1.0 if cyc2 < 1.0 else clampf((1.3 - cyc2) / 0.3, 0.05, 1.0))
+					c.scale = Vector3(1, maxf(hgt, 0.05), 1)
+					c.position = (g.p as Vector3) + Vector3(0, maxf(hgt, 0.05) * 0.5, 0)
+			"tramp":
+				if g.mem:
+					g.squash = maxf(float(g.squash) - delta * 3.0, 0.0)
+					(g.mem as Node3D).position.y = (g.p as Vector3).y + 0.03 - sin(float(g.squash) * PI) * 0.25
 
 
 func _sandbags(p: Vector3, a: float) -> void:

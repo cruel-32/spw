@@ -1,5 +1,5 @@
 extends PartyGame
-## 물총 대작전 — 무기를 하나 골라 쏘는 3인칭 슈팅 (깜깜 저택과 같은 조작: 오른쪽 클릭 조준, 왼쪽 클릭 쏘기)
+## 물틀그라운드 — 무기를 하나 골라 쏘는 3인칭 슈팅 (깜깜 저택과 같은 조작: 오른쪽 클릭 조준, 왼쪽 클릭 쏘기)
 ##
 ## 흐름: 카운트다운(무기 고르기 — 고르면 바로 움직일 수 있고, 쏘기는 시작 뒤) → 180초 동안 쓰러뜨리기
 ##       → 쓰러지면 3초 뒤 가장자리에서 다시 (그때 고른 무기로)
@@ -285,6 +285,19 @@ func _gun_with_ammo() -> int:
 		if int(inv[i].mag) + int(inv[i].res) > 0:
 			return i
 	return -1
+
+
+## 1·2: i 번째 총 들기
+func select_gun(i: int) -> void:
+	if human == null or is_ko(human) or i >= inv.size() or i == cur and my_weapon() != WPN.FIST:
+		return
+	if int(inv[i].mag) + int(inv[i].res) <= 0:
+		Sfx.play("water_empty", -4.0)
+		return
+	if cur < inv.size() and my_weapon() != WPN.FIST:
+		inv[cur].mag = ammo
+	_select_local(i)
+	Sfx.play("pickup", -10.0, 1.5)
 
 
 ## Q: 다른 총으로 바꾸기
@@ -1009,9 +1022,7 @@ func _items_init() -> void:
 func _item_kind() -> String:
 	var r := _rng.randf()
 	if r < 0.42:
-		# 총: 주워야만 나오는 총이 더 자주
-		var pool: Array = WPN.ITEM_ONLY if _rng.randf() < 0.6 else WPN.LIST
-		return "g:" + String(pool[_rng.randi_range(0, pool.size() - 1)])
+		return "g:" + String(WPN.LIST[_rng.randi_range(0, WPN.LIST.size() - 1)])
 	if r < 0.62:
 		return "hp"
 	if r < 0.82:
@@ -1261,12 +1272,12 @@ func _winner_text() -> String:
 				tie = false
 			elif int(ts[t]) == best_s:
 				tie = true
-		return "무승부! (%d KO)" % best_s if tie else "%s 승리! (%d KO)" % [Teams.team_name(best), best_s]
+		return "무승부! (%d KO)" % best_s if tie else "%s 승리! 이겼닭! (%d KO)" % [Teams.team_name(best), best_s]
 	var order := _solo_order()
 	if order.is_empty():
 		return "끝"
 	var top: Fighter = order[0]
-	return "%s 1등! (%d KO)" % [top.display_name, int(kos.get(top.slot, 0))]
+	return "%s 1등! 이겼닭! 오늘 저녁은 물닭이다! (%d KO)" % [top.display_name, int(kos.get(top.slot, 0))]
 
 
 func _team_scores() -> Dictionary:
@@ -1385,6 +1396,7 @@ func _physics_process(delta: float) -> void:
 			_server_tick(delta)
 			_step_projs(delta)
 			_update_speeds()
+			_gadgets_tick(delta)
 			if is_playing() or (state == State.COUNTDOWN and play_start_t > 0.0):
 				_items_tick(net_now())
 			return
@@ -1407,6 +1419,7 @@ func _physics_process(delta: float) -> void:
 	_step_projs(delta)
 	_lock_ko()
 	_update_speeds()
+	_gadgets_tick(delta)
 	if not is_client() and (is_playing() or (state == State.COUNTDOWN and (not is_online_match() or play_start_t > 0.0))):
 		_items_tick(net_now())
 
@@ -1425,6 +1438,128 @@ func _update_speeds() -> void:
 			m *= SLOW_MULT
 		f.move_speed = MOVE_SPEED * m
 		f.gun_pose = wk != WPN.FIST
+
+
+# ================================================================ 장치 (발사대·트램펄린·가속 트랙·맨홀·물기둥)
+## 이 PC 가 움직이는 캐릭터에만 적용 (사람 = 그 사람 PC, 봇 = 서버). 발사대·물기둥 박자는 서버 시계라 모두 같음
+var _tele_cd := {}
+var _geyser_cd := {}
+var _on_track := {}
+
+
+func _gadgets_tick(delta: float) -> void:
+	if arena == null:
+		return
+	var now := net_now()
+	var base: Vector3 = arena.position
+	for g in arena.gadgets:
+		var gp: Vector3 = base + (g.p as Vector3)
+		match String(g.t):
+			"cannon":
+				var cyc := int(floor((now + float(g.phase)) / float(g.period)))
+				if int(g.last) == cyc:
+					continue
+				var first := int(g.last) < 0
+				g.last = cyc
+				if first:
+					continue
+				var fired := false
+				for f in fighters:
+					if not _on_pad(f, gp, 1.6, 0.7):
+						continue
+					fired = true
+					if _local_ctl(f):
+						var d: Vector3 = g.dir
+						f.launch(d * 11.5 + Vector3(0, 17.0, 0))
+						if f == human:
+							human.shake = maxf(human.shake, 0.5)
+							human.voice("surprise", 0.0)
+				if fired and not is_server() and human and gp.distance_to(human.global_position) < 45.0:
+					Sfx.play("race_cannon", -2.0 - gp.distance_to(human.global_position) * 0.2)
+					_splash_fx(gp + Vector3(0, 2.0, 0) - (g.dir as Vector3) * 1.0, Color(0.85, 0.85, 0.85), 2.0)
+			"tramp":
+				var hh := float(g.half)
+				for f in fighters:
+					var fp := f.global_position
+					if absf(fp.x - gp.x) > hh or absf(fp.z - gp.z) > hh or fp.y - gp.y < -0.15 or fp.y - gp.y > 0.4:
+						continue
+					if f.velocity.y > 1.0:
+						continue
+					g.squash = 1.0
+					if _local_ctl(f):
+						f.launch(Vector3(0, 14.5, 0))
+						if f == human:
+							Sfx.play("race_boing", 0.0, randf_range(0.95, 1.1))
+					elif not is_server() and human and gp.distance_to(human.global_position) < 25.0:
+						Sfx.play("race_boing", -10.0, 1.0)
+			"track":
+				var d: Vector3 = g.dir
+				var side := Vector3(-d.z, 0, d.x)
+				for f in fighters:
+					if not _local_ctl(f):
+						continue
+					var rel := f.global_position - gp
+					var on := absf(rel.y) < 0.6 and absf(rel.dot(d)) < float(g.len) * 0.5 and absf(rel.dot(side)) < float(g.w) * 0.5 and f.is_on_floor()
+					if on:
+						f.knock = f.knock.lerp(d * 15.0, clampf(delta * 8.0, 0.0, 1.0))
+						if not _on_track.get(f.slot, false) and f == human:
+							Sfx.play("race_whoosh", -2.0)
+					_on_track[f.slot] = on
+			"hole":
+				for f in fighters:
+					if not _local_ctl(f) or now < float(_tele_cd.get(f.slot, 0.0)) or is_ko(f):
+						continue
+					if not _on_pad(f, gp, 0.85, 0.6):
+						continue
+					var pr: Dictionary = arena.gadgets[int(g.pair)]
+					var out: Vector3 = base + (pr.p as Vector3)
+					var to_c := Vector3(-out.x, 0, -out.z).normalized()
+					_tele_cd[f.slot] = now + 2.5
+					_teleport(f, out + to_c * 1.9 + Vector3(0, 0.3, 0))
+					f.launch(Vector3(to_c.x * 4.0, 8.0, to_c.z * 4.0))
+					if f.has_node("BotBrain"):
+						f.get_node("BotBrain").has_goal = false
+					if f == human:
+						Sfx.play("race_splash", 0.0)
+						_feed("맨홀 순간이동!", Color(0.75, 0.6, 1.0))
+					if not is_server():
+						_splash_fx(gp + Vector3(0, 0.5, 0), Color(0.6, 0.4, 1.0), 1.2)
+						_splash_fx(out + Vector3(0, 0.5, 0), Color(0.6, 0.4, 1.0), 1.2)
+			"geyser":
+				var cyc2 := fposmod(now + float(g.phase), float(g.period))
+				if cyc2 > 1.2:
+					continue
+				for f in fighters:
+					if not _local_ctl(f) or now < float(_geyser_cd.get(f.slot, 0.0)):
+						continue
+					var rel2 := f.global_position - gp
+					if Vector2(rel2.x, rel2.z).length() > 1.25 or rel2.y < -0.3 or rel2.y > 3.0:
+						continue
+					_geyser_cd[f.slot] = now + 1.6
+					f.launch(Vector3(0, 19.0, 0))
+					if f == human:
+						Sfx.play("race_splash", 0.0, 0.8)
+						human.shake = maxf(human.shake, 0.4)
+
+
+## 맨홀에서 막 나온 자리 근처인가 (순간이동은 이동 속도 검사에서 뺌)
+func _near_hole(pos: Vector3) -> bool:
+	for g in arena.gadgets:
+		if String(g.t) == "hole" and pos.distance_to(arena.position + (g.p as Vector3)) < 4.5:
+			return true
+	return false
+
+
+func _on_pad(f: Fighter, gp: Vector3, r: float, dy: float) -> bool:
+	var rel := f.global_position - gp
+	return Vector2(rel.x, rel.z).length() < r and absf(rel.y) < dy and not f.dead and not is_ko(f)
+
+
+## 이 PC 가 움직이는 캐릭터인가 (서버 = 봇, 클라이언트 = 나, 혼자 = 모두)
+func _local_ctl(f: Fighter) -> bool:
+	if f.remote or f.dead or is_ko(f):
+		return false
+	return not is_client() or f == human
 
 
 ## 쓰러져 있는 동안 못 움직임
@@ -1447,6 +1582,8 @@ func _process(delta: float) -> void:
 		return
 	_local_fire(delta)
 	_spin_items(delta)
+	if arena:
+		arena.animate(net_now(), delta, fighters)
 	_refresh_guns()
 	hitmark_t = maxf(hitmark_t - delta, 0.0)
 	hurt_t = maxf(hurt_t - delta, 0.0)
@@ -1821,7 +1958,7 @@ func _server_receive_state(f: Fighter, t: float, data: PackedFloat32Array) -> vo
 	if not f.net_history.is_empty():
 		var last: Array = f.net_history[-1]
 		var dt := maxf(t - float(last[0]), 0.016)
-		if pos.distance_to(last[1]) > 45.0 * dt + 1.5 and not is_ko(f):
+		if pos.distance_to(last[1]) > 45.0 * dt + 1.5 and not is_ko(f) and not _near_hole(pos):
 			f.net_rejects += 1
 			if f.net_rejects < 20:
 				return
