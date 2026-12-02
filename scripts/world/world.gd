@@ -27,6 +27,9 @@ const GRASS_B := Color(0.36, 0.53, 0.16)
 const SCENERY_MARGIN := 4.0          # 아레나 바깥 이만큼부터 나무/바위 배치
 
 var terrain: Node
+var _trunk_mesh: CylinderMesh
+var _leaf_mesh: SphereMesh
+var _scenery_groups := {}
 var grass_material: ShaderMaterial
 var noise_tex: NoiseTexture2D
 var rng := RandomNumberGenerator.new()
@@ -84,11 +87,14 @@ func _ready() -> void:
 		_start_game()
 		print("[load] game_ms=", Time.get_ticks_msec() - began)
 	if _show_ground:
-		for stage: Callable in [_scatter_trees, _scatter_rocks, _build_ruins, _batch_scenery]:
+		var game_ready_ms := Time.get_ticks_msec()
+		for stage: Callable in [_scatter_trees, _scatter_rocks, _build_ruins]:
 			await get_tree().process_frame
 			if not is_inside_tree() or is_queued_for_deletion():
 				return
 			began = Time.get_ticks_msec()
+			if not menu_mode and stage == _scatter_trees:
+				print("[load] game_to_next_frame_ms=", began - game_ready_ms)
 			stage.call()
 			print("[load] ", stage.get_method(), "_ms=", Time.get_ticks_msec() - began)
 
@@ -245,6 +251,15 @@ func _ground_point(x: float, z: float) -> Vector3:
 
 
 func _scatter_trees() -> void:
+	_trunk_mesh = CylinderMesh.new()
+	_trunk_mesh.top_radius = 0.16
+	_trunk_mesh.bottom_radius = 0.30
+	_trunk_mesh.height = 3.4
+	_leaf_mesh = SphereMesh.new()
+	_leaf_mesh.radius = 1.0
+	_leaf_mesh.height = 2.0
+	_leaf_mesh.radial_segments = 20
+	_leaf_mesh.rings = 10
 	var trunk_mat := Toon.make(Color(0.42, 0.30, 0.20), {"rim_strength": 0.15})
 	var leaf_mats: Array[ShaderMaterial] = [
 		Toon.make(Color(0.26, 0.47, 0.17), {"shade_softness": 0.15, "rim_strength": 0.45}),
@@ -266,6 +281,7 @@ func _scatter_trees() -> void:
 		_make_tree(_ground_point(x, z), rng.randf_range(0.8, 1.4), trunk_mat,
 				leaf_mats[rng.randi() % leaf_mats.size()])
 		placed += 1
+	_flush_scenery()
 
 
 func _make_tree(pos: Vector3, s: float, trunk_mat: Material, leaf_mat: Material) -> void:
@@ -275,15 +291,8 @@ func _make_tree(pos: Vector3, s: float, trunk_mat: Material, leaf_mat: Material)
 	add_child(body)
 
 	var trunk_h := 3.4 * s
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.16 * s
-	trunk.bottom_radius = 0.30 * s
-	trunk.height = trunk_h
-	var tmi := MeshInstance3D.new()
-	tmi.mesh = trunk
-	tmi.material_override = trunk_mat
-	tmi.position.y = trunk_h * 0.5 - 0.2
-	body.add_child(tmi)
+	var trunk_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * s), Vector3.UP * (trunk_h * 0.5 - 0.2))
+	_add_scenery(_trunk_mesh, trunk_mat, body.transform * trunk_xf)
 
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.3 * s
@@ -300,16 +309,8 @@ func _make_tree(pos: Vector3, s: float, trunk_mat: Material, leaf_mat: Material)
 		blobs.append([Vector3(cos(a) * 1.1, 3.3 + rng.randf() * 0.7, sin(a) * 1.1), rng.randf_range(0.9, 1.25)])
 	for blob in blobs:
 		var r: float = blob[1] * s
-		var sm := SphereMesh.new()
-		sm.radius = r
-		sm.height = r * 2.0
-		sm.radial_segments = 20
-		sm.rings = 10
-		var lmi := MeshInstance3D.new()
-		lmi.mesh = sm
-		lmi.material_override = leaf_mat
-		lmi.position = (blob[0] as Vector3) * s
-		body.add_child(lmi)
+		var leaf_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * r), (blob[0] as Vector3) * s)
+		_add_scenery(_leaf_mesh, leaf_mat, body.transform * leaf_xf)
 
 
 func _scatter_rocks() -> void:
@@ -339,14 +340,12 @@ func _scatter_rocks() -> void:
 		body.scale = Vector3.ONE * s
 		add_child(body)
 
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = rock_mats[rng.randi() % rock_mats.size()]
-		body.add_child(mi)
+		_add_scenery(mesh, rock_mats[rng.randi() % rock_mats.size()], body.transform)
 		var col := CollisionShape3D.new()
 		col.shape = mesh.create_convex_shape()
 		body.add_child(col)
 		placed += 1
+	_flush_scenery()
 
 
 func _build_ruins() -> void:
@@ -417,36 +416,33 @@ func _apply_low_spec() -> void:
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 
 
-## 배경 소품(나무·바위·유적)의 메쉬 수백 개를 재질·구역별로 합쳐 그리기 호출 수를 크게 줄인다
-## (충돌체는 그대로 두고 보이는 메쉬만 합침)
+## 같은 모양과 재질을 공유하는 배경은 셀별로 함께 그린다. 충돌체는 각 소품의 원래 위치에 둔다.
 const BATCH_CELL := 50.0
 
 
-func _batch_scenery() -> void:
-	var groups := {}
-	for body in get_children():
-		if body == terrain or not body is StaticBody3D:
-			continue
-		for mi in body.get_children():
-			if not mi is MeshInstance3D or mi.mesh == null or mi.material_override == null:
-				continue
-			var xf: Transform3D = mi.global_transform
-			var key := "%d|%d|%d" % [mi.material_override.get_instance_id(),
-					floori(xf.origin.x / BATCH_CELL), floori(xf.origin.z / BATCH_CELL)]
-			if not groups.has(key):
-				var st := SurfaceTool.new()
-				st.begin(Mesh.PRIMITIVE_TRIANGLES)
-				groups[key] = {"mat": mi.material_override, "st": st}
-			for si in mi.mesh.get_surface_count():
-				groups[key].st.append_from(mi.mesh, si, xf)
-			body.remove_child(mi)
-			mi.free()
-	for key in groups:
-		var out := MeshInstance3D.new()
-		out.name = "Scenery"
-		out.mesh = groups[key].st.commit()
-		out.material_override = groups[key].mat
-		add_child(out)
+func _add_scenery(mesh: Mesh, mat: Material, xf: Transform3D) -> void:
+	var key := "%d|%d|%d|%d" % [mesh.get_instance_id(), mat.get_instance_id(),
+			floori(xf.origin.x / BATCH_CELL), floori(xf.origin.z / BATCH_CELL)]
+	if not _scenery_groups.has(key):
+		_scenery_groups[key] = {"mesh": mesh, "material": mat, "transforms": []}
+	_scenery_groups[key].transforms.append(xf)
+
+
+func _flush_scenery() -> void:
+	for group: Dictionary in _scenery_groups.values():
+		var transforms: Array = group.transforms
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = group.mesh
+		batch.instance_count = transforms.size()
+		for i in transforms.size():
+			batch.set_instance_transform(i, transforms[i])
+		var visual := MultiMeshInstance3D.new()
+		visual.name = "Scenery"
+		visual.multimesh = batch
+		visual.material_override = group.material
+		add_child(visual)
+	_scenery_groups.clear()
 
 
 # ---------------------------------------------------------------- 게임
