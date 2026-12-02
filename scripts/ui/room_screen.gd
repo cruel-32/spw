@@ -775,6 +775,8 @@ func _member_row(m: Dictionary, index: int, host: bool, teams: int, team: int, w
     var uid := String(m.get("uid", ""))
     var blocked := uid != "" and Net.blocked.has(uid)
     var st_text := "방장" if m.host else ("READY" if m.ready else "대기")
+    if m.get("reconnecting", false):
+        st_text = "재접속 중"
     var st_col: Color = UI.YELLOW if m.host else (UI.GOOD if m.ready else UI.MUTED)
     var tags := PackedStringArray()
     if compact:

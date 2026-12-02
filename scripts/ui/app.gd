@@ -4,8 +4,8 @@ extends Control
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const TITLE := preload("res://scripts/ui/title_screen.gd")
-const LOBBY := preload("res://scripts/ui/lobby_screen.gd")
-const ROOM := preload("res://scripts/ui/room_screen.gd")
+const LOBBY_PATH := "res://scripts/ui/lobby_screen.gd"
+const ROOM_PATH := "res://scripts/ui/room_screen.gd"
 const MANOR_LOBBY_PATH := "res://scripts/ui/manor_lobby.gd"      ## 깜깜 저택 대기룸 (꺼져 있으면 안 불러옴 — 빌드에서 빠짐)
 const GAME_SCENE := "res://scenes/match.tscn"
 const LoadingOverlay := preload("res://scripts/ui/loading_overlay.gd")
@@ -95,6 +95,7 @@ func _ready() -> void:
 
 
 func show_screen(screen: String) -> void:
+    var began := Time.get_ticks_msec()
     if _current:
         _current.queue_free()
     var s: Control
@@ -102,10 +103,10 @@ func show_screen(screen: String) -> void:
         "title":
             s = TITLE.new()
         "lobby":
-            s = LOBBY.new()
+            s = load(LOBBY_PATH).new()
         "room":
             var manor := GameRegistry.MANOR_ENABLED and String(Net.room.get("kind", "")) == "manor"
-            s = load(MANOR_LOBBY_PATH).new() if manor else ROOM.new()
+            s = load(MANOR_LOBBY_PATH if manor else ROOM_PATH).new()
     s.set("app", self)
     s.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     add_child(s)
@@ -113,6 +114,12 @@ func show_screen(screen: String) -> void:
         move_child(_toast, -1)
     _current = s
     current_name = screen
+    if screen == "title" and OS.has_feature("web"):
+        JavaScriptBridge.eval("performance.mark('spw-title-ready'); console.info('[load] navigation_to_title_ms=', Math.round(performance.now()))")
+    if screen == "lobby" and Net.connect_started_ms > 0:
+        print("[load] connect_to_lobby_ms=", Time.get_ticks_msec() - Net.connect_started_ms)
+        Net.connect_started_ms = 0
+    print("[load] screen=", screen, " build_ms=", Time.get_ticks_msec() - began, " engine_elapsed_ms=", Time.get_ticks_msec())
 
 
 func toast(text: String, color: Color = UI.INK) -> void:

@@ -12,12 +12,17 @@ var _frames := 0
 func _process(_delta: float) -> void:
     _frames += 1
     var tree := get_tree()
+    if game and game.get_meta("loading_song", false):
+        LoadingOverlay.open(tree, "곡 불러오는 중…")
+        return
     if game == null or not game.is_client():
         if _frames > 3:
             LoadingOverlay.close(tree)
             queue_free()
         return
     if _started():
+        if game.ready_sent_ms > 0:
+            print("[load] peer_wait_ms=", Time.get_ticks_msec() - int(game.ready_sent_ms))
         LoadingOverlay.close(tree)
         queue_free()
         return

@@ -68,19 +68,29 @@ func _ready() -> void:
 	rng.seed = 20261124
 	_setup_input()
 	noise_tex = _make_noise_texture(512, 0.012, 3, 7)
+	var began := Time.get_ticks_msec()
 	_build_environment()
 	_build_terrain()
+	print("[load] terrain_ms=", Time.get_ticks_msec() - began)
+	began = Time.get_ticks_msec()
 	if _show_ground:
 		_build_grass()
-		_scatter_trees()
-		_scatter_rocks()
-		_build_ruins()
-		_batch_scenery()
+		print("[load] grass_ms=", Time.get_ticks_msec() - began)
 	_apply_low_spec()
 	if menu_mode:
 		_start_menu_showcase()
 	else:
+		began = Time.get_ticks_msec()
 		_start_game()
+		print("[load] game_ms=", Time.get_ticks_msec() - began)
+	if _show_ground:
+		for stage: Callable in [_scatter_trees, _scatter_rocks, _build_ruins, _batch_scenery]:
+			await get_tree().process_frame
+			if not is_inside_tree() or is_queued_for_deletion():
+				return
+			began = Time.get_ticks_msec()
+			stage.call()
+			print("[load] ", stage.get_method(), "_ms=", Time.get_ticks_msec() - began)
 
 
 # ---------------------------------------------------------------- 입력
@@ -415,7 +425,7 @@ const BATCH_CELL := 50.0
 func _batch_scenery() -> void:
 	var groups := {}
 	for body in get_children():
-		if not body is StaticBody3D:
+		if body == terrain or not body is StaticBody3D:
 			continue
 		for mi in body.get_children():
 			if not mi is MeshInstance3D or mi.mesh == null or mi.material_override == null:

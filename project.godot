@@ -39,6 +39,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=4
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/spw_web_audio/plugin.cfg")
+
 [gui]
 
 theme/custom_font="res://fonts/Pretendard-SemiBold.otf"

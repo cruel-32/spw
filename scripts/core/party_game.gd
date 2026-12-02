@@ -162,6 +162,7 @@ const SETTLE_MAX_MS := 25000
 ##   _ready 직후 첫 몇 프레임은 셰이더 컴파일·텍스처 올리기로 몇 초씩 멈출 수 있다. 그 전에 알리면
 ##   서버가 카운트다운을 시작해 버려서, 느린 기기는 멈춰 있다 들어가 보니 다들 한참 달리고 있었다
 ##   → 프레임이 SETTLE_FRAMES 번 연속 SETTLE_FRAME_MS 안에 그려질 때(최대 25초)까지 기다린다
+var ready_sent_ms := 0
 var loaded_sent := false             ## 클라이언트: 화면이 준비돼 서버에 loaded 를 보냈나 (불러오는 중 표시 글자용)
 
 
@@ -182,6 +183,8 @@ func _settle_and_send() -> void:
         last = now
     if is_inside_tree():
         send_to_server(["loaded"])
+        ready_sent_ms = Time.get_ticks_msec()
+        print("[load] local_ready_ms=", ready_sent_ms - Net.match_requested_ms)
         loaded_sent = true
 
 

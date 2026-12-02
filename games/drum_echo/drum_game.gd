@@ -147,6 +147,7 @@ var _lat := -1.0                    ## 소리 출력 지연 (부드럽게 — �
 var _loop_base := 0                 ## 반주를 튼 회차 (반주 시계: 몇 바퀴째인지 직접 센다)
 var _loops := 0
 var _last_pos := 0.0
+var _sounds := {}
 var _focus_key := ""
 var _focus_since := 0.0
 
@@ -154,7 +155,9 @@ var _focus_since := 0.0
 func _ready() -> void:
     Sfx.bgm("")                     # 메뉴 음악 끄고 이 게임 반주를 직접 튼다 (박자를 맞춰야 해서)
     teams = int(online_match.get("teams", 0)) if is_online_match() else 2
-    if not is_client():
+    if online_match.has("song"):
+        _set_song(String(online_match.song))
+    elif not is_client():
         var rng := RandomNumberGenerator.new()
         rng.randomize()
         _set_song(Chart.pick_song(rng, _recent_songs))
@@ -175,7 +178,6 @@ func _ready() -> void:
     if is_client():
         Net.game_message.connect(on_server_message)
         Net.disconnected.connect(_on_net_disconnected)
-        send_loaded_when_settled()      # 화면이 부드럽게 그려지기 시작한 뒤에 (PartyGame)
         send_to_server(["diff", my_diff])
     # "게임 시작 준비 중…" 표시를 시작 신호(t0)가 오면 닫는다 (다른 게임은 add_common_ui 가 붙임)
     var watch: Node = LOADING_WATCH.new()
@@ -190,6 +192,23 @@ func _ready() -> void:
     if TOUCH_SCRIPT.should_enable():
         layer.add_child(ROTATE_HINT.new())
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    set_meta("loading_song", true)
+    _sounds = await Chart.prepare_audio(self, song_id)
+    set_meta("loading_song", false)
+    if _sounds.is_empty():
+        load("res://scripts/ui/loading_overlay.gd").close(get_tree())
+        watch.queue_free()
+        var message := AcceptDialog.new()
+        message.dialog_text = "곡을 불러오지 못했어요. 연결을 확인하고 다시 입장해 주세요."
+        add_child(message)
+        message.confirmed.connect(leave_to_menu)
+        message.canceled.connect(leave_to_menu)
+        message.popup_centered()
+        return
+    _music.stream = _sounds.backing
+    (_music.stream as AudioStreamOggVorbis).loop = false
+    if is_client():
+        send_loaded_when_settled()
 
 
 ## 쾌적하게: 이 게임은 무대만 보므로 그림자 범위를 좁히고 먼 풀은 숨긴다. 입력 지연이 적은 화면 동기화(mailbox)
@@ -501,11 +520,6 @@ func _set_song(id: String) -> void:
     turns = Chart.build_turns(teams, song_id)
     end_time = Chart.end_time(turns, song_id)
     _roll_step = Chart.beat_of(song_id) / 4.0
-    if _music:
-        _music.stop()
-        var st: AudioStreamOggVorbis = Chart.song_backing(song_id).duplicate()
-        st.loop = false             # 완성곡 한 번 (반복 없음)
-        _music.stream = st
 
 
 func _build_audio() -> void:
@@ -513,7 +527,6 @@ func _build_audio() -> void:
     _music.bus = "Music"
     _music.volume_db = MUSIC_DB
     add_child(_music)
-    _set_song(song_id)
     for i in 10:
         var p := AudioStreamPlayer.new()
         p.bus = "Sfx"
@@ -526,8 +539,12 @@ func _snd(name: String, db: float = 0.0, pitch: float = 1.0) -> void:
         return
     var p: AudioStreamPlayer = _sfx_pool.pop_front()
     _sfx_pool.append(p)
-    var kit := Chart.kit_at(song_id, song_time()) if name == "don" or name == "ka" else 0     # 구간마다 바뀌는 북 소리
-    p.stream = Chart.song_drum(song_id, 0, kit) if name == "don" else (Chart.song_drum(song_id, 1, kit) if name == "ka" else SND[name])
+    if name in ["don", "ka"]:
+        var kit := Chart.kit_at(song_id, song_time())
+        var key := name + ("_" + str(kit) if kit in [1, 2] else "")
+        p.stream = _sounds.get(key, SND[name])
+    else:
+        p.stream = SND[name]
     p.volume_db = db
     p.pitch_scale = pitch
     p.play()
@@ -1003,7 +1020,7 @@ func _shot_pose(age: float) -> Array:
 ##   반주가 0.3초 넘게 어긋나면 노트가 아니라 반주를 시계 쪽으로 옮기고, 2초 넘게(앱 멈춤 등) 어긋날 때만 시계를 바로 맞춘다
 ##   (예전: 0.25초 넘게 어긋나면 시계를 반주 위치로 바로 옮겨서 노트가 순간이동했음)
 func _sync_music(_delta: float) -> void:
-    if _music == null or t0 < 0.0:
+    if _music == null or not _music.stream or t0 < 0.0:
         return
     var now_us := Time.get_ticks_usec()
     var real_dt := 0.0 if _real_prev < 0 else (now_us - _real_prev) / 1000000.0
@@ -1234,6 +1251,8 @@ func _physics_process(delta: float) -> void:
             _emit(["start", t0, teams, song_id])
         return
     if t0 < 0.0:
+        if not _music or not _music.stream:
+            return
         t0 = net_now() + START_DELAY
         _emit(["start", t0, teams, song_id])
         return

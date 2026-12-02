@@ -5,6 +5,8 @@ const UI := preload("res://scripts/ui/ui_kit.gd")
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
 
 var app: Node
+var _cards := {}
+var _quick: Button
 var _grid: GridContainer
 var _empty: Control
 var _count_label: Label
@@ -103,6 +105,8 @@ func _ready() -> void:
     bar.add_child(UI.spacer())
     _code_btn = UI.plain_button("초대 코드로 들어가기")
     _code_btn.pressed.connect(func():
+        if not _cdialog:
+            _build_code_dialog()
         _c_code.text = ""
         _cdialog.visible = true
         _c_code.grab_focus())
@@ -112,6 +116,9 @@ func _ready() -> void:
         if app and app.has_method(&"start_offline_practice"):
             app.start_offline_practice("dark_manor"))
     bar.add_child(_practice_btn)
+    _quick = UI.yellow_button("바로 한 판")
+    _quick.pressed.connect(func(): Net.c_quick_play.rpc_id(1))
+    bar.add_child(_quick)
     var refresh := UI.plain_button("새로고침")
     refresh.custom_minimum_size.x = 120
     refresh.pressed.connect(func(): Net.request_rooms())
@@ -121,6 +128,8 @@ func _ready() -> void:
     create.add_theme_font_size_override("font_size", 23)
     create.pressed.connect(func():
         if GameRegistry.MANOR_ENABLED:
+            if not _pick:
+                _build_pick()
             _pick.visible = true
         else:
             _open_dialog())
@@ -162,10 +171,6 @@ func _ready() -> void:
     el.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _empty.add_child(el)
 
-    _build_dialog()
-    _build_pick()
-    _build_manor_dialog()
-    _build_code_dialog()
     _set_kind(kind)
     Net.room_list_updated.connect(_on_rooms)
     _on_rooms(Net.rooms)
@@ -185,13 +190,51 @@ func _update_columns() -> void:
 
 func _on_rooms(list: Array) -> void:
     _all_rooms = list
-    for c in _grid.get_children():
-        c.queue_free()
     var shown := list.filter(func(r): return String(r.get("kind", "party")) == kind)
     _empty.visible = shown.is_empty()
     _count_label.text = ("깜깜 저택  %d" if kind == "manor" else "방 목록  %d") % shown.size()
-    for r in shown:
-        _grid.add_child(_make_manor_card(r) if kind == "manor" else _make_card(r))
+    var present := {}
+    for i in shown.size():
+        var r: Dictionary = shown[i]
+        var id := int(r.id)
+        present[id] = true
+        var card: Control = _cards.get(id)
+        if card and card.get_meta("snapshot") == r:
+            continue
+        if card and kind == "party":
+            var old: Dictionary = card.get_meta("snapshot")
+            var common := r.duplicate()
+            for field in ["count", "max", "state"]:
+                common[field] = old[field]
+            if common == old:
+                _update_party_status(card, r)
+                card.set_meta("snapshot", r.duplicate(true))
+                continue
+        var focused := false
+        if card:
+            var owner := get_viewport().gui_get_focus_owner()
+            focused = owner != null and card.is_ancestor_of(owner)
+            _grid.remove_child(card)
+            card.queue_free()
+        card = _make_manor_card(r) if kind == "manor" else _make_card(r)
+        card.set_meta("snapshot", r.duplicate(true))
+        _cards[id] = card
+        _grid.add_child(card)
+        _grid.move_child(card, i)
+        if focused:
+            var buttons := card.find_children("*", "Button", true, false)
+            if not buttons.is_empty() and not buttons[0].disabled:
+                buttons[0].grab_focus()
+    for id in _cards.keys():
+        if not present.has(id):
+            var old: Control = _cards[id]
+            _grid.remove_child(old)
+            old.queue_free()
+            _cards.erase(id)
+    for i in shown.size():
+        var card: Control = _cards[int(shown[i].id)]
+        if card.get_index() != i:
+            _grid.move_child(card, i)
 
 
 ## 탭 바꾸기: 저택 탭은 패널이 어두운 밤 색
@@ -205,6 +248,7 @@ func _set_kind(k: String) -> void:
     else:
         _panel.remove_theme_stylebox_override("panel")
     _count_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55) if manor else UI.TEXT)
+    _quick.visible = not manor
     _code_btn.visible = manor
     _practice_btn.visible = manor
     _exp_note.visible = manor
@@ -285,8 +329,9 @@ func _make_card(r: Dictionary) -> Control:
     info.add_child(UI.label("%s%s  ·  방장 %s" % [gname, ("" if rounds <= 1 else " 외 · %d라운드" % rounds), r.host_nick], 15, UI.MUTED))
     var chips := UI.hbox(10)
     info.add_child(chips)
-    chips.add_child(UI.badge("게임 중" if playing else ("가득 참" if full else "대기 중"),
-            UI.DANGER if playing else (UI.MUTED if full else UI.GOOD)))
+    var status := UI.badge("", UI.GOOD)
+    chips.add_child(status)
+    card.set_meta("status", status)
     if int(r.get("teams", 0)) >= 2:
         chips.add_child(UI.badge("%d팀전" % int(r.teams), UI.PRIMARY))
     if r.bot_fill:
@@ -295,7 +340,8 @@ func _make_card(r: Dictionary) -> Control:
     var right := UI.vbox(10)
     right.alignment = BoxContainer.ALIGNMENT_CENTER
     h.add_child(right)
-    var count := UI.heading("%d / %d" % [r.count, r.max], 26)
+    var count := UI.heading("", 26)
+    card.set_meta("count", count)
     count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     right.add_child(count)
     var join := UI.secondary_button("입장")
@@ -304,7 +350,19 @@ func _make_card(r: Dictionary) -> Control:
     var rid := int(r.id)
     join.pressed.connect(func(): Net.join_room(rid))
     right.add_child(join)
+    card.set_meta("join", join)
+    _update_party_status(card, r)
     return card
+
+
+func _update_party_status(card: Control, r: Dictionary) -> void:
+    var playing: bool = r.state == "playing"
+    var full: bool = r.count >= r.max
+    var status: PanelContainer = card.get_meta("status")
+    (status.get_child(0) as Label).text = "게임 중" if playing else ("가득 참" if full else "대기 중")
+    (status.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = UI.DANGER if playing else (UI.MUTED if full else UI.GOOD)
+    (card.get_meta("count") as Label).text = "%d / %d" % [r.count, r.max]
+    (card.get_meta("join") as Button).disabled = playing or full
 
 
 # ---------------------------------------------------------------- 방 만들기 창
@@ -510,6 +568,8 @@ func _on_carousel_input(event: InputEvent) -> void:
 
 
 func _open_dialog() -> void:
+    if not _dialog:
+        _build_dialog()
     _select_game(_d_game_index)
     _d_name.text = "%s의 방" % Net.nickname
     _dialog.visible = true
@@ -615,6 +675,8 @@ func _build_manor_dialog() -> void:
 
 
 func _open_manor_dialog() -> void:
+    if not _mdialog:
+        _build_manor_dialog()
     _m_name.text = "%s의 저택" % Net.nickname
     _mdialog.visible = true
     if not Fighter.touch_device():

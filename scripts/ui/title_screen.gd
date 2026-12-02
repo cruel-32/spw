@@ -48,7 +48,10 @@ func _ready() -> void:
     help_btn.pressed.connect(_show_help)
     top.add_child(help_btn)
     var info_btn := UI.pill_button("정보")
-    info_btn.pressed.connect(func(): _info.visible = true)
+    info_btn.pressed.connect(func():
+        if not _info:
+            _build_info()
+        _info.visible = true)
     top.add_child(info_btn)
     # PC 앱: 게임 끄기 (웹·모바일은 브라우저/OS 가 닫으므로 없음)
     if not OS.has_feature("web") and not OS.has_feature("mobile"):
@@ -167,8 +170,6 @@ func _ready() -> void:
     _status.visible = false
     cv.add_child(_status)
 
-    _build_help()
-    _build_info()
     if OS.has_feature("web"):
         _build_web_promo()
     _build_update_ui()
@@ -177,6 +178,10 @@ func _ready() -> void:
     Net.connected.connect(_on_connected)
     Net.connection_failed.connect(_on_failed)
     Net.login_result.connect(_on_login_result)
+    if Net.reconnect_nick != "":
+        _nick.text = Net.reconnect_nick
+        Net.reconnect_nick = ""
+        _start_connect.call_deferred(Net._last_url, Net.server_name, 4)
     if not Fighter.touch_device():
         _nick.grab_focus.call_deferred()
 
@@ -540,6 +545,8 @@ func _on_delete_account() -> void:
 
 
 func _show_help() -> void:
+    if not _help:
+        _build_help()
     _help.visible = true
     _fit_help()
 

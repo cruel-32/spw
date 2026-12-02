@@ -28,7 +28,7 @@ const Teams := preload("res://scripts/core/teams.gd")
 const WordFilter := preload("res://scripts/core/word_filter.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
-const PROTOCOL_VERSION := 68
+const PROTOCOL_VERSION := 69
 const LOGIN_TIMEOUT := 6.0
 const DEFAULT_PORT := 7777
 const DEFAULT_TEAMS := 2                    # 새 방의 기본 모드: 2팀전 (0 = 개인전)
@@ -66,6 +66,7 @@ var my_id := 0
 var nickname := ""
 var rooms: Array = []
 var room: Dictionary = {}               # 현재 방 스냅샷 (없으면 빈 딕셔너리)
+var match_requested_ms := 0
 var match_config: Dictionary = {}       # 게임 시작 시 받은 방 정보 (게임 씬에서 사용)
 var chat_log: Array = []                # 현재 방 채팅 기록 [{nick, text, system}]
 var blocked: Dictionary = {}            # 클라이언트: 차단한 사람 uid -> 닉네임 (이 기기에만 저장, 채팅 숨김)
@@ -80,6 +81,11 @@ var _ping_timer := 0.0
 var _ping_count := 0
 
 # ---- 서버 상태
+const RESUME_MS := 30000
+var _reserved := {}  # old peer -> expiration (monotonic ms)
+var _resume_secret := ""
+var _last_url := ""
+var reconnect_nick := ""
 var _players := {}                      # peer_id -> {nick, room}
 var _client_versions := {}              # peer_id -> 게임 버전 (x_hello 로 받음)
 var _client_devices := {}               # peer_id -> 기기 ID (y_device 로 받음, 제재 기준)
@@ -180,6 +186,9 @@ static func start_block_reason(r: Dictionary) -> String:
     if r.get("state", "") != "waiting":
         return "이미 게임 중입니다"
     var members: Array = r.get("members", [])
+    for member in members:
+        if member.get("reconnecting", false):
+            return "재접속 중인 플레이어를 기다리고 있어요"
     if String(r.get("kind", "")) == "manor":
         if members.size() < manor_min():
             return "깜깜 저택은 %d명 이상 모여야 시작할 수 있어요" % manor_min()
@@ -236,6 +245,8 @@ func start_server(port: int) -> Error:
 
 func _on_peer_connected(id: int) -> void:
     if is_server:
+        if _reserved.has(id):
+            _expire_seat(id)
         print("[server] 접속 %d" % id)
 
 
@@ -248,9 +259,21 @@ func _on_peer_disconnected(id: int) -> void:
     _pending_logins.erase(id)
     if _players.has(id):
         print("[server] 퇴장 %s (%d)" % [_players[id].nick, id])
+        var rid := int(_players[id].room)
+        if _rooms.has(rid) and _rooms[rid].state == "waiting":
+            _reserved[id] = Time.get_ticks_msec() + RESUME_MS
+            _send_room(rid)
+            return
         _leave_room(id, "접속 끊김")
         _track(id, "logout", {"secs": int(Time.get_unix_time_from_system() - float(_players[id].get("login_t", Time.get_unix_time_from_system())))})
         _players.erase(id)
+
+
+func _expire_seat(pid: int) -> void:
+    _leave_room(pid, "재접속 시간 만료")
+    _reserved.erase(pid)
+    _track(pid, "logout", {})
+    _players.erase(pid)
 
 
 func _sender() -> int:
@@ -258,7 +281,7 @@ func _sender() -> int:
     return id if _players.has(id) else 0
 
 
-func _validate_nick(nick: String) -> String:
+func _validate_nick(nick: String, except_id: int = 0) -> String:
     if nick.length() < NICK_MIN or nick.length() > NICK_MAX:
         return "닉네임은 %d~%d자여야 합니다" % [NICK_MIN, NICK_MAX]
     if _nick_regex.search(nick) == null:
@@ -266,7 +289,7 @@ func _validate_nick(nick: String) -> String:
     if WordFilter.contains(nick):
         return "쓸 수 없는 단어가 들어 있는 닉네임입니다"
     for id in _players:
-        if String(_players[id].nick).to_lower() == nick.to_lower():
+        if id != except_id and String(_players[id].nick).to_lower() == nick.to_lower():
             return "이미 사용 중인 닉네임입니다"
     return ""
 
@@ -277,7 +300,7 @@ func _room_snapshot(rid: int) -> Dictionary:
     for pid in r.members:
         members.append({
             "id": pid,
-            "nick": _players[pid].nick,
+            "nick": _players[pid].nick, "reconnecting": _reserved.has(pid),
             "ready": r.ready.get(pid, false),
             "host": pid == r.host,
             "team": int(r.team.get(pid, 0)),
@@ -321,7 +344,7 @@ func _public_rooms() -> Array:
 
 
 func _peer_alive(pid: int) -> bool:
-    return multiplayer.get_peers().has(pid)
+    return not _reserved.has(pid) and multiplayer.get_peers().has(pid)
 
 
 func _broadcast_room_list() -> void:
@@ -560,6 +583,9 @@ func _process(delta: float) -> void:
     if not is_server:
         _update_clock(delta)
         return
+    for pid in _reserved.keys():
+        if Time.get_ticks_msec() >= int(_reserved[pid]):
+            _expire_seat(pid)
     _tick_series()
     if _status_server == null:
         return
@@ -650,7 +676,7 @@ td,th{padding:8px;border-bottom:1px solid #eef;text-align:left}</style>
 
 # ---- 클라이언트 → 서버 요청
 @rpc("any_peer", "call_remote", "reliable")
-func c_login(nick: String, protocol: int) -> void:
+func c_login(nick: String, protocol: int, secret: String = "") -> void:
     if not is_server:
         return
     var id := multiplayer.get_remote_sender_id()
@@ -672,15 +698,15 @@ func c_login(nick: String, protocol: int) -> void:
     # 온라인은 계정 로그인 필수 (관리 서버가 있을 때). 토큰 확인이 아직이면 끝날 때 이어서 처리
     if _accounts_required():
         if not _client_accounts.has(id):
-            _pending_logins[id] = [nick]         # y_auth 확인이 끝나면 _finish_login
+            _pending_logins[id] = [nick, secret]         # y_auth 확인이 끝나면 _finish_login
             return
         if (_client_accounts[id] as Dictionary).is_empty():
             s_login_result.rpc_id(id, false, "계정 로그인이 필요해요. 첫 화면에서 로그인해 주세요")
             return
-    _finish_login(id, nick)
+    _finish_login(id, nick, secret)
 
 
-func _finish_login(id: int, nick: String) -> void:
+func _finish_login(id: int, nick: String, secret: String = "") -> void:
     var dev := String(_client_devices.get(id, ""))
     if dev == "":
         dev = "srv" + Crypto.new().generate_random_bytes(12).hex_encode()     # 기기 ID 를 안 보낸 경우 (이 접속에만)
@@ -690,7 +716,13 @@ func _finish_login(id: int, nick: String) -> void:
         s_login_result.rpc_id(id, false, "이용이 제한된 계정입니다%s. 문의: 정보 → 이메일" % _until_text(ban))
         return
     nick = nick.strip_edges()
-    var err := _validate_nick(nick)
+    var previous := 0
+    for pid in _reserved:
+        var old: Dictionary = _players[pid]
+        if old.nick == nick and old.account == acc_id and old.secret == secret and Time.get_ticks_msec() < int(_reserved[pid]):
+            previous = int(pid)
+            break
+    var err := _validate_nick(nick, previous)
     if err != "":
         s_login_result.rpc_id(id, false, err)
         return
@@ -699,8 +731,43 @@ func _finish_login(id: int, nick: String) -> void:
     print("[server] 로그인 %s (%d)" % [nick, id])
     _players[id]["login_t"] = Time.get_unix_time_from_system()
     _track(id, "login", {"ver": String(_client_versions.get(id, ""))})
+    _players[id].secret = Crypto.new().generate_random_bytes(32).hex_encode()
     s_login_result.rpc_id(id, true, nick)
+    s_resume_secret.rpc_id(id, _players[id].secret)
+    if previous:
+        var rid := int(_players[previous].room)
+        _reserved.erase(previous)
+        _players.erase(previous)
+        if _rooms.has(rid):
+            var r: Dictionary = _rooms[rid]
+            _players[id].room = rid
+            r.members[r.members.find(previous)] = id
+            if r.host == previous:
+                r.host = id
+            for map: Dictionary in [r.team, r.ready]:
+                if map.has(previous):
+                    map[id] = map[previous]
+                    map.erase(previous)
+            _send_room(rid)
+            _broadcast_room_list()
+            return
     s_room_list.rpc_id(id, _public_rooms())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func c_quick_play() -> void:
+    var id := _sender()
+    if not is_server or not id or _players[id].room != 0:
+        return
+    if maintenance.on:
+        s_error.rpc_id(id, _maintenance_text())
+        return
+    for rid in _rooms:
+        var r: Dictionary = _rooms[rid]
+        if r.state == "waiting" and not r.get("_starting", false) and r.get("kind", "party") == "party" and not r.get("private", false) and r.members.size() < r.max and _peer_alive(r.host):
+            _join_room_as(id, rid)
+            return
+    _create_party_room(id, "바로 한 판", 6, true, GameRegistry.default_id(), 1)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -712,7 +779,10 @@ func c_request_rooms() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func c_create_room(room_name: String, max_players: int, bot_fill: bool, game_id: String) -> void:
-    var id := _sender()
+    _create_party_room(_sender(), room_name, max_players, bot_fill, game_id, DEFAULT_ROUNDS)
+
+
+func _create_party_room(id: int, room_name: String, max_players: int, bot_fill: bool, game_id: String, rounds: int) -> void:
     if not is_server or id == 0:
         return
     if maintenance.on:
@@ -731,7 +801,7 @@ func c_create_room(room_name: String, max_players: int, bot_fill: bool, game_id:
         "id": rid, "name": room_name, "host": id, "game": module.id,
         "max": clampi(max_players, 2, mini(MAX_PLAYERS_LIMIT, module.max_players)), "bot_fill": bot_fill,
         "state": "waiting", "members": [id], "ready": {}, "returned": {},
-        "rounds": DEFAULT_ROUNDS, "round_games": [module.id, module.id, module.id].slice(0, DEFAULT_ROUNDS), "series": {},
+        "rounds": rounds, "round_games": [module.id, module.id, module.id].slice(0, rounds), "series": {},
         "teams": DEFAULT_TEAMS, "team": {},
     }
     var r0: Dictionary = _rooms[rid]
@@ -912,6 +982,9 @@ func c_kick(target: int) -> void:
     var rid := int(_players[id].room)
     if rid == 0 or _rooms[rid].host != id or target == id or not _rooms[rid].members.has(target):
         return
+    if _reserved.has(target):
+        _expire_seat(target)
+        return
     _leave_room(target, "방장에 의해 강퇴되었습니다")
 
 
@@ -956,7 +1029,8 @@ func c_chat(text: String) -> void:
         g.on_chat(id, text)
         return
     for pid in r.members:
-        s_chat.rpc_id(pid, _players[id].nick, text, false)
+        if _peer_alive(pid):
+            s_chat.rpc_id(pid, _players[id].nick, text, false)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1155,6 +1229,11 @@ func s_login_result(ok: bool, message: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func s_resume_secret(value: String) -> void:
+    _resume_secret = value
+
+
+@rpc("authority", "call_remote", "reliable")
 func s_room_list(list: Array) -> void:
     rooms = list
     room_list_updated.emit(list)
@@ -1165,11 +1244,18 @@ func s_room_state(snap: Dictionary) -> void:
     if room.get("id", -1) != snap.get("id", -2):
         chat_log.clear()
     room = snap
+    if room.state == "waiting":
+        var choice := String(room.get("game", ""))
+        var module = GameRegistry.find(choice)
+        if module:
+            _prefetch_game(module.game_script_path)
     room_updated.emit(snap)
 
 
 @rpc("authority", "call_remote", "reliable")
 func s_left_room(reason: String) -> void:
+    _prefetch_path = ""
+    _prefetched = null
     room = {}
     chat_log.clear()
     left_room.emit(reason)
@@ -1190,6 +1276,7 @@ func s_chat(nick: String, text: String, system: bool) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func s_game_start(snap: Dictionary) -> void:
+    match_requested_ms = Time.get_ticks_msec()
     room = snap
     match_config = snap.duplicate(true)
     match_config["my_id"] = my_id
@@ -1237,8 +1324,42 @@ static func normalize_url(text: String) -> String:
     return "wss://%s%s" % [host, (":" + port) if port != "" else ""]
 
 
+var _prefetch_path := ""
+var _prefetched: Script
+
+
+func _prefetch_game(game_script_path: String) -> void:
+    if _prefetch_path == game_script_path:
+        return
+    _prefetch_path = game_script_path
+    _prefetched = null
+    _load_preview(game_script_path)
+
+
+func _load_preview(path: String) -> void:
+    var tree := get_tree()
+    await tree.process_frame
+    if _prefetch_path != path:
+        return
+    if ResourceLoader.load_threaded_request(path) != OK:
+        return
+    while ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+        await tree.process_frame
+    if ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+        var script: Script = ResourceLoader.load_threaded_get(path)
+        if _prefetch_path == path:
+            _prefetched = script
+
+
+var connect_started_ms := 0
+
+
 func connect_to_server(url: String, display_name: String = "") -> void:
+    connect_started_ms = Time.get_ticks_msec()
     _reset_client()
+    if _last_url != normalize_url(url):
+        _resume_secret = ""
+    _last_url = normalize_url(url)
     server_name = display_name
     var peer := WebSocketMultiplayerPeer.new()
     peer.outbound_buffer_size = WS_BUFFER
@@ -1264,7 +1385,7 @@ func login(nick: String) -> void:
     x_hello.rpc_id(1, Boot.version())      # 같은 연결에서 순서대로 도착 (reliable)
     y_device.rpc_id(1, device_id())
     y_auth.rpc_id(1, Account.token)
-    c_login.rpc_id(1, nick, PROTOCOL_VERSION)
+    c_login.rpc_id(1, nick, PROTOCOL_VERSION, _resume_secret)
 
 
 func request_rooms() -> void:
@@ -1327,6 +1448,8 @@ func return_to_room() -> void:
 
 
 func _reset_client() -> void:
+    _prefetch_path = ""
+    _prefetched = null
     _connecting = false
     _clock_samples.clear()
     _clock_synced = false
@@ -1359,6 +1482,7 @@ func _on_connection_failed() -> void:
 
 
 func _on_server_disconnected() -> void:
+    reconnect_nick = nickname if room.get("state", "") == "waiting" else ""
     multiplayer.multiplayer_peer = null
     _reset_client()
     disconnected.emit()
@@ -1429,6 +1553,12 @@ func _start_round(rid: int) -> void:
     s.next_at = 0.0
     var snap := _room_snapshot(rid)
     snap["game"] = s.game
+    if s.game == "drum_echo":
+        var chart = load("res://games/drum_echo/chart.gd")
+        var recent: Array = r.get("recent_songs", [])
+        snap["song"] = chart.pick_song(RandomNumberGenerator.new(), recent)
+        recent.append(snap.song)
+        r["recent_songs"] = recent.slice(-6)
     # 경기에는 이번 라운드 참가자만 (방으로 돌아간 사람 제외)
     snap["members"] = snap.members.filter(func(m): return players.has(int(m.id)))
     var module = GameRegistry.get_or_default(s.game)
@@ -1836,7 +1966,7 @@ func y_auth(token: String) -> void:
         if acc.is_empty():
             s_login_result.rpc_id(id, false, "계정 로그인이 필요해요. 첫 화면에서 로그인해 주세요")
         else:
-            _finish_login(id, String(args[0]).strip_edges())
+            _finish_login(id, String(args[0]).strip_edges(), String(args[1]))
 
 
 ## 관리 서버 /internal 호출 → 응답 JSON (실패하면 빈 딕셔너리)

@@ -18,6 +18,33 @@ func generate(material: Material) -> void:
     n = size + 1
     half = size * 0.5
 
+    # Keep only the latest arena geometry, shared by worlds in this tree.
+    var root := get_tree().root
+    var cache: Dictionary = root.get_meta("spw_terrain", {})
+    if cache.get("size") != size or cache.get("seed") != noise_seed or cache.get("flat_half") != flat_half:
+        _generate_heights()
+        var shape := HeightMapShape3D.new()
+        shape.map_width = n
+        shape.map_depth = n
+        shape.map_data = heights
+        cache = {"size": size, "seed": noise_seed, "flat_half": flat_half, "heights": heights, "mesh": null, "shape": shape}
+        root.set_meta("spw_terrain", cache)
+    else:
+        heights = cache.heights
+    if not headless:
+        if cache.mesh == null:
+            cache.mesh = _build_mesh()
+        var mi := MeshInstance3D.new()
+        mi.name = "TerrainMesh"
+        mi.mesh = cache.mesh
+        mi.material_override = material
+        add_child(mi)
+    var col := CollisionShape3D.new()
+    col.shape = cache.shape
+    add_child(col)
+
+
+func _generate_heights() -> void:
     _hills = FastNoiseLite.new()
     _hills.seed = noise_seed
     _hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -33,9 +60,6 @@ func generate(material: Material) -> void:
         for x in n:
             heights[z * n + x] = _height_fn(x - half, z - half)
 
-    if not headless:
-        _build_mesh(material)
-    _build_collision()
 
 
 func _height_fn(x: float, z: float) -> float:
@@ -50,7 +74,7 @@ func _height_fn(x: float, z: float) -> float:
     return h
 
 
-func _build_mesh(material: Material) -> void:
+func _build_mesh() -> ArrayMesh:
     var verts := PackedVector3Array()
     var normals := PackedVector3Array()
     var uvs := PackedVector2Array()
@@ -91,22 +115,7 @@ func _build_mesh(material: Material) -> void:
 
     var mesh := ArrayMesh.new()
     mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-    mesh.surface_set_material(0, material)
-
-    var mi := MeshInstance3D.new()
-    mi.name = "TerrainMesh"
-    mi.mesh = mesh
-    add_child(mi)
-
-
-func _build_collision() -> void:
-    var shape := HeightMapShape3D.new()
-    shape.map_width = n
-    shape.map_depth = n
-    shape.map_data = heights
-    var col := CollisionShape3D.new()
-    col.shape = shape
-    add_child(col)
+    return mesh
 
 
 ## 월드 좌표 (x, z)의 지형 높이 (쌍선형 보간)

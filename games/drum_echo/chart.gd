@@ -9,36 +9,36 @@ extends RefCounted
 
 ## 곡 목록. 곡마다 반주와 노트 (tools/music/song_<id>.py 로 만듦). 경기마다 서버가 하나를 골라 "start" 로 알린다
 const SONGS := {
-    "funk": {"data": preload("res://audio/drum/songs/funk/song.gd"), "backing": preload("res://audio/drum/songs/funk/backing.ogg"), "don": preload("res://audio/drum/songs/funk/don.wav"), "ka": preload("res://audio/drum/songs/funk/ka.wav"), "don1": preload("res://audio/drum/songs/funk/don_1.wav"), "ka1": preload("res://audio/drum/songs/funk/ka_1.wav"), "don2": preload("res://audio/drum/songs/funk/don_2.wav"), "ka2": preload("res://audio/drum/songs/funk/ka_2.wav")},
-    "rock": {"data": preload("res://audio/drum/songs/rock/song.gd"), "backing": preload("res://audio/drum/songs/rock/backing.ogg"), "don": preload("res://audio/drum/songs/rock/don.wav"), "ka": preload("res://audio/drum/songs/rock/ka.wav"), "don1": preload("res://audio/drum/songs/rock/don_1.wav"), "ka1": preload("res://audio/drum/songs/rock/ka_1.wav"), "don2": preload("res://audio/drum/songs/rock/don_2.wav"), "ka2": preload("res://audio/drum/songs/rock/ka_2.wav")},
-    "hiphop": {"data": preload("res://audio/drum/songs/hiphop/song.gd"), "backing": preload("res://audio/drum/songs/hiphop/backing.ogg"), "don": preload("res://audio/drum/songs/hiphop/don.wav"), "ka": preload("res://audio/drum/songs/hiphop/ka.wav"), "don1": preload("res://audio/drum/songs/hiphop/don_1.wav"), "ka1": preload("res://audio/drum/songs/hiphop/ka_1.wav"), "don2": preload("res://audio/drum/songs/hiphop/don_2.wav"), "ka2": preload("res://audio/drum/songs/hiphop/ka_2.wav")},
-    "disco": {"data": preload("res://audio/drum/songs/disco/song.gd"), "backing": preload("res://audio/drum/songs/disco/backing.ogg"), "don": preload("res://audio/drum/songs/disco/don.wav"), "ka": preload("res://audio/drum/songs/disco/ka.wav"), "don1": preload("res://audio/drum/songs/disco/don_1.wav"), "ka1": preload("res://audio/drum/songs/disco/ka_1.wav"), "don2": preload("res://audio/drum/songs/disco/don_2.wav"), "ka2": preload("res://audio/drum/songs/disco/ka_2.wav")},
-    "gugak": {"data": preload("res://audio/drum/songs/gugak/song.gd"), "backing": preload("res://audio/drum/songs/gugak/backing.ogg"), "don": preload("res://audio/drum/songs/gugak/don.wav"), "ka": preload("res://audio/drum/songs/gugak/ka.wav"), "don1": preload("res://audio/drum/songs/gugak/don_1.wav"), "ka1": preload("res://audio/drum/songs/gugak/ka_1.wav"), "don2": preload("res://audio/drum/songs/gugak/don_2.wav"), "ka2": preload("res://audio/drum/songs/gugak/ka_2.wav")},
-    "chip": {"data": preload("res://audio/drum/songs/chip/song.gd"), "backing": preload("res://audio/drum/songs/chip/backing.ogg"), "don": preload("res://audio/drum/songs/chip/don.wav"), "ka": preload("res://audio/drum/songs/chip/ka.wav"), "don1": preload("res://audio/drum/songs/chip/don_1.wav"), "ka1": preload("res://audio/drum/songs/chip/ka_1.wav"), "don2": preload("res://audio/drum/songs/chip/don_2.wav"), "ka2": preload("res://audio/drum/songs/chip/ka_2.wav")},
-    "lofi": {"data": preload("res://audio/drum/songs/lofi/song.gd"), "backing": preload("res://audio/drum/songs/lofi/backing.ogg"), "don": preload("res://audio/drum/songs/lofi/don.wav"), "ka": preload("res://audio/drum/songs/lofi/ka.wav"), "don1": preload("res://audio/drum/songs/lofi/don_1.wav"), "ka1": preload("res://audio/drum/songs/lofi/ka_1.wav"), "don2": preload("res://audio/drum/songs/lofi/don_2.wav"), "ka2": preload("res://audio/drum/songs/lofi/ka_2.wav")},
-    "reggae": {"data": preload("res://audio/drum/songs/reggae/song.gd"), "backing": preload("res://audio/drum/songs/reggae/backing.ogg"), "don": preload("res://audio/drum/songs/reggae/don.wav"), "ka": preload("res://audio/drum/songs/reggae/ka.wav"), "don1": preload("res://audio/drum/songs/reggae/don_1.wav"), "ka1": preload("res://audio/drum/songs/reggae/ka_1.wav"), "don2": preload("res://audio/drum/songs/reggae/don_2.wav"), "ka2": preload("res://audio/drum/songs/reggae/ka_2.wav")},
-    "march": {"data": preload("res://audio/drum/songs/march/song.gd"), "backing": preload("res://audio/drum/songs/march/backing.ogg"), "don": preload("res://audio/drum/songs/march/don.wav"), "ka": preload("res://audio/drum/songs/march/ka.wav"), "don1": preload("res://audio/drum/songs/march/don_1.wav"), "ka1": preload("res://audio/drum/songs/march/ka_1.wav"), "don2": preload("res://audio/drum/songs/march/don_2.wav"), "ka2": preload("res://audio/drum/songs/march/ka_2.wav")},
-    "trot": {"data": preload("res://audio/drum/songs/trot/song.gd"), "backing": preload("res://audio/drum/songs/trot/backing.ogg"), "don": preload("res://audio/drum/songs/trot/don.wav"), "ka": preload("res://audio/drum/songs/trot/ka.wav"), "don1": preload("res://audio/drum/songs/trot/don_1.wav"), "ka1": preload("res://audio/drum/songs/trot/ka_1.wav"), "don2": preload("res://audio/drum/songs/trot/don_2.wav"), "ka2": preload("res://audio/drum/songs/trot/ka_2.wav")},
-    "bossa": {"data": preload("res://audio/drum/songs/bossa/song.gd"), "backing": preload("res://audio/drum/songs/bossa/backing.ogg"), "don": preload("res://audio/drum/songs/bossa/don.wav"), "ka": preload("res://audio/drum/songs/bossa/ka.wav"), "don1": preload("res://audio/drum/songs/bossa/don_1.wav"), "ka1": preload("res://audio/drum/songs/bossa/ka_1.wav"), "don2": preload("res://audio/drum/songs/bossa/don_2.wav"), "ka2": preload("res://audio/drum/songs/bossa/ka_2.wav")},
-    "house": {"data": preload("res://audio/drum/songs/house/song.gd"), "backing": preload("res://audio/drum/songs/house/backing.ogg"), "don": preload("res://audio/drum/songs/house/don.wav"), "ka": preload("res://audio/drum/songs/house/ka.wav"), "don1": preload("res://audio/drum/songs/house/don_1.wav"), "ka1": preload("res://audio/drum/songs/house/ka_1.wav"), "don2": preload("res://audio/drum/songs/house/don_2.wav"), "ka2": preload("res://audio/drum/songs/house/ka_2.wav")},
-    "kpop": {"data": preload("res://audio/drum/songs/kpop/song.gd"), "backing": preload("res://audio/drum/songs/kpop/backing.ogg"), "don": preload("res://audio/drum/songs/kpop/don.wav"), "ka": preload("res://audio/drum/songs/kpop/ka.wav"), "don1": preload("res://audio/drum/songs/kpop/don_1.wav"), "ka1": preload("res://audio/drum/songs/kpop/ka_1.wav"), "don2": preload("res://audio/drum/songs/kpop/don_2.wav"), "ka2": preload("res://audio/drum/songs/kpop/ka_2.wav")},
-    "salsa": {"data": preload("res://audio/drum/songs/salsa/song.gd"), "backing": preload("res://audio/drum/songs/salsa/backing.ogg"), "don": preload("res://audio/drum/songs/salsa/don.wav"), "ka": preload("res://audio/drum/songs/salsa/ka.wav"), "don1": preload("res://audio/drum/songs/salsa/don_1.wav"), "ka1": preload("res://audio/drum/songs/salsa/ka_1.wav"), "don2": preload("res://audio/drum/songs/salsa/don_2.wav"), "ka2": preload("res://audio/drum/songs/salsa/ka_2.wav")},
-    "afro": {"data": preload("res://audio/drum/songs/afro/song.gd"), "backing": preload("res://audio/drum/songs/afro/backing.ogg"), "don": preload("res://audio/drum/songs/afro/don.wav"), "ka": preload("res://audio/drum/songs/afro/ka.wav"), "don1": preload("res://audio/drum/songs/afro/don_1.wav"), "ka1": preload("res://audio/drum/songs/afro/ka_1.wav"), "don2": preload("res://audio/drum/songs/afro/don_2.wav"), "ka2": preload("res://audio/drum/songs/afro/ka_2.wav")},
-    "country": {"data": preload("res://audio/drum/songs/country/song.gd"), "backing": preload("res://audio/drum/songs/country/backing.ogg"), "don": preload("res://audio/drum/songs/country/don.wav"), "ka": preload("res://audio/drum/songs/country/ka.wav"), "don1": preload("res://audio/drum/songs/country/don_1.wav"), "ka1": preload("res://audio/drum/songs/country/ka_1.wav"), "don2": preload("res://audio/drum/songs/country/don_2.wav"), "ka2": preload("res://audio/drum/songs/country/ka_2.wav")},
-    "metal": {"data": preload("res://audio/drum/songs/metal/song.gd"), "backing": preload("res://audio/drum/songs/metal/backing.ogg"), "don": preload("res://audio/drum/songs/metal/don.wav"), "ka": preload("res://audio/drum/songs/metal/ka.wav"), "don1": preload("res://audio/drum/songs/metal/don_1.wav"), "ka1": preload("res://audio/drum/songs/metal/ka_1.wav"), "don2": preload("res://audio/drum/songs/metal/don_2.wav"), "ka2": preload("res://audio/drum/songs/metal/ka_2.wav")},
-    "dnb": {"data": preload("res://audio/drum/songs/dnb/song.gd"), "backing": preload("res://audio/drum/songs/dnb/backing.ogg"), "don": preload("res://audio/drum/songs/dnb/don.wav"), "ka": preload("res://audio/drum/songs/dnb/ka.wav"), "don1": preload("res://audio/drum/songs/dnb/don_1.wav"), "ka1": preload("res://audio/drum/songs/dnb/ka_1.wav"), "don2": preload("res://audio/drum/songs/dnb/don_2.wav"), "ka2": preload("res://audio/drum/songs/dnb/ka_2.wav")},
-    "picnic": {"data": preload("res://audio/drum/songs/picnic/song.gd"), "backing": preload("res://audio/drum/songs/picnic/backing.ogg"), "don": preload("res://audio/drum/songs/picnic/don.wav"), "ka": preload("res://audio/drum/songs/picnic/ka.wav"), "don1": preload("res://audio/drum/songs/picnic/don_1.wav"), "ka1": preload("res://audio/drum/songs/picnic/ka_1.wav"), "don2": preload("res://audio/drum/songs/picnic/don_2.wav"), "ka2": preload("res://audio/drum/songs/picnic/ka_2.wav")},
-    "morning": {"data": preload("res://audio/drum/songs/morning/song.gd"), "backing": preload("res://audio/drum/songs/morning/backing.ogg"), "don": preload("res://audio/drum/songs/morning/don.wav"), "ka": preload("res://audio/drum/songs/morning/ka.wav"), "don1": preload("res://audio/drum/songs/morning/don_1.wav"), "ka1": preload("res://audio/drum/songs/morning/ka_1.wav"), "don2": preload("res://audio/drum/songs/morning/don_2.wav"), "ka2": preload("res://audio/drum/songs/morning/ka_2.wav")},
-    "blues": {"data": preload("res://audio/drum/songs/blues/song.gd"), "backing": preload("res://audio/drum/songs/blues/backing.ogg"), "don": preload("res://audio/drum/songs/blues/don.wav"), "ka": preload("res://audio/drum/songs/blues/ka.wav"), "don1": preload("res://audio/drum/songs/blues/don_1.wav"), "ka1": preload("res://audio/drum/songs/blues/ka_1.wav"), "don2": preload("res://audio/drum/songs/blues/don_2.wav"), "ka2": preload("res://audio/drum/songs/blues/ka_2.wav")},
-    "soul": {"data": preload("res://audio/drum/songs/soul/song.gd"), "backing": preload("res://audio/drum/songs/soul/backing.ogg"), "don": preload("res://audio/drum/songs/soul/don.wav"), "ka": preload("res://audio/drum/songs/soul/ka.wav"), "don1": preload("res://audio/drum/songs/soul/don_1.wav"), "ka1": preload("res://audio/drum/songs/soul/ka_1.wav"), "don2": preload("res://audio/drum/songs/soul/don_2.wav"), "ka2": preload("res://audio/drum/songs/soul/ka_2.wav")},
-    "jazz": {"data": preload("res://audio/drum/songs/jazz/song.gd"), "backing": preload("res://audio/drum/songs/jazz/backing.ogg"), "don": preload("res://audio/drum/songs/jazz/don.wav"), "ka": preload("res://audio/drum/songs/jazz/ka.wav"), "don1": preload("res://audio/drum/songs/jazz/don_1.wav"), "ka1": preload("res://audio/drum/songs/jazz/ka_1.wav"), "don2": preload("res://audio/drum/songs/jazz/don_2.wav"), "ka2": preload("res://audio/drum/songs/jazz/ka_2.wav")},
-    "tango": {"data": preload("res://audio/drum/songs/tango/song.gd"), "backing": preload("res://audio/drum/songs/tango/backing.ogg"), "don": preload("res://audio/drum/songs/tango/don.wav"), "ka": preload("res://audio/drum/songs/tango/ka.wav"), "don1": preload("res://audio/drum/songs/tango/don_1.wav"), "ka1": preload("res://audio/drum/songs/tango/ka_1.wav"), "don2": preload("res://audio/drum/songs/tango/don_2.wav"), "ka2": preload("res://audio/drum/songs/tango/ka_2.wav")},
-    "synthwave": {"data": preload("res://audio/drum/songs/synthwave/song.gd"), "backing": preload("res://audio/drum/songs/synthwave/backing.ogg"), "don": preload("res://audio/drum/songs/synthwave/don.wav"), "ka": preload("res://audio/drum/songs/synthwave/ka.wav"), "don1": preload("res://audio/drum/songs/synthwave/don_1.wav"), "ka1": preload("res://audio/drum/songs/synthwave/ka_1.wav"), "don2": preload("res://audio/drum/songs/synthwave/don_2.wav"), "ka2": preload("res://audio/drum/songs/synthwave/ka_2.wav")},
-    "trap": {"data": preload("res://audio/drum/songs/trap/song.gd"), "backing": preload("res://audio/drum/songs/trap/backing.ogg"), "don": preload("res://audio/drum/songs/trap/don.wav"), "ka": preload("res://audio/drum/songs/trap/ka.wav"), "don1": preload("res://audio/drum/songs/trap/don_1.wav"), "ka1": preload("res://audio/drum/songs/trap/ka_1.wav"), "don2": preload("res://audio/drum/songs/trap/don_2.wav"), "ka2": preload("res://audio/drum/songs/trap/ka_2.wav")},
-    "celtic": {"data": preload("res://audio/drum/songs/celtic/song.gd"), "backing": preload("res://audio/drum/songs/celtic/backing.ogg"), "don": preload("res://audio/drum/songs/celtic/don.wav"), "ka": preload("res://audio/drum/songs/celtic/ka.wav"), "don1": preload("res://audio/drum/songs/celtic/don_1.wav"), "ka1": preload("res://audio/drum/songs/celtic/ka_1.wav"), "don2": preload("res://audio/drum/songs/celtic/don_2.wav"), "ka2": preload("res://audio/drum/songs/celtic/ka_2.wav")},
-    "wuxia": {"data": preload("res://audio/drum/songs/wuxia/song.gd"), "backing": preload("res://audio/drum/songs/wuxia/backing.ogg"), "don": preload("res://audio/drum/songs/wuxia/don.wav"), "ka": preload("res://audio/drum/songs/wuxia/ka.wav"), "don1": preload("res://audio/drum/songs/wuxia/don_1.wav"), "ka1": preload("res://audio/drum/songs/wuxia/ka_1.wav"), "don2": preload("res://audio/drum/songs/wuxia/don_2.wav"), "ka2": preload("res://audio/drum/songs/wuxia/ka_2.wav")},
-    "eurobeat": {"data": preload("res://audio/drum/songs/eurobeat/song.gd"), "backing": preload("res://audio/drum/songs/eurobeat/backing.ogg"), "don": preload("res://audio/drum/songs/eurobeat/don.wav"), "ka": preload("res://audio/drum/songs/eurobeat/ka.wav"), "don1": preload("res://audio/drum/songs/eurobeat/don_1.wav"), "ka1": preload("res://audio/drum/songs/eurobeat/ka_1.wav"), "don2": preload("res://audio/drum/songs/eurobeat/don_2.wav"), "ka2": preload("res://audio/drum/songs/eurobeat/ka_2.wav")},
-    "surf": {"data": preload("res://audio/drum/songs/surf/song.gd"), "backing": preload("res://audio/drum/songs/surf/backing.ogg"), "don": preload("res://audio/drum/songs/surf/don.wav"), "ka": preload("res://audio/drum/songs/surf/ka.wav"), "don1": preload("res://audio/drum/songs/surf/don_1.wav"), "ka1": preload("res://audio/drum/songs/surf/ka_1.wav"), "don2": preload("res://audio/drum/songs/surf/don_2.wav"), "ka2": preload("res://audio/drum/songs/surf/ka_2.wav")},
+    "funk": preload("res://audio/drum/songs/funk/song.gd"),
+    "rock": preload("res://audio/drum/songs/rock/song.gd"),
+    "hiphop": preload("res://audio/drum/songs/hiphop/song.gd"),
+    "disco": preload("res://audio/drum/songs/disco/song.gd"),
+    "gugak": preload("res://audio/drum/songs/gugak/song.gd"),
+    "chip": preload("res://audio/drum/songs/chip/song.gd"),
+    "lofi": preload("res://audio/drum/songs/lofi/song.gd"),
+    "reggae": preload("res://audio/drum/songs/reggae/song.gd"),
+    "march": preload("res://audio/drum/songs/march/song.gd"),
+    "trot": preload("res://audio/drum/songs/trot/song.gd"),
+    "bossa": preload("res://audio/drum/songs/bossa/song.gd"),
+    "house": preload("res://audio/drum/songs/house/song.gd"),
+    "kpop": preload("res://audio/drum/songs/kpop/song.gd"),
+    "salsa": preload("res://audio/drum/songs/salsa/song.gd"),
+    "afro": preload("res://audio/drum/songs/afro/song.gd"),
+    "country": preload("res://audio/drum/songs/country/song.gd"),
+    "metal": preload("res://audio/drum/songs/metal/song.gd"),
+    "dnb": preload("res://audio/drum/songs/dnb/song.gd"),
+    "picnic": preload("res://audio/drum/songs/picnic/song.gd"),
+    "morning": preload("res://audio/drum/songs/morning/song.gd"),
+    "blues": preload("res://audio/drum/songs/blues/song.gd"),
+    "soul": preload("res://audio/drum/songs/soul/song.gd"),
+    "jazz": preload("res://audio/drum/songs/jazz/song.gd"),
+    "tango": preload("res://audio/drum/songs/tango/song.gd"),
+    "synthwave": preload("res://audio/drum/songs/synthwave/song.gd"),
+    "trap": preload("res://audio/drum/songs/trap/song.gd"),
+    "celtic": preload("res://audio/drum/songs/celtic/song.gd"),
+    "wuxia": preload("res://audio/drum/songs/wuxia/song.gd"),
+    "eurobeat": preload("res://audio/drum/songs/eurobeat/song.gd"),
+    "surf": preload("res://audio/drum/songs/surf/song.gd"),
 }
 const DEFAULT_SONG := "funk"
 const TAIL := 1.5                   ## 곡이 끝나고 결과까지
@@ -55,14 +55,7 @@ const POINTS := {"perfect": 100, "good": 60, "bad": 20, "miss": 0, "extra": -10}
 const JUDGE_NAMES := {"perfect": "PERFECT", "good": "GOOD", "bad": "BAD", "miss": "MISS", "extra": "헛침"}
 
 static func song_data(id: String = DEFAULT_SONG) -> Dictionary:
-    return SONGS.get(id, SONGS[DEFAULT_SONG]).data.DATA
-
-
-## 이 곡의 북 소리 (lane 0 = 둥, 1 = 딱) — 곡 분위기에 맞는 드럼·타악기 (tools/music/song_lib.py KITS)
-static func song_drum(id: String, lane: int, kit: int = 0) -> AudioStream:
-    var e: Dictionary = SONGS.get(id, SONGS[DEFAULT_SONG])
-    var key := ("don" if lane == 0 else "ka") + ("" if kit <= 0 else str(kit))
-    return e.get(key, e.don if lane == 0 else e.ka)
+    return SONGS.get(id, SONGS[DEFAULT_SONG]).DATA
 
 
 ## 곡 시각 t(초)에 쓰는 북 소리 (구간마다 다름: 0 기본, 1 신나는 구간, 2 색다른 구간) — 그 시각이 속한(또는 막 지난) 차례의 kit
@@ -76,8 +69,62 @@ static func kit_at(id: String, t: float) -> int:
     return k
 
 
-static func song_backing(id: String = DEFAULT_SONG) -> AudioStream:
-    return SONGS.get(id, SONGS[DEFAULT_SONG]).backing
+const AUDIO_FILES := ["backing.ogg", "don.wav", "ka.wav", "don_1.wav", "ka_1.wav", "don_2.wav", "ka_2.wav"]
+
+
+static func _read_song_pack(path: String) -> Dictionary:
+    var zip := ZIPReader.new()
+    if not FileAccess.file_exists(path) or zip.open(path) != OK:
+        return {}
+    var sounds := {}
+    for file: String in AUDIO_FILES:
+        var bytes := zip.read_file(file)
+        if bytes.is_empty():
+            break
+        var stream: AudioStream
+        if file.ends_with(".ogg"):
+            stream = AudioStreamOggVorbis.load_from_buffer(bytes)
+        else:
+            stream = AudioStreamWAV.load_from_buffer(bytes)
+        if not stream:
+            break
+        sounds[file.get_basename()] = stream
+    zip.close()
+    return sounds if sounds.size() == AUDIO_FILES.size() else {}
+
+
+static func prepare_audio(parent: Node, id: String) -> Dictionary:
+    var sounds := {}
+    var base := "res://audio/drum/songs/%s/" % id
+    if OS.has_feature("web_song_packs"):
+        var request := HTTPRequest.new()
+        parent.add_child(request)
+        request.timeout = 12.0
+        var cache := "user://song-%s-%s.zip" % [Boot.version(), id]
+        sounds = _read_song_pack(cache)
+        if sounds.is_empty():
+            var base_url := str(JavaScriptBridge.eval("new URL('songs/', document.baseURI).href"))
+            var url := "%s%s.zip?v=%s" % [base_url, id, Boot.version()]
+            for attempt in 2:
+                if request.request(url) != OK:
+                    break
+                var reply: Array = await request.request_completed
+                if reply[0] != HTTPRequest.RESULT_SUCCESS or int(reply[1]) >= 500:
+                    continue
+                if reply[1] == 200:
+                    var output := FileAccess.open(cache, FileAccess.WRITE)
+                    if output:
+                        output.store_buffer(reply[3])
+                        output.close()
+                        sounds = _read_song_pack(cache)
+                break
+        request.queue_free()
+    else:
+        for file: String in AUDIO_FILES:
+            var stream := load(base + file) as AudioStream
+            if stream:
+                sounds[file.get_basename()] = stream
+    return sounds if sounds.size() == AUDIO_FILES.size() else {}
 
 
 static func song_title(id: String = DEFAULT_SONG) -> String:

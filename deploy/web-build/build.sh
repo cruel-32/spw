@@ -25,6 +25,13 @@ godot --headless --path /game --export-release "Web" /tmp/web/play/index.html >/
     || { tail -30 /tmp/export.log; exit 1; }
 test -f /tmp/web/play/index.wasm || { echo "[web-build] 실패: index.wasm 없음"; tail -30 /tmp/export.log; exit 1; }
 
+for song_dir in /game/audio/drum/songs/*; do
+    song=$(basename "$song_dir")
+    unzip -tqq "/tmp/web/play/songs/$song.zip"
+    test "$(unzip -Z1 "/tmp/web/play/songs/$song.zip" | wc -l)" -eq 7
+done
+wc -c /tmp/web/play/index.pck /tmp/web/play/index.wasm
+
 echo "[web-build] 안내 페이지"
 L=/game/deploy/web-landing
 mkdir -p /tmp/web/assets
