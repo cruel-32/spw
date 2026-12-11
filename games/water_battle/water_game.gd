@@ -703,6 +703,20 @@ func _knock(f: Fighter, v: Vector3) -> void:
 		f.velocity += v
 
 
+## 미리 데우기 (PartyGame.warm_up): 물줄기(총마다)·물 튀김·우비를 카메라 앞에 한 번 그려 둠
+func _warm_fx(holder: Node3D) -> void:
+	var x := -2.0
+	for wk in WPN.LIST:
+		var n := _proj_node(wk)
+		holder.add_child(n)
+		n.position = Vector3(x, 0, 0)
+		x += 1.0
+	_splash_fx(holder.global_position, Color(0.4, 0.8, 1.0), 1.0)
+	var coat := _coat_model()
+	holder.add_child(coat)
+	coat.position = Vector3(0, -1.0, 0)
+
+
 func _splash_fx(pos: Vector3, col: Color, size: float) -> void:
 	if is_server():
 		return

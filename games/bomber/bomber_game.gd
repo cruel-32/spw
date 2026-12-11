@@ -1105,6 +1105,17 @@ func _apply_boom(ids: PackedInt32Array, groups: Array, low: PackedInt32Array, bu
 
 
 ## 공 모양 불길: 안쪽 밝은 공 + 바깥 주황 공이 반경까지 퍼졌다 사라짐
+## 미리 데우기 (PartyGame.warm_up): 폭발·불기둥·아이템 4가지를 카메라 앞에 한 번 그려 둠
+func _warm_fx(holder: Node3D) -> void:
+    _show_blast(holder.global_position, 1.0)
+    _show_flame_at(holder.global_position + Vector3(1.5, 0, 0))
+    for kind in ITEM_COLORS.size():
+        var r := Node3D.new()
+        holder.add_child(r)
+        r.position = Vector3(-2.0 + kind * 1.0, 1.0, 0)
+        _build_item_icon(r, kind, ITEM_COLORS[kind])
+
+
 func _show_blast(p: Vector3, r: float) -> void:
     var outer := MeshInstance3D.new()
     outer.mesh = _flame_core_mesh

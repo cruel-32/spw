@@ -265,6 +265,13 @@ func _finish_fx(f: Fighter, order: int) -> void:
 
 
 ## 색종이·폭죽 입자 한 번 터뜨리기. sphere = 사방으로 (폭죽), 아니면 위로 솟음 (색종이)
+## 미리 데우기 (PartyGame.warm_up): 꽃가루·물 튀김
+func _warm_fx(holder: Node3D) -> void:
+	_burst(holder.global_position, 12, 2.0, 0.6)
+	_burst(holder.global_position, 12, 2.0, 0.6, true)
+	_splash(holder.global_position)
+
+
 func _burst(p: Vector3, amount: int, speed: float, life: float, sphere: bool = false) -> void:
 	if _confetti_mat == null:
 		_confetti_mat = StandardMaterial3D.new()

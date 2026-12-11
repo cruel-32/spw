@@ -714,6 +714,29 @@ func _near_any_fighter(p: Vector2, dist: float) -> bool:
     return false
 
 
+## 미리 데우기 (PartyGame.warm_up): 진짜 낙석(모양·재질 조합마다, 경고 원 포함)과 떨어질 때 먼지,
+##   아이템 6가지를 카메라 앞에 한 번 그려 둠. 낙석은 움직이지 않게 멈춰 둔다 (판정·목록에도 안 들어감)
+func _warm_fx(holder: Node3D) -> void:
+    var x := -3.0
+    for i in _rock_meshes.size():
+        for j in _rock_mats.size():
+            var rk := FallingRock.new()
+            rk.setup(self, _rock_meshes[i], _rock_mats[j], 0.6, holder.global_position + Vector3(x, 0, 0), Vector3.UP, Vector2.ZERO, 14.0, 1.0)
+            holder.add_child(rk)
+            rk.set_physics_process(false)
+            rk.set_process(false)
+            rk._rock.global_position = holder.global_position + Vector3(x, 0.6, 0)
+            if i == 0 and j == 0:
+                rk._spawn_dust(holder.global_position)
+            x += 0.5
+    for k in 6:
+        var it := ItemPickup.new()
+        it.setup(null, k, Vector3(-2.0 + k * 0.8, 1.2, 0), 1.0)
+        it.process_mode = Node.PROCESS_MODE_DISABLED
+        holder.add_child(it)
+        it.set_deferred("monitoring", false)
+
+
 func _make_rock(mesh_i: int, mat_i: int, r: float, target: Vector2, w: Vector2, speed: float, t0: float) -> FallingRock:
     var ground := Vector3(target.x, terrain.get_height(target.x, target.y), target.y)
     var rock := FallingRock.new()

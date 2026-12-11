@@ -1104,6 +1104,11 @@ func _feed(text: String, color: Color) -> void:
 		feed.pop_front()
 
 
+## 미리 데우기 (PartyGame.warm_up): 홀인 꽃가루
+func _warm_fx(holder: Node3D) -> void:
+	_burst(holder.global_position, 12, 2.0)
+
+
 func _burst(p: Vector3, amount: int, speed: float) -> void:
 	if _confetti_mat == null:
 		_confetti_mat = StandardMaterial3D.new()

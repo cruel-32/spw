@@ -166,7 +166,9 @@ func start_local_server(port: int) -> bool:
 
 func start_offline_practice(game_id: String = "") -> void:
     Net.match_config = {}
-    load("res://scripts/world/world.gd").offline_game_id = game_id if game_id != "" else GameRegistry.default_id()
+    var gid: String = game_id if game_id != "" else GameRegistry.default_id()
+    load("res://scripts/world/world.gd").offline_game_id = gid
+    LoadingOverlay.show_game(get_tree(), gid)
     await LoadingOverlay.open_and_wait(get_tree(), "게임 불러오는 중…")
     get_tree().change_scene_to_file(GAME_SCENE)
 
@@ -201,5 +203,6 @@ func _on_room_updated(_room: Dictionary) -> void:
 
 
 func _on_game_started(_room: Dictionary) -> void:
+    LoadingOverlay.show_game(get_tree(), String(Net.match_config.get("game_id", "")))
     await LoadingOverlay.open_and_wait(get_tree(), "게임 불러오는 중…")
     get_tree().change_scene_to_file(GAME_SCENE)

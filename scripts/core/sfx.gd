@@ -103,6 +103,31 @@ func _apply_mute() -> void:
     AudioServer.set_bus_mute(AudioServer.get_bus_index("Master"), not enabled)
 
 
+## 효과음을 모두 미리 불러 둠 (게임 불러오는 화면에서 — 경기 중 처음 나는 소리에 멈칫하지 않게). 한 번만
+##   frame_budget_ms 마다 한 프레임 쉬어서 불러오는 화면의 도는 표시가 멈추지 않게
+var _all_loaded := false
+
+
+func preload_all(tree: SceneTree, frame_budget_ms: int = 30) -> void:
+    if _all_loaded:
+        return
+    _all_loaded = true
+    var t := Time.get_ticks_msec()
+    var n := 0
+    for f in ResourceLoader.list_directory(SFX_DIR):
+        if not f.ends_with(".wav"):
+            continue
+        var key := f.get_basename()
+        if _streams.has(key):
+            continue
+        _streams[key] = load(SFX_DIR + f)
+        n += 1
+        if Time.get_ticks_msec() - t > frame_budget_ms:
+            await tree.process_frame
+            t = Time.get_ticks_msec()
+    print("[load] sfx_preloaded=", n)
+
+
 func _stream(sound: String) -> AudioStream:
     if _streams.has(sound):
         return _streams[sound]

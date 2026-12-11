@@ -170,7 +170,55 @@ func send_loaded_when_settled() -> void:
     _settle_and_send.call_deferred()
 
 
+# ---------------------------------------------------------------- 미리 데우기 (경기 중 끊김 줄이기)
+## 불러오는 화면(다음 게임 안내)이 덮고 있는 동안: 효과음 전부 · 글자 · 연출을 미리 한 번씩 만들어 그려 둔다
+##   경기 중 처음 나오는 폭발·물 튀김·글자 때문에 셰이더 컴파일·글꼴 그리기·파일 읽기로 멈칫하던 것을 시작 전으로 옮김
+##   게임마다 _warm_fx(holder: Node3D) 를 두면 그 게임만의 연출도 holder 아래(카메라 앞)에 만들어 그린다
+const WARM := preload("res://scripts/core/warm_up.gd")
+var warm_done := false
+
+
+func warm_up() -> void:
+    if warm_done:
+        return
+    if is_server() or DisplayServer.get_name() == "headless":
+        warm_done = true
+        return
+    var t0 := Time.get_ticks_msec()
+    await Sfx.preload_all(get_tree())
+    if not is_inside_tree():
+        return
+    await WARM.glyphs(get_tree(), module_id)
+    if not is_inside_tree():
+        return
+    var holder := Node3D.new()
+    holder.name = "WarmUp"
+    add_child(holder)
+    var cam := get_viewport().get_camera_3d()
+    if cam:
+        holder.global_position = cam.global_position - cam.global_transform.basis.z * 6.0
+    # 공통: 머리 위 글씨·맞을 때 별·먼지
+    popup_text(holder.global_position, "준비!", Color(1, 1, 1))
+    for f in fighters:
+        if is_instance_valid(f) and f.visible:
+            f.hit_fx()
+            f._puff(false, 1.0)
+            f._puff(true, 1.0)
+            break
+    if has_method(&"_warm_fx"):
+        call(&"_warm_fx", holder)
+    for i in 6:
+        await get_tree().process_frame
+    if is_instance_valid(holder):
+        holder.queue_free()
+    warm_done = true
+    print("[load] warm_ms=", Time.get_ticks_msec() - t0)
+
+
 func _settle_and_send() -> void:
+    await warm_up()
+    if not is_inside_tree():
+        return
     var t0 := Time.get_ticks_msec()
     var last := t0
     var good := 0
