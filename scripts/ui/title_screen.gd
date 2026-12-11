@@ -107,11 +107,16 @@ func _ready() -> void:
     var card := PanelContainer.new()
     card.custom_minimum_size.x = 560
     card_row.add_child(card)
+    var card_v := UI.vbox(12)
+    card.add_child(card_v)
+    # 로그인 전: 큰 로그인 버튼들만 (온라인 대전은 로그인해야 함). 로그인 뒤: 계정 · 서버 · 닉네임 · 출발!
+    _login_box = UI.vbox(12)
+    card_v.add_child(_login_box)
     var cv := UI.vbox(12)
-    card.add_child(cv)
+    card_v.add_child(cv)
+    _play_box = cv
 
     var server_row := UI.hbox(10)
-    cv.add_child(server_row)
     server_row.add_child(UI.badge("서버", UI.BLUE))
     # 서버 선택: 이름만 보여주고 주소는 숨긴다
     _server = OptionButton.new()
@@ -128,6 +133,7 @@ func _ready() -> void:
     # 계정: 온라인 대전은 구글·Apple 로그인 필요 (혼자 연습은 로그인 없이)
     _account_row = UI.hbox(10)
     cv.add_child(_account_row)
+    cv.add_child(server_row)
     Account.changed.connect(_refresh_account)
     Account.changed.connect(_update_connect_btn)
     Account.login_waiting.connect(func(_p): _update_connect_btn())
@@ -168,7 +174,7 @@ func _ready() -> void:
     _status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     _status.custom_minimum_size = Vector2(0, 24)
     _status.visible = false
-    cv.add_child(_status)
+    card_v.add_child(_status)
 
     if OS.has_feature("web"):
         _build_web_promo()
@@ -182,7 +188,7 @@ func _ready() -> void:
         _nick.text = Net.reconnect_nick
         Net.reconnect_nick = ""
         _start_connect.call_deferred(Net._last_url, Net.server_name, 4)
-    if not Fighter.touch_device():
+    if not Fighter.touch_device() and Account.is_logged_in():
         _nick.grab_focus.call_deferred()
 
 
@@ -340,55 +346,118 @@ func _fit_help() -> void:
 
 # ---- 계정 줄
 var _account_row: HBoxContainer
+var _login_box: VBoxContainer           ## 로그인 전에만 보이는 큰 로그인 버튼들
+var _play_box: VBoxContainer            ## 로그인 뒤에만: 계정 · 서버 · 닉네임 · 출발!
 const PROVIDER_COLORS := {"google": Color(0.26, 0.52, 0.96), "apple": Color(0.1, 0.1, 0.12)}
 
 
+## 로그인 전: 카드에 큰 로그인 버튼(구글·Apple)만. 로그인 뒤: 계정 줄 · 서버 · 닉네임 · 출발!
 func _refresh_account() -> void:
     if _account_row == null:
         return
+    var logged := Account.is_logged_in()
+    _login_box.visible = not logged
+    _play_box.visible = logged
+    for c in _login_box.get_children():
+        c.queue_free()
     for c in _account_row.get_children():
         c.queue_free()
+    if not logged:
+        _build_login_box()
+        return
     _account_row.add_child(UI.badge("계정", UI.BLUE))
-    if Account.is_logged_in():
-        var name := String(Account.info.get("provider_name", ""))
-        var t := UI.label(("%s 계정으로 로그인됨" % name if name != "" else "로그인됨") + ("  ·  " + Account.plays_text() if Account.plays_text() != "" else ""), 16)
-        t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        t.clip_text = true
-        t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-        _account_row.add_child(t)
-        var p: Dictionary = Account.info.get("plays", {})
-        if Account.plays_left() == 0 and bool(p.get("ads_enabled", false)):
-            var ad := UI.pill_button("광고 보고 +%d판" % int(p.get("ad_reward", 1)), UI.TEAL)
-            ad.pressed.connect(_on_ad_pressed)
-            _account_row.add_child(ad)
-        var out := UI.pill_button("로그아웃", UI.MUTED)
-        out.pressed.connect(func(): Account.logout())
-        _account_row.add_child(out)
-    elif Account.is_waiting():
-        var t := UI.label("브라우저에서 로그인을 마치고 돌아와 주세요…", 16, UI.MUTED)
-        t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        _account_row.add_child(t)
+    var name := String(Account.info.get("provider_name", ""))
+    var t := UI.label(("%s 계정으로 로그인됨" % name if name != "" else "로그인됨") + ("  ·  " + Account.plays_text() if Account.plays_text() != "" else ""), 16)
+    t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    t.clip_text = true
+    t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+    _account_row.add_child(t)
+    var p: Dictionary = Account.info.get("plays", {})
+    if Account.plays_left() == 0 and bool(p.get("ads_enabled", false)):
+        var ad := UI.pill_button("광고 보고 +%d판" % int(p.get("ad_reward", 1)), UI.TEAL)
+        ad.pressed.connect(_on_ad_pressed)
+        _account_row.add_child(ad)
+    var out := UI.pill_button("로그아웃", UI.MUTED)
+    out.pressed.connect(func(): Account.logout())
+    _account_row.add_child(out)
+    if not Fighter.touch_device() and is_instance_valid(_nick) and _nick.text.strip_edges() == "":
+        _nick.grab_focus.call_deferred()
+
+
+## 큰 로그인 버튼: 구글(흰 바탕·색 G) · Apple(검정). 서버가 아직 지원하지 않는 방법은 '준비 중'으로 잠금
+func _build_login_box() -> void:
+    var title := Label.new()
+    title.text = "로그인하고 친구들과 한 판!"
+    title.add_theme_font_override("font", UI.DISPLAY_FONT)
+    title.add_theme_font_size_override("font_size", 30)
+    title.add_theme_color_override("font_color", UI.INK)
+    title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    _login_box.add_child(title)
+    if Account.is_waiting():
+        var w := UI.label("브라우저에서 로그인을 마치고 돌아와 주세요…", 19)
+        w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        _login_box.add_child(w)
         var cancel := UI.pill_button("취소", UI.MUTED)
+        cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
         cancel.pressed.connect(func():
             Account.cancel_login()
             _refresh_account())
-        _account_row.add_child(cancel)
-    elif Account.providers.is_empty():
-        var t := UI.label("로그인 서버에 연결하는 중… (혼자 연습은 로그인 없이 가능)", 15, UI.MUTED)
-        t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        _account_row.add_child(t)
-    else:
-        var t := UI.label("온라인 대전 로그인", 16, UI.MUTED)
-        t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        _account_row.add_child(t)
-        for pv in Account.providers:
-            var id := String(pv.id)
-            var col: Color = PROVIDER_COLORS.get(id, UI.INK)
-            var b := UI.pill_button(String(pv.name), col, Color.WHITE)
-            b.pressed.connect(func():
-                _set_status("", UI.MUTED)
-                Account.start_login(id))
-            _account_row.add_child(b)
+        _login_box.add_child(cancel)
+        return
+    var have := {}
+    for pv in Account.providers:
+        have[String(pv.id)] = true
+    var loading := Account.providers.is_empty()
+    _login_box.add_child(_login_button("google", "Google로 계속하기", Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading))
+    _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
+    var note := UI.label("로그인 서버에 연결하는 중…" if loading else "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요", 15, UI.MUTED)
+    note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _login_box.add_child(note)
+
+
+func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool) -> Button:
+    var label := text
+    if not avail and not loading:
+        label += " (준비 중)"
+    var b := UI.colored_button("", bg, bg.lightened(0.06) if bg.v < 0.5 else bg.darkened(0.04), Color(0, 0, 0, 0), fg)
+    b.custom_minimum_size = Vector2(0, 66)
+    for st in ["normal", "hover", "pressed", "disabled"]:
+        var sb = b.get_theme_stylebox(st)
+        if sb is StyleBoxFlat:
+            sb.border_color = UI.INK
+            sb.set_border_width_all(3)
+    # 글자: 왼쪽에 로고 자리(구글 = 색 G, Apple = 흰 원) + 가운데 문구
+    var row := UI.hbox(14)
+    row.alignment = BoxContainer.ALIGNMENT_CENTER
+    row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    b.add_child(row)
+    var mark := Label.new()
+    mark.text = "G" if id == "google" else "●"
+    mark.add_theme_font_override("font", UI.DISPLAY_FONT)
+    mark.add_theme_font_size_override("font_size", 34 if id == "google" else 22)
+    mark.add_theme_color_override("font_color", Color(0.26, 0.52, 0.96) if id == "google" else Color.WHITE)
+    mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    row.add_child(mark)
+    var tl := Label.new()
+    tl.text = label
+    tl.add_theme_font_override("font", UI.DISPLAY_FONT)
+    tl.add_theme_font_size_override("font_size", 26)
+    tl.add_theme_color_override("font_color", fg)
+    tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    row.add_child(tl)
+    b.disabled = not avail
+    if not avail:
+        row.modulate.a = 0.55
+        var dsb = b.get_theme_stylebox("disabled")
+        if dsb is StyleBoxFlat:
+            dsb.bg_color = Color(bg, 0.55)          # 잠겨도 그 버튼 색은 알아보게 (회색 대신 흐리게)
+    b.pressed.connect(func():
+        _set_status("", UI.MUTED)
+        Account.start_login(id))
+    return b
 
 
 func _on_ad_pressed() -> void:
