@@ -253,9 +253,11 @@ const SERVER_LIST := [
 - 토큰: 계정별 잔고(`accounts.tokens`, 모바일·PC·웹 공통, 사라지지 않음). 방장이 게임을 시작할 때 게임 서버가 `/internal/plays/start` 로 방 안 모든 사람의 토큰을 1개씩 차감 (1개 = 한 번 시작한 경기, 최대 5라운드). 토큰이 없는 사람이 있으면 시작 거절. 광고 제거 계정은 제외. 한국 시간으로 날이 바뀐 뒤 처음 볼 때 0개인 계정만 보너스를 받음(`token_day`)
 - 클라이언트: 방 만들기·입장(초대 코드·바로 한 판 포함)·게임 시작 전에 `scripts/core/token_gate.gd` 가 토큰을 다시 읽고, 0개면 안내 창 (모바일: 광고 보고 받기 / PC·웹: 받는 방법 안내)
 - 광고: 보상형만, **모바일 앱에서만**, 토큰 부족 안내 창에서만 (그 밖에는 광고 없음). 받은 토큰은 같은 계정이면 PC·웹에서도 씀
-  - SDK: Google AdMob + Godot 플러그인 **AdMob (Poing Studios, Android·iOS)**. `scripts/core/ads.gd` 의 `REWARDED_UNIT` 에 광고 단위 ID
+  - SDK: Google AdMob + Godot 플러그인 **AdMob (Poing Studios) v5.1.0** — `addons/admob` (안드로이드 라이브러리 `android/bin/ads` 포함, 커밋돼 있어 CI 가 따로 받지 않음). PC·웹·리눅스 내보내기에서는 `addons/admob/*` 를 빼고, `ads.gd` 는 플러그인 클래스를 `load()` 로만 부름
+  - AdMob 앱 "Small Party World"(Android) 앱 ID `ca-app-pub-2386475362105141~9570726388` → `project.godot` [admob]. 보상형 광고 단위 `token_reward` `ca-app-pub-2386475362105141/9162311083` → `ads.gd` `REWARDED_UNIT` (디버그 빌드는 구글 테스트 광고 단위)
+  - 첫 광고 전에 UMP 동의 확인 (유럽 등 필요한 곳만 동의 창) → SDK 초기화
   - 보상은 **AdMob 서버 확인(SSV)** 으로만 지급: AdMob 콘솔 > 보상형 광고 단위 > 서버 측 확인 URL `https://spw.cloudish.cloud/api/ads/ssv`, 광고를 띄울 때 `custom_data` = 계정 번호
-  - 아직 할 일: AdMob 계정·앱·광고 단위 만들기 → 플러그인 설치(에디터 AssetLib "AdMob" by Poing Studios, Android 는 Gradle 빌드 사용) → `ads.gd` 연결
+  - AdMob 콘솔에서 할 일: 앱이 Play 에 공개되면 AdMob 앱에 스토어 연결(검토 후 광고 게재), 유럽용 GDPR 동의 메시지 만들기(개인 정보 보호 및 메시지)
 - 광고 제거 결제: 스토어 결제 연동 전까지 관리 페이지 운영 정책 탭 > 계정 찾기(계정 번호) > 광고 제거 켬
 
 #### 채팅 안전 (App Store 1.2 · 이용약관 제6조)

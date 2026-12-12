@@ -22,6 +22,12 @@ boot_splash/image="res://icons/splash.png"
 boot_splash/fullsize=false
 boot_splash/use_filter=true
 
+[admob]
+
+general/android/enabled=true
+general/android/app_id="ca-app-pub-2386475362105141~9570726388"
+general/ios/enabled=false
+
 [autoload]
 
 Boot="*res://scripts/core/boot.gd"
@@ -41,7 +47,7 @@ window/handheld/orientation=4
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/spw_web_audio/plugin.cfg")
+enabled=PackedStringArray("res://addons/admob/plugin.cfg", "res://addons/spw_web_audio/plugin.cfg")
 
 [gui]
 
