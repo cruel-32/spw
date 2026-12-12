@@ -117,7 +117,7 @@ func _ready() -> void:
             app.start_offline_practice("dark_manor"))
     bar.add_child(_practice_btn)
     _quick = UI.yellow_button("바로 한 판")
-    _quick.pressed.connect(func(): Net.c_quick_play.rpc_id(1))
+    _quick.pressed.connect(func(): Net.quick_play())
     bar.add_child(_quick)
     var refresh := UI.plain_button("새로고침")
     refresh.custom_minimum_size.x = 120
