@@ -142,7 +142,7 @@ test("30일 지난 신고 삭제", async () => {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reports").get().n, 1);
 });
 
-test("소셜 로그인 → 계정·판수·광고 보상·계정 삭제", async () => {
+test("소셜 로그인 → 계정·토큰·광고 보상·계정 삭제", async () => {
     const crypto = await import("node:crypto");
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const ssvKeys = { "42": publicKey.export({ type: "spki", format: "pem" }) };
@@ -188,25 +188,27 @@ test("소셜 로그인 → 계정·판수·광고 보상·계정 삭제", async 
         assert.equal(me.data.account.plays.phase, "beta");
         assert.equal(me.data.account.plays.unlimited, true);
 
-        // 게임 서버: 토큰 확인, 베타에는 판수 차감 없음
+        // 게임 서버: 로그인 확인, 베타에는 토큰 차감 없음
         assert.equal((await req("POST", "/internal/account/verify", { token: a.token })).data.account.id, a.account.id);
         assert.equal((await req("POST", "/internal/account/verify", { token: "x" })).data.account, null);
         assert.equal((await req("POST", "/internal/plays/start", { accounts: [a.account.id] })).data.ok, true);
 
-        // 정식 출시로 전환 → 하루 3판
+        // 정식 출시로 전환 → 가입 첫날 보너스 3개
         const adm = await req("POST", "/admin/api/login", { credential: "ok:owner@gmail.com" }, { "X-SPW-Admin": "1" });
         const cookie = adm.headers.get("set-cookie").split(";")[0];
         const ah = { "X-SPW-Admin": "1", cookie };
-        assert.equal((await req("GET", "/admin/api/policy", undefined, ah)).data.policy.daily_free, 1);   // 기본: 하루 1판 무료
+        assert.equal((await req("GET", "/admin/api/policy", undefined, ah)).data.policy.daily_free, 1);   // 기본: 매일 보너스 1개
         assert.equal((await req("PUT", "/admin/api/policy", { phase: "live", daily_free: 3, ad_reward: 1, ad_daily_max: 2 }, ah)).status, 200);
+        db.prepare("UPDATE accounts SET tokens = 0, token_day = ''").run();     // 정식 첫날처럼 (베타 때 받은 보너스 1개는 지움)
         for (let i = 0; i < 3; i++) assert.equal((await req("POST", "/internal/plays/start", { accounts: [a.account.id, k.account.id] })).data.ok, true);
         let blocked = await req("POST", "/internal/plays/start", { accounts: [a.account.id, k.account.id] });
         assert.equal(blocked.data.ok, false);
         assert.deepEqual(blocked.data.blocked.sort(), [a.account.id, k.account.id].sort());
         me = await req("GET", "/api/account", undefined, auth);
         assert.equal(me.data.account.plays.left, 0);
+        assert.equal(me.data.account.plays.tokens, 0);
 
-        // 보상형 광고 (AdMob SSV 서명) → +1판, 같은 거래는 한 번만, 하루 최대 2번
+        // 보상형 광고 (AdMob SSV 서명) → 토큰 +1, 같은 거래는 한 번만, 하루 최대 2번
         const ssv = (tx) => {
             const msg = `ad_network=1&ad_unit=2&custom_data=${a.account.id}&reward_amount=1&reward_item=play&timestamp=1&transaction_id=${tx}&user_id=${a.account.id}`;
             const sig = crypto.sign("sha256", Buffer.from(msg), privateKey).toString("base64url");
@@ -218,6 +220,16 @@ test("소셜 로그인 → 계정·판수·광고 보상·계정 삭제", async 
         assert.equal((await req("POST", "/internal/plays/start", { accounts: [a.account.id] })).data.ok, true);
         assert.equal((await req("GET", ssv("t2"))).data.ok, true);
         assert.equal((await req("GET", ssv("t3"))).data.ok, false);     // 하루 최대 2번
+        assert.equal((await req("GET", "/api/account", undefined, auth)).data.account.plays.tokens, 1);   // 광고 토큰은 쌓인다
+
+        // 다음 날: 토큰이 남아 있으면 보너스 없음, 0개면 보너스
+        db.prepare("UPDATE accounts SET token_day = '2000-01-01'").run();
+        assert.equal((await req("GET", "/api/account", undefined, auth)).data.account.plays.tokens, 1);
+        const kAuth = { Authorization: "Bearer " + k.token };
+        assert.equal((await req("GET", "/api/account", undefined, kAuth)).data.account.plays.tokens, 3);
+        // 관리자가 토큰 직접 지정
+        assert.equal((await req("PUT", "/admin/api/accounts/" + a.account.id, { ad_free: false, note: "", tokens: 5 }, ah)).status, 200);
+        assert.equal((await req("GET", "/api/account", undefined, auth)).data.account.plays.tokens, 5);
 
         // 광고 제거(관리자 수동 지급) → 무제한
         assert.equal((await req("PUT", "/admin/api/accounts/" + k.account.id, { ad_free: true, note: "테스트" }, ah)).status, 200);

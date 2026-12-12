@@ -26,6 +26,7 @@ const GameRegistry := preload("res://scripts/core/game_registry.gd")
 const Series := preload("res://scripts/core/series.gd")
 const Teams := preload("res://scripts/core/teams.gd")
 const WordFilter := preload("res://scripts/core/word_filter.gd")
+const TokenGate := preload("res://scripts/core/token_gate.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
 const PROTOCOL_VERSION := 69
@@ -1046,7 +1047,7 @@ func c_start_game() -> void:
         s_error.rpc_id(id, reason)
         return
     var r: Dictionary = _rooms[rid]
-    # 하루 판수 (정식 출시 단계에서만 관리 서버가 차감·거절). 관리 서버가 응답하지 않으면 그냥 진행
+    # 토큰 (정식 출시 단계에서만 관리 서버가 사람마다 1개씩 차감·거절). 관리 서버가 응답하지 않으면 그냥 진행
     if _accounts_required() and not r.get("_starting", false):
         r["_starting"] = true
         var accs := []
@@ -1065,7 +1066,7 @@ func c_start_game() -> void:
                 if (res.get("blocked", []) as Array).has(String(_players[pid].get("account", ""))):
                     names.append(_players[pid].nick)
             for pid in r.members:
-                s_error.rpc_id(pid, "오늘 플레이할 수 있는 판을 다 쓴 사람이 있어요: %s (광고를 보면 판이 늘어나요)" % ", ".join(names))
+                s_error.rpc_id(pid, "토큰이 없는 사람이 있어서 시작할 수 없어요: %s (모바일 앱에서 광고를 보면 토큰을 받아요)" % ", ".join(names))
             return
     elif r.get("_starting", false):
         return
@@ -1392,20 +1393,30 @@ func request_rooms() -> void:
     c_request_rooms.rpc_id(1)
 
 
+## 방 만들기·입장·시작 전에 토큰 확인 (0개면 안내 창, 모바일은 광고 보고 받기). scripts/core/token_gate.gd
 func create_room(room_name: String, max_players: int, bot_fill: bool, game_id: String) -> void:
-    c_create_room.rpc_id(1, room_name, max_players, bot_fill, game_id)
+    if await TokenGate.ensure():
+        c_create_room.rpc_id(1, room_name, max_players, bot_fill, game_id)
 
 
 func join_room(rid: int) -> void:
-    c_join_room.rpc_id(1, rid)
+    if await TokenGate.ensure():
+        c_join_room.rpc_id(1, rid)
+
+
+func quick_play() -> void:
+    if await TokenGate.ensure():
+        c_quick_play.rpc_id(1)
 
 
 func create_manor(room_name: String, max_players: int, is_private: bool) -> void:
-    c_create_manor.rpc_id(1, room_name, max_players, is_private)
+    if await TokenGate.ensure():
+        c_create_manor.rpc_id(1, room_name, max_players, is_private)
 
 
 func join_code(code: String) -> void:
-    c_join_code.rpc_id(1, code)
+    if await TokenGate.ensure():
+        c_join_code.rpc_id(1, code)
 
 
 func send_lobby_pos(pos: Vector3, rot: float) -> void:
@@ -1438,7 +1449,8 @@ func send_chat(text: String) -> void:
 
 
 func start_game() -> void:
-    c_start_game.rpc_id(1)
+    if await TokenGate.ensure():
+        c_start_game.rpc_id(1)
 
 
 func return_to_room() -> void:

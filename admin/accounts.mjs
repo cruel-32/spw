@@ -1,4 +1,4 @@
-// 계정 (소셜 로그인) · 하루 판수 · 광고 보상 · 운영 단계
+// 계정 (소셜 로그인) · 토큰 · 광고 보상 · 운영 단계
 //
 // 개인정보 최소화: 제공자 이름과 "제공자 사용자 번호를 해시한 값"만 저장한다.
 // 이메일·이름·프로필 사진은 요청하지도, 저장하지도 않는다 (구글 scope=openid, 애플 scope 없음).
@@ -10,9 +10,9 @@
 //   GET|POST /api/auth/callback/<p>       제공자가 돌아오는 곳 → "게임으로 돌아가세요" 화면
 //   GET    /api/auth/poll?id=             게임이 기다리며 확인 → {status, token}
 //   POST   /api/auth/logout               (Bearer) 이 기기 로그아웃
-//   GET    /api/account                   (Bearer) 내 계정·오늘 판수
+//   GET    /api/account                   (Bearer) 내 계정·토큰
 //   DELETE /api/account                   (Bearer) 계정 삭제 (스토어 요구사항)
-//   GET    /api/ads/ssv?...               AdMob 보상형 광고 서버 확인(SSV) → 판수 +1
+//   GET    /api/ads/ssv?...               AdMob 보상형 광고 서버 확인(SSV) → 토큰 +1
 // 게임 서버 전용 (/internal/*)
 //   POST /internal/account/verify {token}         → {account}
 //   POST /internal/plays/start {accounts:[id]}    → {ok, blocked:[id], phase}
@@ -31,17 +31,17 @@ const KST_MS = 9 * 3600e3;
 
 // 운영 정책 기본값 — 관리 페이지 "운영 정책" 탭에서 바꾼다
 export const DEFAULT_POLICY = {
-    phase: "beta",          // beta = 모든 제한 끔 / live = 정식 출시 (판수 제한·광고 적용)
-    daily_free: 1,          // 하루 무료 판수 (광고 1번마다 +ad_reward) (1판 = 한 번 시작한 경기, 최대 5라운드)
-    ad_reward: 1,           // 보상형 광고 1번에 늘어나는 판수
-    ad_daily_max: 5,        // 하루에 광고로 늘릴 수 있는 최대 횟수
+    phase: "beta",          // beta = 모든 제한 끔 / live = 정식 출시 (토큰 차감·광고 적용)
+    daily_free: 1,          // 매일 보너스 토큰: 날이 바뀔 때 토큰이 0개인 계정만 이만큼 받는다 (가입 첫날도 이만큼)
+    ad_reward: 1,           // 보상형 광고 1번에 받는 토큰
+    ad_daily_max: 20,       // 하루에 광고로 받을 수 있는 최대 횟수 (부정 사용 방지)
 };
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const nowIso = () => new Date().toISOString();
 
-// 한국 시간 기준 날짜 (하루 판수가 자정에 초기화)
+// 한국 시간 기준 날짜 (매일 보너스 토큰은 자정에 판단)
 export function kstDay(ms = Date.now()) {
     return new Date(ms + KST_MS).toISOString().slice(0, 10);
 }
@@ -55,6 +55,8 @@ export function migrate(db) {
             subject_hash TEXT NOT NULL UNIQUE,
             ad_free INTEGER NOT NULL DEFAULT 0,
             ad_free_note TEXT NOT NULL DEFAULT '',
+            tokens INTEGER NOT NULL DEFAULT 0,
+            token_day TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
             last_login_at TEXT NOT NULL
         );
@@ -83,6 +85,8 @@ export function migrate(db) {
         const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
         if (cols.length && !cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
     };
+    addCol("accounts", "tokens", "INTEGER NOT NULL DEFAULT 0");      // 토큰 잔고 (계정별, 모바일·PC·웹 공통)
+    addCol("accounts", "token_day", "TEXT NOT NULL DEFAULT ''");     // 매일 보너스를 마지막으로 판단한 날
     addCol("sanctions", "account", "TEXT NOT NULL DEFAULT ''");
     addCol("reports", "reporter_account", "TEXT NOT NULL DEFAULT ''");
     addCol("reports", "target_account", "TEXT NOT NULL DEFAULT ''");
@@ -189,16 +193,25 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         return db.prepare("SELECT used, bonus, ads FROM play_days WHERE account_id = ? AND day = ?").get(accountId, day) || { used: 0, bonus: 0, ads: 0 };
     }
 
-    // 오늘 판수 상태 (베타·광고 제거 계정은 무제한)
+    // 매일 보너스: 오늘 처음 볼 때, 토큰이 0개면 daily_free 개로 채운다 (남은 토큰은 그대로 둔다)
+    function dailyTokens(acc, day = kstDay()) {
+        if (acc.token_day === day) return acc;
+        const pol = policy();
+        const tokens = acc.tokens <= 0 ? pol.daily_free : acc.tokens;
+        db.prepare("UPDATE accounts SET tokens = ?, token_day = ? WHERE id = ?").run(tokens, day, acc.id);
+        return { ...acc, tokens, token_day: day };
+    }
+
+    // 토큰 상태 (베타·광고 제거 계정은 무제한). left = 쓸 수 있는 토큰 (-1 = 무제한)
     function plays(acc) {
         const pol = policy();
+        acc = dailyTokens(acc);
         const d = dayRow(acc.id);
         const unlimited = pol.phase !== "live" || !!acc.ad_free;
-        const limit = pol.daily_free + d.bonus;
         return {
-            phase: pol.phase, unlimited, limit, used: d.used, bonus: d.bonus,
-            left: unlimited ? -1 : Math.max(limit - d.used, 0),
-            ads_today: d.ads, ad_daily_max: pol.ad_daily_max, ad_reward: pol.ad_reward,
+            phase: pol.phase, unlimited, tokens: acc.tokens,
+            left: unlimited ? -1 : Math.max(acc.tokens, 0),
+            used: d.used, ads_today: d.ads, ad_daily_max: pol.ad_daily_max, ad_reward: pol.ad_reward, daily_free: pol.daily_free,
             ads_enabled: pol.phase === "live" && !acc.ad_free && d.ads < pol.ad_daily_max,
         };
     }
@@ -216,7 +229,7 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         db.prepare("DELETE FROM activity WHERE account = ?").run(acc.public_id);     // 접속·플레이 기록도
     }
 
-    // 오래된 기록 정리: 지난 판수(8일), 만료 토큰, 광고 거래 번호(30일)
+    // 오래된 기록 정리: 지난 하루 기록(8일), 만료 토큰, 광고 거래 번호(30일)
     function purge(now = Date.now()) {
         db.prepare("DELETE FROM play_days WHERE day < ?").run(kstDay(now - 8 * 864e5));
         db.prepare("DELETE FROM account_tokens WHERE expires_at < ?").run(now);
@@ -224,19 +237,25 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         for (const [k, s] of logins) if (s.expires < now) logins.delete(k);
     }
 
-    // 판 시작: 남은 판수가 없는 계정을 알려 주고, 모두 가능하면 1판씩 차감
+    // 게임 시작: 토큰이 없는 계정을 알려 주고, 모두 있으면 1개씩 차감 (play_days.used 는 통계용)
     function startPlays(publicIds) {
         const pol = policy();
-        const accs = publicIds.map((id) => db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(String(id))).filter(Boolean);
         if (pol.phase !== "live") return { ok: true, blocked: [], phase: pol.phase };
         const day = kstDay();
+        const accs = publicIds.map((id) => db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(String(id))).filter(Boolean)
+            .map((a) => dailyTokens(a, day));
         const counted = accs.filter((a) => !a.ad_free);
-        const blocked = counted.filter((a) => { const d = dayRow(a.id, day); return d.used >= pol.daily_free + d.bonus; }).map((a) => a.public_id);
+        const blocked = counted.filter((a) => a.tokens < 1).map((a) => a.public_id);
         if (blocked.length) return { ok: false, blocked, phase: pol.phase };
-        for (const a of counted) {
-            db.prepare(`INSERT INTO play_days (account_id, day, used) VALUES (?, ?, 1)
-                ON CONFLICT(account_id, day) DO UPDATE SET used = used + 1`).run(a.id, day);
-        }
+        db.exec("BEGIN");
+        try {
+            for (const a of counted) {
+                db.prepare("UPDATE accounts SET tokens = tokens - 1 WHERE id = ?").run(a.id);
+                db.prepare(`INSERT INTO play_days (account_id, day, used) VALUES (?, ?, 1)
+                    ON CONFLICT(account_id, day) DO UPDATE SET used = used + 1`).run(a.id, day);
+            }
+            db.exec("COMMIT");
+        } catch (err) { db.exec("ROLLBACK"); throw err; }
         return { ok: true, blocked: [], phase: pol.phase };
     }
 
@@ -248,6 +267,8 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         try {
             db.prepare("INSERT INTO ad_rewards (transaction_id, account_id, at) VALUES (?, ?, ?)").run(String(transactionId), acc.id, nowIso());
         } catch { return { ok: false, reason: "이미 받은 보상이에요" }; }
+        dailyTokens(acc, day);      // 오늘 보너스 판단을 먼저 (광고로 받은 토큰이 보너스를 막지 않게)
+        db.prepare("UPDATE accounts SET tokens = tokens + ? WHERE id = ?").run(pol.ad_reward, acc.id);
         db.prepare(`INSERT INTO play_days (account_id, day, bonus, ads) VALUES (?, ?, ?, 1)
             ON CONFLICT(account_id, day) DO UPDATE SET bonus = bonus + ?, ads = ads + 1`).run(acc.id, day, pol.ad_reward, pol.ad_reward);
         return { ok: true };
@@ -408,9 +429,17 @@ h1{font-size:24px;margin:0 0 10px;color:${ok ? "#2a9d8f" : "#e63946"}}p{margin:0
         }
         if (am && m === "PUT") {
             const b = await readJson(req);
-            const r = db.prepare("UPDATE accounts SET ad_free = ?, ad_free_note = ? WHERE public_id = ?").run(b.ad_free ? 1 : 0, String(b.note || "").slice(0, 200), am[1]);
-            if (!r.changes) return json(res, 404, { error: "없는 계정이에요" }), true;
-            audit(email, b.ad_free ? "ad_free_on" : "ad_free_off", `${am[1]} ${String(b.note || "").slice(0, 100)}`);
+            const before = db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(am[1]);
+            if (!before) return json(res, 404, { error: "없는 계정이에요" }), true;
+            db.prepare("UPDATE accounts SET ad_free = ?, ad_free_note = ? WHERE public_id = ?").run(b.ad_free ? 1 : 0, String(b.note || "").slice(0, 200), am[1]);
+            if (!!before.ad_free !== !!b.ad_free) audit(email, b.ad_free ? "ad_free_on" : "ad_free_off", `${am[1]} ${String(b.note || "").slice(0, 100)}`);
+            if (b.tokens !== undefined && b.tokens !== "") {       // 토큰 직접 지정 (문의 대응)
+                const t = Math.max(0, Math.min(9999, parseInt(b.tokens, 10) || 0));
+                if (t !== before.tokens) {
+                    db.prepare("UPDATE accounts SET tokens = ?, token_day = ? WHERE public_id = ?").run(t, kstDay(), am[1]);
+                    audit(email, "tokens_set", `${am[1]} ${before.tokens} → ${t}`);
+                }
+            }
             return json(res, 200, { ok: true }), true;
         }
         return false;

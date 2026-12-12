@@ -2,12 +2,12 @@ extends Node
 ## 계정 (자동 로드 "Account") — 온라인 대전은 구글·Apple 로그인이 필요하다. 혼자 연습은 로그인 없이.
 ##   Account.is_logged_in()            로그인했나 (이 기기에 토큰이 있나)
 ##   Account.start_login("google")     브라우저로 로그인 화면을 열고, 끝날 때까지 기다린다 → changed / login_failed
-##   Account.refresh()                 계정·오늘 판수 다시 읽기 → changed
+##   Account.refresh()                 계정·토큰 다시 읽기 → changed
 ##   Account.logout() / delete_account()
 ## 이 기기에는 로그인 토큰만 저장한다 (user://account.cfg). 이메일·이름은 받지 않는다.
-## 정책(하루 판수, 광고 보상, 베타 여부)은 관리 서버가 정하고 info.plays 로 알려 준다.
+## 정책(토큰, 광고 보상, 베타 여부)은 관리 서버가 정하고 info.plays 로 알려 준다.
 
-signal changed                      ## 로그인·로그아웃·판수 정보가 바뀜
+signal changed                      ## 로그인·로그아웃·토큰 정보가 바뀜
 signal providers_loaded(list: Array)
 signal login_failed(message: String)
 signal login_waiting(provider: String)
@@ -17,7 +17,7 @@ const POLL_SEC := 1.5
 const POLL_MAX_SEC := 600.0
 
 var token := ""
-var info: Dictionary = {}           ## {id, provider, provider_name, ad_free, plays:{phase, unlimited, limit, used, left, ...}}
+var info: Dictionary = {}           ## {id, provider, provider_name, ad_free, plays:{phase, unlimited, tokens, left, ads_enabled, ...}}
 var providers: Array = []           ## [{id, name}] 켜진 로그인
 var _login_id := ""
 var _poll_started := 0.0
@@ -61,7 +61,7 @@ func is_waiting() -> bool:
     return _login_id != ""
 
 
-## 오늘 남은 판수 (-1 = 무제한, 정보 없음도 -1)
+## 쓸 수 있는 토큰 (-1 = 무제한, 정보 없음도 -1)
 func plays_left() -> int:
     var p: Dictionary = info.get("plays", {})
     if p.is_empty() or bool(p.get("unlimited", true)):
@@ -74,17 +74,17 @@ func plays_text() -> String:
     if p.is_empty():
         return ""
     if String(p.get("phase", "")) != "live":
-        return "베타 기간 · 판수 제한 없음"
+        return "베타 기간 · 토큰 무제한"
     if bool(info.get("ad_free", false)):
-        return "광고 제거 · 판수 제한 없음"
-    return "오늘 남은 판 %d / %d" % [int(p.get("left", 0)), int(p.get("limit", 0))]
+        return "광고 제거 · 토큰 무제한"
+    return "토큰 %d개" % int(p.get("tokens", p.get("left", 0)))
 
 
 # ---------------------------------------------------------------- 요청
 ## HTTP 요청 하나 → {code, data} (실패하면 code = 0)
-func _request(method: int, path: String, body: Variant = null) -> Dictionary:
+func _request(method: int, path: String, body: Variant = null, timeout := 10.0) -> Dictionary:
     var http := HTTPRequest.new()
-    http.timeout = 10.0
+    http.timeout = timeout
     add_child(http)
     var headers := PackedStringArray(["Content-Type: application/json"])
     if token != "":
@@ -105,10 +105,10 @@ func load_providers() -> void:
     providers_loaded.emit(providers)
 
 
-func refresh() -> void:
+func refresh(timeout := 10.0) -> void:
     if token == "":
         return
-    var r := await _request(HTTPClient.METHOD_GET, "/api/account")
+    var r := await _request(HTTPClient.METHOD_GET, "/api/account", null, timeout)
     if r.code == 200:
         info = r.data.get("account", {})
         changed.emit()
@@ -184,7 +184,7 @@ func logout() -> void:
     _set_token("")
 
 
-## 계정 삭제 (판수 기록·로그인 정보 삭제). 성공하면 true
+## 계정 삭제 (토큰·로그인 정보 삭제). 성공하면 true
 func delete_account() -> bool:
     var r := await _request(HTTPClient.METHOD_DELETE, "/api/account")
     if r.code == 200 or r.code == 401:

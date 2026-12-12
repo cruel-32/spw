@@ -331,7 +331,7 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
         const p = url.pathname;
         const m = req.method;
 
-        // 계정·로그인·판수 (accounts.mjs)
+        // 계정·로그인·토큰 (accounts.mjs)
         if (p.startsWith("/api/") && await accounts.handlePublic(req, res, url, helpers)) return;
 
         // 공개 API (게임·웹)

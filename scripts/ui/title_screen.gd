@@ -372,11 +372,6 @@ func _refresh_account() -> void:
     t.clip_text = true
     t.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     _account_row.add_child(t)
-    var p: Dictionary = Account.info.get("plays", {})
-    if Account.plays_left() == 0 and bool(p.get("ads_enabled", false)):
-        var ad := UI.pill_button("광고 보고 +%d판" % int(p.get("ad_reward", 1)), UI.TEAL)
-        ad.pressed.connect(_on_ad_pressed)
-        _account_row.add_child(ad)
     var out := UI.pill_button("로그아웃", UI.MUTED)
     out.pressed.connect(func(): Account.logout())
     _account_row.add_child(out)
@@ -460,19 +455,6 @@ func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, 
     return b
 
 
-func _on_ad_pressed() -> void:
-    if not Ads.reward_done.is_connected(_on_ad_done):
-        Ads.reward_done.connect(_on_ad_done, CONNECT_ONE_SHOT)
-    Ads.show_rewarded()
-
-
-func _on_ad_done(ok: bool, message: String) -> void:
-    _set_status(message if message != "" else ("판수가 늘었어요!" if ok else ""), UI.MUTED if ok else UI.DANGER)
-    if ok:
-        await get_tree().create_timer(2.0).timeout      # 서버가 AdMob 확인을 받을 시간
-        Account.refresh()
-
-
 ## 정보: 버전, 문의처, 개인정보처리방침·이용약관 (스토어 심사·법적 고지용)
 const CONTACT_EMAIL := "cshee8508@gmail.com"
 var _info: Control
@@ -537,7 +519,7 @@ func _update_info_account() -> void:
         _info_delete.visible = false
 
 
-## 계정 삭제: 두 번 눌러야 지움 (판수 기록·로그인 정보 삭제, 되돌릴 수 없음)
+## 계정 삭제: 두 번 눌러야 지움 (토큰·로그인 정보 삭제, 되돌릴 수 없음)
 func _on_delete_account() -> void:
     if not _delete_armed:
         _delete_armed = true
