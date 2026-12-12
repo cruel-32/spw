@@ -32,7 +32,8 @@ const KST_MS = 9 * 3600e3;
 // 운영 정책 기본값 — 관리 페이지 "운영 정책" 탭에서 바꾼다
 export const DEFAULT_POLICY = {
     phase: "beta",          // beta = 모든 제한 끔 / live = 정식 출시 (토큰 차감·광고 적용)
-    daily_free: 1,          // 매일 보너스 토큰: 날이 바뀔 때 토큰이 0개인 계정만 이만큼 받는다 (가입 첫날도 이만큼)
+    signup_tokens: 3,       // 처음 가입한 계정이 받는 토큰
+    daily_free: 1,          // 매일 보너스 토큰: 날이 바뀔 때 토큰이 0개인 계정만 이만큼 받는다
     ad_reward: 1,           // 보상형 광고 1번에 받는 토큰
     ad_daily_max: 20,       // 하루에 광고로 받을 수 있는 최대 횟수 (부정 사용 방지)
 };
@@ -162,7 +163,9 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
         let row = db.prepare("SELECT * FROM accounts WHERE subject_hash = ?").get(h);
         if (!row) {
             const pid = crypto.randomBytes(6).toString("hex").toUpperCase();    // 문의·결제 연결용 공개 번호
-            db.prepare("INSERT INTO accounts (public_id, provider, subject_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)").run(pid, provider, h, t, t);
+            // 가입 선물: signup_tokens 개 (가입한 날은 매일 보너스 판단을 끝낸 것으로)
+            db.prepare("INSERT INTO accounts (public_id, provider, subject_hash, tokens, token_day, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .run(pid, provider, h, policy().signup_tokens, kstDay(), t, t);
             row = db.prepare("SELECT * FROM accounts WHERE subject_hash = ?").get(h);
         } else {
             db.prepare("UPDATE accounts SET last_login_at = ? WHERE id = ?").run(t, row.id);
@@ -412,6 +415,7 @@ h1{font-size:24px;margin:0 0 10px;color:${ok ? "#2a9d8f" : "#e63946"}}p{margin:0
             const b = await readJson(req);
             const v = {
                 phase: b.phase === "live" ? "live" : "beta",
+                signup_tokens: Math.max(0, Math.min(100, parseInt(b.signup_tokens, 10) || 0)),
                 daily_free: Math.max(0, Math.min(100, parseInt(b.daily_free, 10) || 0)),
                 ad_reward: Math.max(0, Math.min(10, parseInt(b.ad_reward, 10) || 0)),
                 ad_daily_max: Math.max(0, Math.min(50, parseInt(b.ad_daily_max, 10) || 0)),

@@ -187,6 +187,7 @@ test("소셜 로그인 → 계정·토큰·광고 보상·계정 삭제", async 
         let me = await req("GET", "/api/account", undefined, auth);
         assert.equal(me.data.account.plays.phase, "beta");
         assert.equal(me.data.account.plays.unlimited, true);
+        assert.equal(me.data.account.plays.tokens, 3);      // 가입 선물 3개 (가입한 날은 매일 보너스 없음)
 
         // 게임 서버: 로그인 확인, 베타에는 토큰 차감 없음
         assert.equal((await req("POST", "/internal/account/verify", { token: a.token })).data.account.id, a.account.id);
