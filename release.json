@@ -1,9 +1,9 @@
 {
-  "version": "0.49.1",
+  "version": "0.49.2",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "모바일 앱: 토큰이 없을 때 광고를 보고 토큰을 받을 수 있어요 (Google AdMob 보상형 광고, 그 밖에는 광고 없음)"
+    "모바일 앱: 광고를 불러오지 못하던 문제 수정 (광고 준비가 끝난 뒤에 불러오기), 안내 창 오류 문구를 빨간색으로"
   ]
 }

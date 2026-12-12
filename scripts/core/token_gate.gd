@@ -60,21 +60,28 @@ static func _ask(host: Control) -> bool:
 
     var result := [false]
     var done := [false]
+    var muted: Color = UI.MUTED
+    var danger: Color = UI.DANGER
+    ## 진행 안내는 회색, 오류는 눈에 띄게 빨간색·조금 크게
+    var say := func(text: String, is_error: bool) -> void:
+        status.visible = true
+        status.text = text
+        status.add_theme_color_override("font_color", danger if is_error else muted)
+        status.add_theme_font_size_override("font_size", 17 if is_error else 15)
     close.pressed.connect(func(): done[0] = true)
     if watch:
         watch.pressed.connect(func():
             watch.disabled = true
             close.disabled = true
-            status.visible = true
-            status.text = "광고를 불러오는 중이에요…"
+            say.call("광고를 불러오는 중이에요…", false)
             Ads.show_rewarded()
             var r: Array = await Ads.reward_done
             if not r[0]:
-                status.text = String(r[1]) if String(r[1]) != "" else "광고를 끝까지 봐야 토큰을 받아요"
+                say.call(String(r[1]) if String(r[1]) != "" else "광고를 끝까지 봐야 토큰을 받아요", true)
                 watch.disabled = false
                 close.disabled = false
                 return
-            status.text = "토큰을 받는 중이에요…"
+            say.call("토큰을 받는 중이에요…", false)
             var t0 := Time.get_ticks_msec()
             while Time.get_ticks_msec() - t0 < REWARD_WAIT * 1000.0:
                 await host.get_tree().create_timer(1.5).timeout
@@ -85,7 +92,7 @@ static func _ask(host: Control) -> bool:
                     result[0] = true
                     break
             if not result[0]:
-                status.text = "토큰이 아직 도착하지 않았어요. 잠시 뒤 다시 해 주세요"
+                say.call("토큰이 아직 도착하지 않았어요. 잠시 뒤 다시 해 주세요", true)
                 close.disabled = false
                 return
             done[0] = true)

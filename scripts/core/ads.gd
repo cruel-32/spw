@@ -23,6 +23,14 @@ const TEST_UNIT := {
 const API := "res://addons/admob/gdscript/src/"
 const LOAD_TIMEOUT := 30.0
 const CONSENT_TIMEOUT := 10.0
+const INIT_TIMEOUT := 20.0
+## 불러오기 실패 코드 (Google Mobile Ads LoadAdError.code) → 안내 문구
+const LOAD_ERRORS := {
+    0: "광고 서버에 문제가 있어요",
+    1: "광고 요청이 잘못됐어요",
+    2: "인터넷 연결을 확인해 주세요",
+    3: "지금 보여 줄 수 있는 광고가 없어요",
+}
 const CONSENT_REQUIRED := 2         ## ConsentInformation.ConsentStatus.REQUIRED
 
 var _native := false                ## 이 기기에 AdMob 네이티브 플러그인이 있나 (안드로이드 앱)
@@ -76,8 +84,30 @@ func _prepare() -> void:
             var shown := [false]
             form[0].show(func(_e): shown[0] = true)
             await _wait(shown, 0, 600.0)
-    _cls("api/MobileAds").initialize()
-    _sdk_ready = true
+    # SDK 초기화는 백그라운드에서 끝나므로, 끝났다는 신호를 받은 뒤에 광고를 불러와야 한다
+    var init := [false]
+    var listener = _cls("api/listeners/OnInitializationCompleteListener").new()
+    listener.on_initialization_complete = func(_status): init[0] = true
+    _cls("api/MobileAds").initialize(listener)
+    await _wait(init, 0, INIT_TIMEOUT)
+    _sdk_ready = init[0]
+    if not init[0]:
+        print("[ads] SDK 초기화가 %d초 안에 끝나지 않음" % int(INIT_TIMEOUT))
+
+
+## 보상형 광고 하나 불러오기 → [광고 또는 null, 끝남, 오류 문구, 오류 코드(-1 = 시간 초과)]
+func _load_ad() -> Array:
+    var loaded := [null, false, "", -1]
+    var cb = _cls("api/listeners/RewardedAdLoadCallback").new()
+    cb.on_ad_loaded = func(ad): loaded[0] = ad; loaded[1] = true
+    cb.on_ad_failed_to_load = func(err):
+        if err:
+            loaded[2] = String(err.message)
+            loaded[3] = int(err.code)
+        loaded[1] = true
+    _cls("api/RewardedAdLoader").new().load(_unit(), _cls("api/core/AdRequest").new(), cb)
+    await _wait(loaded, 1, LOAD_TIMEOUT)
+    return loaded
 
 
 ## 보상형 광고 보여 주기. 끝나면 reward_done(끝까지 봤나, 안내 문구). 토큰은 서버 확인 후 Account.refresh() 로 반영
@@ -90,17 +120,17 @@ func show_rewarded() -> void:
     _busy = true
     await _prepare()
     # 불러오기
-    var loaded := [null, false, ""]
-    var cb = _cls("api/listeners/RewardedAdLoadCallback").new()
-    cb.on_ad_loaded = func(ad): loaded[0] = ad; loaded[1] = true
-    cb.on_ad_failed_to_load = func(err): loaded[2] = String(err.message) if err else ""; loaded[1] = true
-    _cls("api/RewardedAdLoader").new().load(_unit(), _cls("api/core/AdRequest").new(), cb)
-    await _wait(loaded, 1, LOAD_TIMEOUT)
+    var loaded := await _load_ad()
+    if loaded[0] == null and int(loaded[3]) != 3:
+        await get_tree().create_timer(1.5).timeout     # 일시적인 실패면 한 번 더
+        loaded = await _load_ad()
     var ad = loaded[0]
     if ad == null:
         _busy = false
-        print("[ads] 광고를 불러오지 못함: ", loaded[2])
-        reward_done.emit(false, "광고를 불러오지 못했어요. 잠시 뒤 다시 해 주세요")
+        var code := int(loaded[3])
+        print("[ads] 광고를 불러오지 못함: code=%d %s" % [code, loaded[2]])
+        var why: String = LOAD_ERRORS.get(code, "광고를 불러오지 못했어요")
+        reward_done.emit(false, "%s. 잠시 뒤 다시 해 주세요 (오류 %s)" % [why, str(code) if code >= 0 else "시간 초과"])
         return
     # 서버 확인(SSV)에 계정 번호를 실어 보냄
     var ssv = _cls("api/core/ServerSideVerificationOptions").new()
