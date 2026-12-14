@@ -891,8 +891,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom = clampf(_zoom - 0.6, 3.5, 14.0)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_zoom = clampf(_zoom + 0.6, 3.5, 14.0)
+	_pinch_input(event)
 	var st := event as InputEventScreenDrag
-	if st and not Settings.popup_open:
+	if st and not Settings.popup_open and _pinch.size() < 2:
 		_orbit(st.relative * Settings.touch_sensitivity() * 1.4)
 	var k := event as InputEventKey
 	if k and not k.echo:
@@ -911,6 +912,37 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 var _zoom := 6.5
+var _pinch := {}                    # 버튼이 아닌 곳에 닿은 손가락 index -> 위치
+var _pinch_d0 := 0.0                # 두 손가락을 댄 순간 거리(px) (0 = 아직 시작 안 함)
+var _pinch_zoom0 := 6.5
+
+
+## 터치: 버튼이 아닌 곳에 두 손가락 → 벌리면 다가가고(확대) 오므리면 멀어짐 (휠과 같은 범위). 그동안 시점 회전 멈춤
+func _pinch_input(event: InputEvent) -> void:
+	var t := event as InputEventScreenTouch
+	if t:
+		if t.pressed:
+			for c in get_tree().get_nodes_in_group("touch_block"):
+				if c is Control and (c as Control).is_visible_in_tree() and (c as Control).get_global_rect().grow(8).has_point(t.position):
+					return
+			_pinch[t.index] = t.position
+		else:
+			_pinch.erase(t.index)
+		_pinch_d0 = 0.0
+		return
+	var d := event as InputEventScreenDrag
+	if d == null or not _pinch.has(d.index):
+		return
+	_pinch[d.index] = d.position
+	if _pinch.size() < 2:
+		return
+	var ps: Array = _pinch.values()
+	var dist := maxf((ps[0] as Vector2).distance_to(ps[1]), 1.0)
+	if _pinch_d0 <= 0.0:
+		_pinch_d0 = maxf(dist, 20.0)
+		_pinch_zoom0 = _zoom
+		return
+	_zoom = clampf(_pinch_zoom0 * _pinch_d0 / dist, 3.5, 14.0)
 
 
 ## 카메라 돌리기 (가로 = 방향, 세로 = 내려다보는 각도). 칠 방향은 카메라가 보는 쪽

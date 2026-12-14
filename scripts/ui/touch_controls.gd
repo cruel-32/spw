@@ -9,6 +9,8 @@ extends Control
 ## - 시점 회전량은 손가락별로 직접 기록한 위치 차이로 계산한다.
 ##   (모바일 웹에서 여러 손가락을 동시에 쓰면 드래그 이벤트의 relative 값이 다른 손가락
 ##    기준으로 계산돼 크게 튀는 경우가 있어, 그 값을 쓰지 않는다)
+## - 스틱·버튼이 아닌 곳에 두 손가락을 대고 벌리면 카메라가 다가가고(확대) 오므리면 멀어진다(축소).
+##   두 손가락이 닿아 있는 동안은 시점 회전을 멈춘다 (마우스 휠과 같은 범위)
 
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const Settings := preload("res://scripts/core/settings.gd")
@@ -29,6 +31,9 @@ var _look_index := -1
 var _push_index := -1
 var _jump_index := -1
 var _aim_index := -1
+var _pinch_index := -1              # 시점 손가락과 함께 확대·축소에 쓰는 두 번째 손가락
+var _pinch_d0 := 1.0                # 두 손가락을 댄 순간의 거리(px)
+var _pinch_len0 := 4.0              # 그때의 카메라 거리
 var _last_pos := {}                 # 손가락 index -> 마지막 위치
 var _press_pos := {}                # 손가락 index -> 누른 위치
 var _button_looking := {}           # 버튼 손가락이 시점 회전을 시작했는가
@@ -93,6 +98,8 @@ func _input(event: InputEvent) -> void:
         if d.index == _stick_index:
             _stick_pos = d.position
             _update_stick()
+        elif _pinch_index != -1 and (d.index == _look_index or d.index == _pinch_index):
+            _update_pinch()
         elif d.index == _look_index:
             _look(d.position - last)
         elif d.index == _push_index or d.index == _jump_index:
@@ -140,6 +147,35 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
         return
     if _look_index == -1:
         _look_index = index
+    elif _pinch_index == -1:
+        _begin_pinch(index)
+
+
+## 두 번째 빈 손가락이 닿음 → 확대·축소 시작 (지금 카메라 거리 기준)
+func _begin_pinch(index: int) -> void:
+    _pinch_index = index
+    _pinch_d0 = maxf(_finger_dist(), 20.0)
+    var arm := fighter.spring_arm
+    if arm == null:
+        return
+    if fighter._view_tw and fighter._view_tw.is_valid():
+        fighter._view_tw.kill()      # 시점 버튼으로 움직이던 중이면 멈추고 손가락을 따름
+    _pinch_len0 = arm.spring_length
+
+
+func _finger_dist() -> float:
+    var a: Vector2 = _last_pos.get(_look_index, Vector2.ZERO)
+    var b: Vector2 = _last_pos.get(_pinch_index, Vector2.ZERO)
+    return a.distance_to(b)
+
+
+## 벌린 만큼 다가가고 오므린 만큼 멀어짐 (게임이 정한 cam_min_len~cam_max_len 안에서)
+func _update_pinch() -> void:
+    var arm := fighter.spring_arm
+    if arm == null:
+        return
+    var d := maxf(_finger_dist(), 1.0)
+    arm.spring_length = clampf(_pinch_len0 * _pinch_d0 / d, fighter.cam_min_len, fighter.cam_max_len)
 
 
 func _on_touch_up(index: int) -> void:
@@ -150,7 +186,11 @@ func _on_touch_up(index: int) -> void:
         _stick_index = -1
         fighter.touch_move = Vector2.ZERO
     elif index == _look_index:
-        _look_index = -1
+        # 확대하던 중 시점 손가락을 떼면 남은 손가락이 시점 손가락이 됨
+        _look_index = _pinch_index
+        _pinch_index = -1
+    elif index == _pinch_index:
+        _pinch_index = -1
     elif index == _push_index:
         _push_index = -1
         fighter.touch_push = false
@@ -173,6 +213,7 @@ func _process(_delta: float) -> void:
     if ended:
         _stick_index = -1
         _look_index = -1
+        _pinch_index = -1
         fighter.touch_move = Vector2.ZERO
         fighter.touch_push = false
     queue_redraw()
