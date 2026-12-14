@@ -34,6 +34,9 @@ var _aim_index := -1
 var _pinch_index := -1              # 시점 손가락과 함께 확대·축소에 쓰는 두 번째 손가락
 var _pinch_d0 := 1.0                # 두 손가락을 댄 순간의 거리(px)
 var _pinch_len0 := 4.0              # 그때의 카메라 거리
+var _free_ms := {}                  # 스틱·시점 손가락 index -> 닿은 시각(ms)
+const PINCH_PAIR_MS := 350          # 두 손가락이 이 시간 안에 닿으면 (어디든) 확대·축소로 봄
+const PINCH_PAIR_SLOP := 40.0       # 먼저 닿은 손가락이 이만큼(px) 넘게 움직였으면 조작 중으로 봄
 var _last_pos := {}                 # 손가락 index -> 마지막 위치
 var _press_pos := {}                # 손가락 index -> 누른 위치
 var _button_looking := {}           # 버튼 손가락이 시점 회전을 시작했는가
@@ -139,6 +142,19 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
         _jump_index = index
         fighter.touch_jump = true
         return
+    # 방금(0.35초 안) 버튼 밖에 닿은 손가락이 있으면 → 두 손가락 확대·축소 (스틱 자리에 닿았어도)
+    if _pinch_index == -1:
+        var first := _recent_free_finger(index)
+        if first != -1 and first == _stick_index and _look_index == -1:
+            _stick_index = -1            # 스틱으로 잡혔던 첫 손가락을 확대·축소 손가락으로 돌림
+            fighter.touch_move = Vector2.ZERO
+            _look_index = first
+            _begin_pinch(index)
+            return
+        if first != -1 and first == _look_index:
+            _begin_pinch(index)
+            return
+    _free_ms[index] = Time.get_ticks_msec()
     if pos.x < _scr().x * 0.45 and _stick_index == -1:
         _stick_index = index
         _stick_origin = pos
@@ -178,7 +194,23 @@ func _update_pinch() -> void:
     arm.spring_length = clampf(_pinch_len0 * _pinch_d0 / d, fighter.cam_min_len, fighter.cam_max_len)
 
 
+## 방금 버튼 밖(스틱·시점)에 닿고 아직 거의 안 움직인 다른 손가락
+func _recent_free_finger(except: int) -> int:
+    var now := Time.get_ticks_msec()
+    for i in [_stick_index, _look_index]:
+        if i == -1 or i == except or not _free_ms.has(i):
+            continue
+        if now - int(_free_ms[i]) > PINCH_PAIR_MS:
+            continue
+        var p0: Vector2 = _press_pos.get(i, Vector2.ZERO)
+        var p1: Vector2 = _last_pos.get(i, p0)
+        if p0.distance_to(p1) <= PINCH_PAIR_SLOP:
+            return i
+    return -1
+
+
 func _on_touch_up(index: int) -> void:
+    _free_ms.erase(index)
     _last_pos.erase(index)
     _press_pos.erase(index)
     _button_looking.erase(index)
