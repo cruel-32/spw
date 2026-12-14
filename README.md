@@ -258,7 +258,7 @@ const SERVER_LIST := [
   - 첫 광고 전에 UMP 동의 확인 (유럽 등 필요한 곳만 동의 창) → SDK 초기화
   - 보상은 **AdMob 서버 확인(SSV)** 으로만 지급: AdMob 콘솔 > 보상형 광고 단위 > 서버 측 확인 URL `https://spw.cloudish.cloud/api/ads/ssv`, 광고를 띄울 때 `custom_data` = 계정 번호
   - AdMob 콘솔에서 할 일: 앱이 Play 에 공개되면 AdMob 앱에 스토어 연결(검토 후 광고 게재), 유럽용 GDPR 동의 메시지 만들기(개인 정보 보호 및 메시지)
-- 광고 제거 결제: 스토어 결제 연동 전까지 관리 페이지 운영 정책 탭 > 계정 찾기(계정 번호) > 광고 제거 켬
+- 구매함(`accounts.ad_free` = 1, 토큰 무제한·광고 없음): 스토어 결제 연동 전까지 관리 페이지 운영 정책 탭 > 계정 찾기(계정 번호) > 구매함 켬, 또는 DB 에서 `UPDATE accounts SET ad_free = 1, ad_free_note = '...' WHERE public_id = '계정번호'`
 
 #### 채팅 안전 (App Store 1.2 · 이용약관 제6조)
 - **금칙어**: `scripts/core/word_filter.gd` 기본 목록 + 관리 페이지에서 추가한 단어. 서버가 채팅은 `***`로 가리고, 닉네임은 거절, 방 이름은 가림.

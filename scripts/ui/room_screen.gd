@@ -139,6 +139,9 @@ func _ready() -> void:
     _state_badge_holder = UI.hbox(8)
     _state_badge_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     rtop.add_child(_state_badge_holder)
+    rtop.add_child(preload("res://scripts/ui/tips_popup.gd").button(self, func():   # 조작법: 이 방의 첫 게임부터
+        var rg: Array = Net.room.get("round_games", [])
+        return String(rg[0]) if not rg.is_empty() else String(Net.room.get("game", ""))))
     var snd := UI.options_button()
     snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     rtop.add_child(snd)

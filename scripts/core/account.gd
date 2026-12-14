@@ -76,7 +76,7 @@ func plays_text() -> String:
     if String(p.get("phase", "")) != "live":
         return "베타 기간 · 토큰 무제한"
     if bool(info.get("ad_free", false)):
-        return "광고 제거 · 토큰 무제한"
+        return "구매함 · 토큰 무제한"
     return "토큰 %d개" % int(p.get("tokens", p.get("left", 0)))
 
 

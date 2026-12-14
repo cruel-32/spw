@@ -3,7 +3,7 @@ extends RefCounted
 ##   토큰은 계정별 잔고 (모바일·PC·웹 공통). 게임을 시작하면 방 안 사람마다 1개씩 관리 서버가 차감한다.
 ##   0개면 안내 창: 모바일 앱은 "광고 보고 토큰 1개 받기"(AdMob 보상형 광고, 이때만 광고가 나온다),
 ##   PC·웹은 받는 방법 안내 (PC·웹은 토큰을 쓰기만 한다).
-##   로그인 안 함·베타·광고 제거 계정·서버 응답 없음 → 그냥 진행 (최종 판단은 게임 시작 때 서버가 한다)
+##   로그인 안 함·베타·구매함 계정·서버 응답 없음 → 그냥 진행 (최종 판단은 게임 시작 때 서버가 한다)
 
 const UI_PATH := "res://scripts/ui/ui_kit.gd"      ## 안내 창을 띄울 때만 불러온다 (전용 서버는 UI 를 안 읽게)
 
@@ -112,7 +112,7 @@ static func _how_to_get_text(p: Dictionary) -> String:
             lines.append("· 광고를 준비하고 있어요. 잠시 뒤 다시 해 주세요")
     else:
         lines.append("· 모바일 앱에서 광고를 보면 1개씩 받아요")
-    lines.append("· 광고 제거를 사면 토큰 없이 플레이해요 (준비 중)")
+    lines.append("· 게임을 구매하면 토큰 없이 플레이해요 (준비 중)")
     lines.append("· Steam에서 게임을 사면 토큰 없이 플레이해요 (준비 중)")
     lines.append("· 토큰이 0개면 다음 날 %d개를 보너스로 받아요" % int(p.get("daily_free", 1)))
     return "\n".join(lines)

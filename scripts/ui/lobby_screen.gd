@@ -63,6 +63,7 @@ func _ready() -> void:
     var me_text := ("%s  ·  %s" % [Net.server_name, Net.nickname]) if Net.server_name != "" else Net.nickname
     var me := UI.badge("●  " + me_text, UI.BLUE)
     top.add_child(me)
+    top.add_child(preload("res://scripts/ui/tips_popup.gd").button(self, func(): return ""))   # 조작법 (게임은 창에서 고름)
     var snd := UI.options_button()
     snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     top.add_child(snd)

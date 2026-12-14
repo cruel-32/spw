@@ -10,7 +10,7 @@ extends CanvasLayer
 const UI := preload("res://scripts/ui/ui_kit.gd")
 const NODE_NAME := "LoadingOverlay"
 
-const GameTips := preload("res://scripts/ui/game_tips.gd")
+const TipsView := preload("res://scripts/ui/tips_view.gd")
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
 
 var _label: Label
@@ -22,16 +22,6 @@ var _intro: Control                 ## 다음 게임 안내 (show_game)
 var _intro_id := ""
 var _intro_label: Label
 var _intro_spin: Control
-var _slides: Array = []             ## 지금 게임의 조작법 장들
-var _slide_i := 0
-var _slide_card: Control            ## 한 장이 그려지는 칸 (넘길 때 살짝 밀려 들어옴)
-var _slide_title: Label
-var _slide_text: Label
-var _slide_key: PanelContainer
-var _slide_key_label: Label
-var _slide_count: Label
-var _dots: HBoxContainer
-var _swipe_from := Vector2.INF
 
 
 static func open(tree: SceneTree, text: String) -> void:
@@ -122,10 +112,6 @@ func set_game(game_id: String) -> void:
         _intro.queue_free()
     _small.visible = false
     _dim.color = Color(0.97, 0.91, 0.80)
-    _slides = GameTips.slides(game_id)
-    if _slides.is_empty():
-        _slides = [["다음 게임", String(m.description), "", ""]]
-    _slide_i = randi() % _slides.size()
 
     var root := MarginContainer.new()
     root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -164,68 +150,10 @@ func set_game(game_id: String) -> void:
     title.add_theme_color_override("font_color", UI.INK)
     head.add_child(title)
 
-    # 가운데: ◀ [한 장] ▶
-    var mid := UI.hbox(16)
-    mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    col.add_child(mid)
-    var prev := _arrow_button("◀")
-    prev.pressed.connect(_turn.bind(-1))
-    mid.add_child(prev)
-    var card := PanelContainer.new()
-    card.add_theme_stylebox_override("panel", UI.box(UI.CREAM, 28, 28, UI.INK, 3, 6))
-    card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    card.mouse_filter = Control.MOUSE_FILTER_STOP
-    card.gui_input.connect(_on_card_input)
-    mid.add_child(card)
-    var center := CenterContainer.new()
-    card.add_child(center)
-    var box := UI.vbox(18)
-    box.alignment = BoxContainer.ALIGNMENT_CENTER
-    center.add_child(box)
-    _slide_card = box
-    _slide_count = UI.label("", 18, UI.MUTED)
-    _slide_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    box.add_child(_slide_count)
-    _slide_title = Label.new()
-    _slide_title.add_theme_font_override("font", UI.DISPLAY_FONT)
-    _slide_title.add_theme_font_size_override("font_size", 60)
-    _slide_title.add_theme_color_override("font_color", UI.INK)
-    _slide_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    box.add_child(_slide_title)
-    _slide_text = Label.new()
-    _slide_text.add_theme_font_override("font", UI.DISPLAY_FONT)
-    _slide_text.add_theme_font_size_override("font_size", 34)
-    _slide_text.add_theme_color_override("font_color", UI.TEXT)
-    _slide_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    _slide_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _slide_text.custom_minimum_size.x = 640
-    box.add_child(_slide_text)
-    var key_row := CenterContainer.new()
-    box.add_child(key_row)
-    _slide_key = PanelContainer.new()
-    _slide_key.add_theme_stylebox_override("panel", UI.box(UI.BLUE, 16, 14))
-    key_row.add_child(_slide_key)
-    _slide_key_label = Label.new()
-    _slide_key_label.add_theme_font_override("font", UI.DISPLAY_FONT)
-    _slide_key_label.add_theme_font_size_override("font_size", 28)
-    _slide_key_label.add_theme_color_override("font_color", Color.WHITE)
-    _slide_key.add_child(_slide_key_label)
-    var next := _arrow_button("▶")
-    next.pressed.connect(_turn.bind(1))
-    mid.add_child(next)
-
-    # 점: 몇 번째 장인지
-    var dots_row := CenterContainer.new()
-    col.add_child(dots_row)
-    _dots = UI.hbox(10)
-    dots_row.add_child(_dots)
-    for i in _slides.size():
-        var d := Panel.new()
-        d.custom_minimum_size = Vector2(14, 14)
-        _dots.add_child(d)
-    prev.visible = _slides.size() > 1
-    next.visible = _slides.size() > 1
-    dots_row.visible = _slides.size() > 1
+    # 가운데: 조작법 한 장씩 (무작위 한 장부터)
+    var tips := TipsView.new()
+    col.add_child(tips)
+    tips.set_game(game_id, true)
 
     # 아래: 불러오는 상태
     var bottom := UI.hbox(14)
@@ -241,81 +169,6 @@ func set_game(game_id: String) -> void:
     _intro_label.add_theme_font_size_override("font_size", 24)
     _intro_label.add_theme_color_override("font_color", UI.MUTED)
     bottom.add_child(_intro_label)
-    _show_slide(0)
-
-
-func _arrow_button(text: String) -> Button:
-    var b := UI.pill_button(text, UI.INK, UI.CREAM)
-    b.custom_minimum_size = Vector2(76, 76)
-    b.add_theme_font_size_override("font_size", 30)
-    b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    b.focus_mode = Control.FOCUS_NONE
-    return b
-
-
-## 한 장 보이기 (dir: 넘긴 방향 — 그쪽에서 살짝 밀려 들어옴)
-func _show_slide(dir: int) -> void:
-    var s: Array = _slides[_slide_i]
-    _slide_title.text = String(s[0])
-    _slide_text.text = String(s[1])
-    var key := String(s[3]) if Fighter.touch_device() else String(s[2])
-    _slide_key_label.text = key
-    _slide_key.visible = key != ""
-    _slide_count.text = "%d / %d" % [_slide_i + 1, _slides.size()]
-    for i in _dots.get_child_count():
-        var on := i == _slide_i
-        (_dots.get_child(i) as Panel).add_theme_stylebox_override("panel", UI.box(UI.INK if on else Color(UI.INK, 0.2), 7, 0))
-    if dir != 0:
-        _slide_card.modulate.a = 0.0
-        _slide_card.position.x = 60.0 * dir
-        var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-        tw.tween_property(_slide_card, "modulate:a", 1.0, 0.2)
-        tw.tween_property(_slide_card, "position:x", 0.0, 0.25)
-
-
-func _turn(dir: int) -> void:
-    if _slides.size() < 2:
-        return
-    _slide_i = posmod(_slide_i + dir, _slides.size())
-    _show_slide(dir)
-
-
-## 카드 위에서 좌우로 밀어 넘기기 (터치·마우스 둘 다)
-func _on_card_input(event: InputEvent) -> void:
-    var t := event as InputEventScreenTouch
-    var mb := event as InputEventMouseButton
-    var pressed := false
-    var released := false
-    var pos := Vector2.ZERO
-    if t:
-        pressed = t.pressed
-        released = not t.pressed
-        pos = t.position
-    elif mb and mb.button_index == MOUSE_BUTTON_LEFT and mb.device != InputEvent.DEVICE_ID_EMULATION:
-        pressed = mb.pressed
-        released = not mb.pressed
-        pos = mb.position
-    else:
-        return
-    if pressed:
-        _swipe_from = pos
-    elif released and _swipe_from != Vector2.INF:
-        var dx := pos.x - _swipe_from.x
-        _swipe_from = Vector2.INF
-        if absf(dx) > 60.0:
-            _turn(-1 if dx > 0.0 else 1)
-
-
-func _input(event: InputEvent) -> void:
-    if _intro == null or not (event is InputEventKey) or not event.pressed or event.echo:
-        return
-    var k := (event as InputEventKey).keycode
-    if k == KEY_LEFT:
-        _turn(-1)
-        get_viewport().set_input_as_handled()
-    elif k == KEY_RIGHT:
-        _turn(1)
-        get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
