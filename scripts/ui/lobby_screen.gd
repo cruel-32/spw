@@ -111,10 +111,8 @@ func _ready() -> void:
         _cdialog.visible = true
         _c_code.grab_focus())
     bar.add_child(_code_btn)
-    _practice_btn = UI.plain_button("혼자 연습 (봇)")
-    _practice_btn.pressed.connect(func():
-        if app and app.has_method(&"start_offline_practice"):
-            app.start_offline_practice("dark_manor"))
+    _practice_btn = UI.plain_button("혼자 연습")
+    _practice_btn.pressed.connect(_on_practice_pressed)
     bar.add_child(_practice_btn)
     _quick = UI.yellow_button("바로 한 판")
     _quick.pressed.connect(func(): Net.quick_play())
@@ -237,6 +235,24 @@ func _on_rooms(list: Array) -> void:
             _grid.move_child(card, i)
 
 
+## 혼자 연습 (서버 없이 이 기기에서만 · 토큰 안 씀): 파티 탭은 게임을 골라서, 저택 탭은 봇과 바로
+func _on_practice_pressed() -> void:
+    if app == null or not app.has_method(&"start_offline_practice"):
+        return
+    if kind == "manor":
+        app.start_offline_practice("dark_manor")
+        return
+    var mods: Array = GameRegistry.all()
+    var menu := PopupMenu.new()
+    menu.add_theme_font_size_override("font_size", 20)
+    for i in mods.size():
+        menu.add_item(mods[i].display_name, i)
+    menu.id_pressed.connect(func(i): app.start_offline_practice(mods[i].id))
+    menu.popup_hide.connect(menu.queue_free)
+    add_child(menu)
+    menu.popup(Rect2i(Vector2i(_practice_btn.global_position + Vector2(0, _practice_btn.size.y)), Vector2i(int(_practice_btn.size.x), 0)))
+
+
 ## 탭 바꾸기: 저택 탭은 패널이 어두운 밤 색
 func _set_kind(k: String) -> void:
     kind = k
@@ -250,7 +266,7 @@ func _set_kind(k: String) -> void:
     _count_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.55) if manor else UI.TEXT)
     _quick.visible = not manor
     _code_btn.visible = manor
-    _practice_btn.visible = manor
+    _practice_btn.text = "혼자 연습 (봇)" if manor else "혼자 연습"
     _exp_note.visible = manor
     _tab_party.modulate = Color(1, 1, 1, 1.0 if not manor else 0.55)
     _tab_manor.modulate = Color(1, 1, 1, 1.0 if manor else 0.55)
