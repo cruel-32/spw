@@ -25,6 +25,9 @@ var _prev: Button
 var _next: Button
 var _swipe_from := Vector2.INF
 var _image: TextureRect
+var _icon: Control                  ## 그림 위 조작 표시 (tips_icon.gd)
+var _game_id := ""
+var _thumb: Texture2D = null
 var _anim := 0                      ## 넘김 애니메이션 번호 (빨리 여러 번 넘길 때 앞의 것을 버림)
 
 
@@ -46,19 +49,23 @@ func _init() -> void:
 	mid.add_child(card)
 	var center := CenterContainer.new()
 	card.add_child(center)
-	_box = UI.vbox(18)
+	_box = UI.vbox(10)
 	_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(_box)
 	_image = TextureRect.new()
 	_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_image.custom_minimum_size = Vector2(288, 162)
+	_image.custom_minimum_size = Vector2(320, 180)
 	_image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_image.visible = false
 	var frame := PanelContainer.new()
 	frame.add_theme_stylebox_override("panel", UI.box(UI.INK, 14, 3))
 	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	frame.add_child(_image)
+	_icon = load("res://scripts/ui/tips_icon.gd").new()
+	_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_image.add_child(_icon)
 	_box.add_child(frame)
 	_count = UI.label("", 18, UI.MUTED)
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -87,7 +94,8 @@ func _init() -> void:
 
 
 ## 글씨·화살표 크기 바꾸기 (작은 창에서)
-func set_sizes(title: int, text: int, key: int, arrow: float = 76.0, text_width: float = 560.0) -> void:
+func set_sizes(title: int, text: int, key: int, arrow: float = 76.0, text_width: float = 560.0, image_h: float = 180.0) -> void:
+	_image.custom_minimum_size = Vector2(image_h * 16.0 / 9.0, image_h)
 	_title.add_theme_font_size_override("font_size", title)
 	_text.add_theme_font_size_override("font_size", text)
 	_key_label.add_theme_font_size_override("font_size", key)
@@ -110,10 +118,8 @@ func set_game(game_id: String, random_start: bool) -> void:
 		d.custom_minimum_size = Vector2(14, 14)
 		_dots.add_child(d)
 	var m = GameRegistry.find(game_id)
-	var tex: Texture2D = m.thumbnail() if show_image and m != null else null
-	_image.texture = tex
-	_image.visible = tex != null
-	_image.get_parent().visible = tex != null
+	_game_id = game_id
+	_thumb = m.thumbnail() if m != null else null
 	var many := _slides.size() > 1
 	_prev.visible = many
 	_next.visible = many
@@ -155,6 +161,15 @@ func _show(dir: int) -> void:
 	_key_label.text = key
 	_key.visible = key != ""
 	_count.text = "%d / %d" % [_i + 1, _slides.size()]
+	# 이 장의 그림 (없으면 게임 대표 그림) + 이 기기에 맞는 조작 표시
+	var tex: Texture2D = null
+	if show_image:
+		var p := "res://games/%s/tips/%d.jpg" % [_game_id, _i + 1]
+		tex = load(p) if ResourceLoader.exists(p) else _thumb
+	_image.texture = tex
+	_image.visible = tex != null
+	_image.get_parent().visible = tex != null
+	_icon.call("set_kind", String(s[4]) if s.size() > 4 and tex != _thumb else "")
 	var n := 0
 	for d in _dots.get_children():
 		if d.is_queued_for_deletion():

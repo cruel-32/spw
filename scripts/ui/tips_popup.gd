@@ -35,7 +35,7 @@ func _init() -> void:
 	add_child(m)
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UI.box(Color(0.97, 0.91, 0.80), 24, 20, UI.INK, 3, 8))
-	panel.custom_minimum_size = Vector2(860, 560)
+	panel.custom_minimum_size = Vector2(860, 600)
 	m.add_child(panel)
 	var col := UI.vbox(14)
 	panel.add_child(col)
@@ -58,7 +58,7 @@ func _init() -> void:
 	top.add_child(close)
 	_view = TipsView.new()
 	_view.show_image = true
-	_view.set_sizes(40, 24, 21, 56.0, 440.0)
+	_view.set_sizes(34, 22, 19, 56.0, 440.0, 200.0)
 	col.add_child(_view)
 
 

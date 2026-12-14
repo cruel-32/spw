@@ -152,7 +152,9 @@ func set_game(game_id: String) -> void:
 
     # 가운데: 조작법 한 장씩 (무작위 한 장부터)
     var tips := TipsView.new()
+    tips.show_image = true
     col.add_child(tips)
+    tips.set_sizes(42, 26, 22, 70.0, 560.0, 220.0)
     tips.set_game(game_id, true)
 
     # 아래: 불러오는 상태
