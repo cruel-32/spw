@@ -21,6 +21,18 @@ var local_server_pid := -1
 var _sky: Control
 var _backdrop: Node
 
+## 두 손가락 화면 확대 (모바일 앱·모바일 웹의 메뉴 화면: 첫 화면·로비·방). 화면 전체를 돋보기처럼 키우고,
+## 두 손가락을 움직이면 따라 이동. 1배 근처로 줄이면 원래대로. 게임 화면으로 넘어가면 풀린다.
+## (브라우저 확대는 게임 화면이 터치를 받느라 막혀 있어서, 앱이 직접 처리한다)
+const ZOOM_MAX := 3.0
+var _zoom := 1.0
+var _pan := Vector2.ZERO
+var _touches := {}                 ## 손가락 번호 -> 위치
+var _pinch := false
+var _pinch_d0 := 1.0
+var _pinch_z0 := 1.0
+var _pinch_world := Vector2.ZERO   ## 두 손가락 가운데 아래에 있던 화면 내용의 (확대 전) 위치
+
 
 func _gradient_rect(colors: Array) -> TextureRect:
     var grad := Gradient.new()
@@ -173,6 +185,55 @@ func start_offline_practice(game_id: String = "") -> void:
     get_tree().change_scene_to_file(GAME_SCENE)
 
 
+func _input(event: InputEvent) -> void:
+    if event is InputEventScreenTouch:
+        var t := event as InputEventScreenTouch
+        if t.pressed:
+            _touches[t.index] = t.position
+        else:
+            _touches.erase(t.index)
+        if _touches.size() == 2:
+            _begin_pinch()
+        elif _pinch and _touches.size() < 2:
+            _pinch = false
+            if _zoom < 1.1:
+                _set_zoom(1.0, Vector2.ZERO)
+    elif event is InputEventScreenDrag:
+        var d := event as InputEventScreenDrag
+        if not _touches.has(d.index):
+            return
+        _touches[d.index] = d.position
+        if _pinch and _touches.size() == 2:
+            var p: Array = _touches.values()
+            var dist := maxf((p[0] as Vector2).distance_to(p[1]), 1.0)
+            var mid: Vector2 = ((p[0] as Vector2) + (p[1] as Vector2)) * 0.5
+            var z := clampf(_pinch_z0 * dist / _pinch_d0, 1.0, ZOOM_MAX)
+            _set_zoom(z, mid - _pinch_world * z)
+            get_viewport().set_input_as_handled()      # 확대하는 동안 버튼·스크롤이 같이 움직이지 않게
+
+
+func _begin_pinch() -> void:
+    var p: Array = _touches.values()
+    _pinch = true
+    _pinch_d0 = maxf((p[0] as Vector2).distance_to(p[1]), 1.0)
+    _pinch_z0 = _zoom
+    var mid: Vector2 = ((p[0] as Vector2) + (p[1] as Vector2)) * 0.5
+    _pinch_world = (mid - _pan) / _zoom
+
+
+## 확대 배율·이동 적용 (화면 밖 빈 곳이 보이지 않게 이동 범위를 막는다)
+func _set_zoom(z: float, pan: Vector2) -> void:
+    var size := get_viewport_rect().size
+    _zoom = z
+    _pan = Vector2(clampf(pan.x, size.x * (1.0 - z), 0.0), clampf(pan.y, size.y * (1.0 - z), 0.0))
+    get_viewport().canvas_transform = Transform2D(0.0, Vector2(z, z), 0.0, _pan)
+
+
+func _exit_tree() -> void:
+    if _zoom != 1.0 and is_inside_tree():
+        get_viewport().canvas_transform = Transform2D.IDENTITY     # 게임 화면은 확대 없이
+
+
 func _notification(what: int) -> void:
     if what == NOTIFICATION_WM_CLOSE_REQUEST:
         var pid := int(get_tree().root.get_meta("local_server_pid", -1))
@@ -203,6 +264,9 @@ func _on_room_updated(_room: Dictionary) -> void:
 
 
 func _on_game_started(_room: Dictionary) -> void:
+    _touches.clear()
+    _pinch = false
+    _set_zoom(1.0, Vector2.ZERO)
     LoadingOverlay.show_game(get_tree(), String(Net.match_config.get("game_id", "")))
     await LoadingOverlay.open_and_wait(get_tree(), "게임 불러오는 중…")
     get_tree().change_scene_to_file(GAME_SCENE)
