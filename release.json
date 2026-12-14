@@ -1,9 +1,9 @@
 {
-  "version": "0.50.3",
+  "version": "0.50.4",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "PC·웹의 '광고 없이 하기'는 휴대폰 앱 결제로 안내 (앱에서 한 번 사면 PC·웹에도 적용)"
+    "모바일: 이동 스틱은 왼쪽 아래 스틱 근처를 누를 때만 — 왼쪽 화면 위쪽은 시점 돌리기로 써요"
   ]
 }

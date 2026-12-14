@@ -1,6 +1,6 @@
 extends Control
 ## 터치 기기(모바일 웹·모바일 앱)용 화면 컨트롤
-## - 왼쪽 아래: 이동 스틱 (화면 왼쪽 절반 어디를 눌러도 그 자리에 스틱이 생김)
+## - 왼쪽 아래: 이동 스틱 (스틱 기본 자리 근처(STICK_ZONE)를 누르면 그 자리에 스틱이 생김. 그 밖 왼쪽 화면은 시점 회전)
 ## - 오른쪽 화면 드래그: 시점 회전
 ## - 오른쪽 아래 버튼: 밀치기(길게 누르면 차징), 점프
 ## (결과 화면 버튼·관전 버튼은 HUD 가 모든 기기 공용으로 만든다)
@@ -17,6 +17,7 @@ const Settings := preload("res://scripts/core/settings.gd")
 
 const STICK_RADIUS := 80.0
 const KNOB_RADIUS := 34.0
+const STICK_ZONE := 200.0           ## 스틱 기본 자리에서 이 거리 안을 누를 때만 스틱 (그 밖 왼쪽 화면은 시점 회전)
 const DEAD_ZONE := 0.15
 const BUTTON_LOOK_SLOP := 10.0      # 버튼 손가락이 이만큼(px) 움직여야 시점 회전 시작 (누를 때 떨림 무시)
 const MAX_LOOK_STEP := 90.0         # 한 번의 드래그 이벤트에서 인정하는 최대 이동(px) — 튀는 값 방지
@@ -155,7 +156,7 @@ func _on_touch_down(index: int, pos: Vector2) -> void:
             _begin_pinch(index)
             return
     _free_ms[index] = Time.get_ticks_msec()
-    if pos.x < _scr().x * 0.45 and _stick_index == -1:
+    if _stick_index == -1 and pos.distance_to(_stick_home()) <= STICK_ZONE:
         _stick_index = index
         _stick_origin = pos
         _stick_pos = pos
@@ -251,12 +252,17 @@ func _process(_delta: float) -> void:
     queue_redraw()
 
 
+## 스틱 기본 자리 (왼쪽 아래). 누르면 누른 곳이 스틱 가운데가 된다
+func _stick_home() -> Vector2:
+    return Vector2(150, _scr().y - 150)
+
+
 func _draw() -> void:
     if game.state == PartyGame.State.ENDED or (fighter.dead and not game.get("touch_when_dead")):
         return
     var s := _scr()
     # 이동 스틱 (누르지 않을 땐 기본 위치에 흐리게)
-    var origin := _stick_origin if _stick_index != -1 else Vector2(150, s.y - 150)
+    var origin := _stick_origin if _stick_index != -1 else _stick_home()
     var knob := origin + fighter.touch_move * STICK_RADIUS if _stick_index != -1 else origin
     # 밝은 배경(하늘·바다·흰 바닥)에서도 보이게 어두운 바탕 + 흰 테두리 + 진한 손잡이
     draw_circle(origin, STICK_RADIUS, Color(0.08, 0.1, 0.18, 0.42 if _stick_index != -1 else 0.3))
