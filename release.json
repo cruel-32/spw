@@ -1,9 +1,9 @@
 {
-  "version": "0.50.1",
+  "version": "0.50.2",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "로비 위에도 '광고 없이 하기' 버튼"
+    "'광고 없이 하기' 결제 전에 확인 창: 결제 후 한 판이라도 하면 환불되지 않아요 (환불 정책 페이지 추가)"
   ]
 }

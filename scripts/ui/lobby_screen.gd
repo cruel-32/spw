@@ -276,6 +276,8 @@ func _on_buy_pressed() -> void:
     if _buying:
         Account.purchase.cancel_requested = true
         return
+    if not await preload("res://scripts/ui/buy_confirm.gd").ask(self):     # 무엇을 사는지·환불 조건 먼저
+        return
     _buying = true
     _buy_btn.text = "결제 기다리는 중 · 취소" if not Account.purchase.native() else "결제 중…"
     _buy_btn.disabled = Account.purchase.native()

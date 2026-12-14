@@ -95,7 +95,7 @@ static func _ask(host: Control) -> bool:
     buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     buy.visible = false
     v.add_child(buy)
-    var buy_note: Label = UI.label("한 번만 결제하면 앞으로 광고 없이 무제한", 14, UI.MUTED)
+    var buy_note: Label = UI.label("한 번만 결제하면 앞으로 광고 없이 무제한 · 한 판이라도 하면 환불 불가", 14, UI.MUTED)
     buy_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     buy_note.visible = false
     v.add_child(buy_note)
@@ -109,6 +109,8 @@ static func _ask(host: Control) -> bool:
         Account.purchase.cancel_requested = true
         done[0] = true)
     buy.pressed.connect(func():
+        if not await load("res://scripts/ui/buy_confirm.gd").ask(host):     # 무엇을 사는지·환불 조건 먼저
+            return
         buy.disabled = true
         if watch:
             watch.disabled = true

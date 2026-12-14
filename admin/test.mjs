@@ -411,5 +411,10 @@ test("결제: Google Play 구매 확인·토스 웹 결제 → 구매함", async
         assert.match((await req("GET", `/api/purchase/toss/success?orderId=${order2}&paymentKey=pk-ok&amount=3300`)).data, /결제 완료/);  // 새로 고침해도 괜찮음
         assert.match((await req("GET", "/api/purchase/toss/fail?message=취소")).data, /결제하지 않았어요/);
         assert.equal(db.prepare("SELECT COUNT(*) AS n FROM purchases WHERE status = 'done'").get().n, 2);
+        // 환불 판단: 구매함이 된 뒤 시작한 판수 (베타에도 셈)
+        const pidB = (await req("GET", "/api/account", undefined, H(b))).data.account.id;
+        assert.equal(db.prepare("SELECT paid_plays FROM accounts WHERE public_id = ?").get(pidB).paid_plays, 0);
+        await req("POST", "/internal/plays/start", { accounts: [pidB] });
+        assert.equal(db.prepare("SELECT paid_plays FROM accounts WHERE public_id = ?").get(pidB).paid_plays, 1);
     } finally { srv.close(); }
 });

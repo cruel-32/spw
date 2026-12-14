@@ -148,7 +148,7 @@ th { font-size: 12px; color: var(--muted); }
     </div>
     <div class="card">
       <h2>계정 찾기 · 구매함</h2>
-      <p class="muted">계정 번호(게임 '정보' 창에 보이는 12자리)로 찾아요. 스토어 결제 연동 전까지는 결제를 확인하고 여기서 '구매함'을 직접 켜요 (토큰 무제한·광고 없음). 계정에는 이메일·이름이 저장되지 않아요.</p>
+      <p class="muted">계정 번호(게임 '정보' 창에 보이는 12자리)로 찾아요. 결제하면 '구매함'이 자동으로 켜져요 (토큰 무제한·광고 없음). 환불하면 여기서 끄세요 — 환불 정책: 결제 뒤 7일 안, 한 판도 안 했을 때만. 계정에는 이메일·이름이 저장되지 않아요.</p>
       <div class="row" style="align-items:flex-end">
         <div style="flex:3"><label for="c-id">계정 번호</label><input type="text" id="c-id" maxlength="12" placeholder="예: 3F9A0C12B4DE"></div>
         <div style="flex:0"><button id="c-find">찾기</button></div>
@@ -429,6 +429,8 @@ th { font-size: 12px; color: var(--muted); }
       found = d.account; var a = found, pl = a.plays;
       $("c-out").innerHTML = "<b>" + esc(a.id) + "</b> · " + esc(a.provider_name) + " 로그인 · 가입 " + fmt(a.created_at) + " · 최근 " + fmt(a.last_login_at) +
         "<br>토큰: " + pl.tokens + "개" + (pl.unlimited ? " (지금은 무제한)" : "") + " · 오늘 사용 " + pl.used + "개, 광고 " + pl.ads_today + "번" +
+        (a.ad_free ? "<br><b>구매함</b> · 결제 뒤 " + a.paid_plays + "판 시작" + (a.paid_plays > 0 ? " (환불 불가)" : " (7일 안이면 환불 가능)") +
+          (a.purchase ? " · " + (a.purchase.channel === "google" ? "Google Play" : "웹(토스)") + " 결제 " + fmt(a.purchase.done_at) + " · " + esc(a.purchase.ref) : " · 결제 기록 없음(직접 켬)") : "") +
         "<div class='act' style='margin-top:8px'><label class='switch'><input type='checkbox' id='c-adfree'" + (a.ad_free ? " checked" : "") + "> 구매함</label>" +
         "<input type='text' id='c-tokens' style='width:70px' title='토큰 수' value='" + pl.tokens + "'>" +
         "<input type='text' id='c-note' placeholder='메모 (예: 결제 확인 2026-12-01)' value='" + esc(a.ad_free_note) + "'><button class='small' id='c-save'>저장</button></div>";

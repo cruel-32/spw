@@ -46,7 +46,7 @@ cp "$L/about/index.html" "$L"/about/*.jpg /tmp/web/about/
 mkdir -p /tmp/web/news
 cp "$L/news/index.html" /tmp/web/news/
 # 개인정보처리방침·이용약관·문의 (/privacy/ /terms/ /support/) — 스토어 등록·게임 안 '정보'에서 링크
-for d in privacy terms support; do
+for d in privacy terms support refund; do
     mkdir -p "/tmp/web/$d"
     cp "$L/$d/index.html" "/tmp/web/$d/"
 done

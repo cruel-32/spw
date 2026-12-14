@@ -89,6 +89,7 @@ export function migrate(db) {
     };
     addCol("accounts", "tokens", "INTEGER NOT NULL DEFAULT 0");      // 토큰 잔고 (계정별, 모바일·PC·웹 공통)
     addCol("accounts", "token_day", "TEXT NOT NULL DEFAULT ''");     // 매일 보너스를 마지막으로 판단한 날
+    addCol("accounts", "paid_plays", "INTEGER NOT NULL DEFAULT 0");  // 구매함이 된 뒤 시작한 판수 (환불 판단: 한 판이라도 하면 환불 불가)
     addCol("sanctions", "account", "TEXT NOT NULL DEFAULT ''");
     addCol("reports", "reporter_account", "TEXT NOT NULL DEFAULT ''");
     addCol("reports", "target_account", "TEXT NOT NULL DEFAULT ''");
@@ -244,6 +245,8 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
     // 게임 시작: 토큰이 없는 계정을 알려 주고, 모두 있으면 1개씩 차감 (play_days.used 는 통계용)
     function startPlays(publicIds) {
         const pol = policy();
+        // 구매함 계정은 토큰을 안 쓰지만 판수는 센다 (환불 정책: 결제 뒤 한 판이라도 시작하면 환불 불가) — 베타에도
+        for (const id of publicIds) db.prepare("UPDATE accounts SET paid_plays = paid_plays + 1 WHERE public_id = ? AND ad_free = 1").run(String(id));
         if (pol.phase !== "live") return { ok: true, blocked: [], phase: pol.phase };
         const day = kstDay();
         const accs = publicIds.map((id) => db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(String(id))).filter(Boolean)
@@ -431,13 +434,15 @@ h1{font-size:24px;margin:0 0 10px;color:${ok ? "#2a9d8f" : "#e63946"}}p{margin:0
         if (am && m === "GET") {
             const acc = db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(am[1]);
             if (!acc) return json(res, 404, { error: "없는 계정이에요" }), true;
-            return json(res, 200, { account: { ...publicAccount(acc), ad_free_note: acc.ad_free_note, last_login_at: acc.last_login_at } }), true;
+            const buy = db.prepare("SELECT channel, done_at, ref FROM purchases WHERE account_id = ? AND status = 'done' ORDER BY done_at DESC LIMIT 1").get(acc.id) || null;
+            return json(res, 200, { account: { ...publicAccount(acc), ad_free_note: acc.ad_free_note, last_login_at: acc.last_login_at, paid_plays: acc.paid_plays, purchase: buy } }), true;
         }
         if (am && m === "PUT") {
             const b = await readJson(req);
             const before = db.prepare("SELECT * FROM accounts WHERE public_id = ?").get(am[1]);
             if (!before) return json(res, 404, { error: "없는 계정이에요" }), true;
             db.prepare("UPDATE accounts SET ad_free = ?, ad_free_note = ? WHERE public_id = ?").run(b.ad_free ? 1 : 0, String(b.note || "").slice(0, 200), am[1]);
+            if (!before.ad_free && b.ad_free) db.prepare("UPDATE accounts SET paid_plays = 0 WHERE public_id = ?").run(am[1]);   // 새로 켜면 판수를 처음부터
             if (!!before.ad_free !== !!b.ad_free) audit(email, b.ad_free ? "ad_free_on" : "ad_free_off", `${am[1]} ${String(b.note || "").slice(0, 100)}`);
             if (b.tokens !== undefined && b.tokens !== "") {       // 토큰 직접 지정 (문의 대응)
                 const t = Math.max(0, Math.min(9999, parseInt(b.tokens, 10) || 0));

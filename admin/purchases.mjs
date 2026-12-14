@@ -59,7 +59,7 @@ export function makePurchases({ db, env = {}, policy, accountByToken, audit, fet
         const acc = db.prepare("SELECT * FROM accounts WHERE id = ?").get(accountId);
         if (!acc) return;
         if (!acc.ad_free) {
-            db.prepare("UPDATE accounts SET ad_free = 1, ad_free_note = ? WHERE id = ?").run(note.slice(0, 200), accountId);
+            db.prepare("UPDATE accounts SET ad_free = 1, ad_free_note = ?, paid_plays = 0 WHERE id = ?").run(note.slice(0, 200), accountId);
             audit(who, "ad_free_on", `${acc.public_id} ${note}`.slice(0, 200));
         }
     }
@@ -157,7 +157,8 @@ button:disabled{opacity:.5}ul{text-align:left;padding-left:20px;margin:10px 0 14
 <div class="price">${won}원</div>
 <ul><li>이 계정은 앞으로 광고가 나오지 않아요</li><li>토큰 없이 무제한으로 플레이해요</li><li>한 번만 사면 모바일·PC·웹 모두 적용돼요</li></ul>
 <button id="pay">결제하기</button><p class="m" id="msg" style="margin-top:12px"></p>
-<p class="m">결제 후 게임으로 돌아가면 바로 적용돼요.<br><a href="/terms/" target="_blank">이용약관</a> · 문의 cshee8508@gmail.com</p>`;
+<p class="m"><b>결제 후 한 판이라도 시작하면 환불되지 않아요.</b> 7일 안에 한 판도 안 했다면 전액 환불해 드려요.</p>
+<p class="m">결제 후 게임으로 돌아가면 바로 적용돼요.<br><a href="/refund/" target="_blank">환불 정책</a> · <a href="/terms/" target="_blank">이용약관</a> · 문의 cshee8508@gmail.com</p>`;
         const cfg = JSON.stringify({ ck: env.TOSS_CLIENT_KEY, customerKey: "spw_" + acc.public_id, orderId: o.id, amount: o.amount, orderName: PRODUCT_NAME,
             successUrl: `${publicUrl}/api/purchase/toss/success`, failUrl: `${publicUrl}/api/purchase/toss/fail` }).replace(/</g, "\\u003c");
         const script = `<script src="https://js.tosspayments.com/v2/standard"></script><script>
