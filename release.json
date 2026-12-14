@@ -1,9 +1,9 @@
 {
-  "version": "0.49.6",
+  "version": "0.49.7",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "제작사 표기: Cloudish Soft (클라우디시 소프트)"
+    "게임 불러오는 화면: 조작법을 한 장에 하나씩 큰 글씨로 — ◀ ▶ 또는 밀어서 넘겨요"
   ]
 }
