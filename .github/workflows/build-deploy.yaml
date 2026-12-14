@@ -1,6 +1,6 @@
 # main 브랜치에 푸시하면:
 #   1) deploy  (홈서버의 셀프 호스티드 러너) — 게임 서버 재시작 + 웹(안내 페이지·웹 체험판·Windows zip) 빌드·배포
-#   2) android (GitHub 리눅스 러너, 공개 저장소라 무료) — AAB 빌드 → Google Play 내부 테스트 트랙 업로드
+#   2) android (GitHub 리눅스 러너, 공개 저장소라 무료) — AAB 빌드 → Google Play 비공개 테스트 트랙(alpha) 업로드
 #                + 폰에 바로 설치해 볼 APK 도 함께 빌드
 #   3) android-apk (홈서버) — 그 APK 를 https://spw.cloudish.cloud/download/SmallPartyWorld-android.apk 에 올림
 # 수동 실행: GitHub > Actions > build-deploy > Run workflow
@@ -172,14 +172,15 @@ jobs:
           path: build/android/SmallPartyWorld-android.apk
           retention-days: 14
 
-      - name: Google Play 업로드 (내부 테스트 트랙)
+      - name: Google Play 업로드 (비공개 테스트 트랙)
         if: env.HAS_KEYSTORE == 'true' && env.HAS_PLAY == 'true'
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: cloud.cloudish.spw
           releaseFiles: build/android/SmallPartyWorld.aab
-          track: internal
+          # 비공개 테스트(12명·14일) 기본 트랙 이름은 alpha. 다른 트랙이면 저장소 변수 PLAY_TRACK 으로 바꿈
+          track: ${{ vars.PLAY_TRACK || 'alpha' }}
           # 앱을 한 번도 출시(검토 통과)하지 않은 동안은 draft 만 허용된다. 첫 검토 통과 후 completed 로 바꾸면 바로 배포
           status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
 
