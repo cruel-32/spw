@@ -469,6 +469,7 @@ func _build_info() -> void:
     var v := UI.centered_panel(_info, 520)
     v.add_child(UI.heading("정보", 30))
     v.add_child(UI.label("Small Party World  v%s" % Boot.version(), 18))
+    v.add_child(UI.label("제작 Cloudish Soft (클라우디시 소프트)", 16, UI.MUTED))
     var mail := UI.label("문의·신고·데이터 삭제 요청: %s" % CONTACT_EMAIL, 16, UI.MUTED)
     mail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     v.add_child(mail)
