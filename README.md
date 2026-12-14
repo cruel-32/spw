@@ -264,7 +264,8 @@ const SERVER_LIST := [
     - Play Console > 수익 창출 > 제품 > 인앱 상품: ID `remove_ads` (한 번 사는 상품), 가격은 여기서
     - Play Console > 사용자 및 권한 > 서비스 계정: '재무 데이터 보기' + '주문 및 구독 관리' 권한
     - 서버 비밀 `PLAY_SERVICE_ACCOUNT_JSON` (CI 업로드와 같은 키). 테스트 구매: Play Console > 설정 > 라이선스 테스트에 테스터 Gmail
-  - PC·웹: 토스페이먼츠. 게임이 `POST /api/purchase/web/start` 로 주문을 만들고 `/api/purchase/checkout?o=` 결제 페이지를 브라우저로 염 → 성공하면 토스가 `/api/purchase/toss/success` 로 돌아오고 서버가 결제 승인 API(금액은 우리 주문 금액)로 확인 → 구매함. 게임은 3초마다 계정을 다시 읽다가 켜지면 닫음
+  - PC·모바일 웹: **게임에서는 결제하지 않고 휴대폰 앱 결제로 유도** (버튼 → "광고 없이 하기는 앱에서!" 안내 + 앱 받기). 아래 토스 웹 결제는 서버에 남겨 두었지만 게임에서 부르지 않음
+  - (보류) PC·웹 토스페이먼츠: 게임이 `POST /api/purchase/web/start` 로 주문을 만들고 `/api/purchase/checkout?o=` 결제 페이지를 브라우저로 염 → 성공하면 토스가 `/api/purchase/toss/success` 로 돌아오고 서버가 결제 승인 API(금액은 우리 주문 금액)로 확인 → 구매함. 게임은 3초마다 계정을 다시 읽다가 켜지면 닫음
     - 저장소 변수 `TOSS_CLIENT_KEY`, 비밀 `TOSS_SECRET_KEY` (없으면 PC·웹 버튼 숨김). 테스트 키(test_ck/test_sk)로 먼저 확인, 실 결제 키는 토스 가맹 심사 후
     - 웹 가격: 관리 페이지 운영 정책 '웹 결제 가격' (기본 3,300원)
   - 환불: Play 는 Play Console 주문 관리, 토스는 토스 상점관리자에서 취소 후 관리 페이지에서 구매함 끄기 (자동 회수 없음)

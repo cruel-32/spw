@@ -7,6 +7,9 @@ const REFUND_URL := "/refund/"
 
 
 static func ask(host: Control) -> bool:
+    if not Account.purchase.native():
+        await _app_guide(host)          # PC·웹: 결제는 휴대폰 앱에서
+        return false
     var UI = load(UI_PATH)
     var dim := ColorRect.new()
     dim.color = Color(0.05, 0.04, 0.1, 0.7)
@@ -56,6 +59,45 @@ static func ask(host: Control) -> bool:
     if is_instance_valid(dim):
         dim.queue_free()
     return answer[0] == 1
+
+
+## PC·모바일 웹: "휴대폰 앱에서 한 번 결제하면 여기서도 무제한" + 앱 받기 (시작 페이지의 설치 버튼)
+static func _app_guide(host: Control) -> void:
+    var UI = load(UI_PATH)
+    var dim := ColorRect.new()
+    dim.color = Color(0.05, 0.04, 0.1, 0.7)
+    dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    dim.z_index = 110
+    host.add_child(dim)
+    var v: VBoxContainer = UI.centered_panel(dim, 440)
+    var face := TextureRect.new()
+    face.texture = UI.portrait(1)
+    face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+    face.custom_minimum_size = Vector2(110, 110)
+    face.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+    v.add_child(face)
+    var head: Label = UI.heading("광고 없이 하기는 앱에서!", 26)
+    head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    v.add_child(head)
+    var body: Label = UI.label("휴대폰 앱에서 한 번만 결제하면\n같은 계정으로 로그인한 PC·웹에서도\n광고 없이 무제한으로 즐길 수 있어요", 18)
+    body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    v.add_child(body)
+    var h: HBoxContainer = UI.hbox(10)
+    v.add_child(h)
+    var close: Button = UI.plain_button("닫기")
+    close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    h.add_child(close)
+    var get_app: Button = UI.cta_button("앱 받기")
+    get_app.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    h.add_child(get_app)
+    var done := [false]
+    close.pressed.connect(func(): done[0] = true)
+    get_app.pressed.connect(func(): OS.shell_open(Account.site() + "/about/#download"))
+    while not done[0] and is_instance_valid(dim):
+        await host.get_tree().process_frame
+    if is_instance_valid(dim):
+        dim.queue_free()
 
 
 static func _won(n: int) -> String:

@@ -26,12 +26,11 @@ func native() -> bool:
     return OS.get_name() == "Android" and Engine.has_singleton("GodotGooglePlayBilling")
 
 
-## 이 기기에서 살 수 있나 (Android = Play 결제, 그 밖 = 서버에 웹 결제가 켜져 있을 때)
+## '광고 없이 하기' 버튼을 보일까. 결제는 모바일 앱(Play 결제)에서만 — PC·웹에선 버튼이 앱 설치를 안내한다
+## (서버의 토스 웹 결제는 남겨 두되 게임에선 쓰지 않음)
 func available() -> bool:
-    if native():
-        return true
-    var r: Dictionary = await get_parent()._request(HTTPClient.METHOD_GET, "/api/purchase/info", null, 4.0)
-    return r.code == 200 and bool(r.data.get("web", false))
+    await get_tree().process_frame
+    return true
 
 
 func buy() -> Dictionary:
