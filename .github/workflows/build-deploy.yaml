@@ -78,6 +78,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Gradle 이 받는 라이브러리를 다음 실행에 다시 씀 (Maven Central 이 요청이 많다고 429 로 막는 일을 줄임)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ env.GODOT_VERSION }}-${{ hashFiles('addons/admob/android/**') }}
+          restore-keys: |
+            gradle-${{ env.GODOT_VERSION }}-
+            gradle-
+
       - name: Godot + 내보내기 템플릿 설치
         run: |
           V=$GODOT_VERSION
