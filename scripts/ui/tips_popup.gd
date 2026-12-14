@@ -30,24 +30,21 @@ func _init() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	z_index = 50
-	var m := MarginContainer.new()
+	var m := CenterContainer.new()
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right"]:
-		m.add_theme_constant_override("margin_" + side, 60)
-	for side in ["top", "bottom"]:
-		m.add_theme_constant_override("margin_" + side, 36)
 	add_child(m)
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", UI.box(Color(0.97, 0.91, 0.80), 28, 24, UI.INK, 3, 8))
+	panel.add_theme_stylebox_override("panel", UI.box(Color(0.97, 0.91, 0.80), 24, 20, UI.INK, 3, 8))
+	panel.custom_minimum_size = Vector2(860, 560)
 	m.add_child(panel)
 	var col := UI.vbox(14)
 	panel.add_child(col)
 	var top := UI.hbox(12)
 	col.add_child(top)
-	top.add_child(UI.heading("조작법", 32, UI.INK))
+	top.add_child(UI.heading("조작법", 28, UI.INK))
 	_pick = OptionButton.new()
-	_pick.add_theme_font_size_override("font_size", 22)
-	_pick.custom_minimum_size = Vector2(300, 52)
+	_pick.add_theme_font_size_override("font_size", 20)
+	_pick.custom_minimum_size = Vector2(260, 46)
 	_pick.focus_mode = Control.FOCUS_NONE
 	for mod in GameRegistry.all():
 		_ids.append(String(mod.id))
@@ -60,7 +57,8 @@ func _init() -> void:
 	close.pressed.connect(queue_free)
 	top.add_child(close)
 	_view = TipsView.new()
-	_view.set_sizes(52, 30, 26)
+	_view.show_image = true
+	_view.set_sizes(40, 24, 21, 56.0, 440.0)
 	col.add_child(_view)
 
 

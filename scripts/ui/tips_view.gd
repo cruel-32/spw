@@ -8,8 +8,8 @@ const UI := preload("res://scripts/ui/ui_kit.gd")
 const GameTips := preload("res://scripts/ui/game_tips.gd")
 const GameRegistry := preload("res://scripts/core/game_registry.gd")
 
-var title_size := 60
-var text_size := 34
+var show_image := false             ## true = 카드 위에 게임 그림 (로비·대기실 창)
+var arrow_size := 76.0
 
 var _slides: Array = []
 var _i := 0
@@ -24,6 +24,8 @@ var _dots_row: Control
 var _prev: Button
 var _next: Button
 var _swipe_from := Vector2.INF
+var _image: TextureRect
+var _anim := 0                      ## 넘김 애니메이션 번호 (빨리 여러 번 넘길 때 앞의 것을 버림)
 
 
 func _init() -> void:
@@ -47,12 +49,23 @@ func _init() -> void:
 	_box = UI.vbox(18)
 	_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(_box)
+	_image = TextureRect.new()
+	_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_image.custom_minimum_size = Vector2(288, 162)
+	_image.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_image.visible = false
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", UI.box(UI.INK, 14, 3))
+	frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	frame.add_child(_image)
+	_box.add_child(frame)
 	_count = UI.label("", 18, UI.MUTED)
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_box.add_child(_count)
-	_title = _big_label(title_size, UI.INK)
+	_title = _big_label(60, UI.INK)
 	_box.add_child(_title)
-	_text = _big_label(text_size, UI.TEXT)
+	_text = _big_label(34, UI.TEXT)
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_text.custom_minimum_size.x = 560
 	_box.add_child(_text)
@@ -73,11 +86,15 @@ func _init() -> void:
 	dr.add_child(_dots)
 
 
-## 글씨 크기 바꾸기 (작은 창에서)
-func set_sizes(title: int, text: int, key: int) -> void:
+## 글씨·화살표 크기 바꾸기 (작은 창에서)
+func set_sizes(title: int, text: int, key: int, arrow: float = 76.0, text_width: float = 560.0) -> void:
 	_title.add_theme_font_size_override("font_size", title)
 	_text.add_theme_font_size_override("font_size", text)
 	_key_label.add_theme_font_size_override("font_size", key)
+	_text.custom_minimum_size.x = text_width
+	for b in [_prev, _next]:
+		b.custom_minimum_size = Vector2(arrow, arrow)
+		b.add_theme_font_size_override("font_size", int(arrow * 0.4))
 
 
 func set_game(game_id: String, random_start: bool) -> void:
@@ -92,6 +109,11 @@ func set_game(game_id: String, random_start: bool) -> void:
 		var d := Panel.new()
 		d.custom_minimum_size = Vector2(14, 14)
 		_dots.add_child(d)
+	var m = GameRegistry.find(game_id)
+	var tex: Texture2D = m.thumbnail() if show_image and m != null else null
+	_image.texture = tex
+	_image.visible = tex != null
+	_image.get_parent().visible = tex != null
 	var many := _slides.size() > 1
 	_prev.visible = many
 	_next.visible = many
@@ -140,11 +162,24 @@ func _show(dir: int) -> void:
 		(d as Panel).add_theme_stylebox_override("panel", UI.box(UI.INK if n == _i else Color(UI.INK, 0.2), 7, 0))
 		n += 1
 	if dir != 0:
-		_box.modulate.a = 0.0
-		_box.position.x = 60.0 * dir
-		var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(_box, "modulate:a", 1.0, 0.2)
-		tw.tween_property(_box, "position:x", 0.0, 0.25)
+		_slide_in(dir)
+
+
+## 넘긴 쪽에서 살짝 밀려 들어오기. 글이 바뀌면 가운데 자리도 바뀌므로 다음 프레임(배치가 끝난 뒤)의
+## 자리를 기준으로 움직인다 (바로 움직이면 x=0 왼쪽 끝을 기준으로 잡아 가운데 정렬이 풀림)
+func _slide_in(dir: int) -> void:
+	_anim += 1
+	var my := _anim
+	_box.modulate.a = 0.0
+	await get_tree().process_frame
+	if my != _anim or not is_instance_valid(_box):
+		return
+	var center: Control = _box.get_parent()
+	var base := (center.size.x - _box.size.x) * 0.5
+	_box.position.x = base + 60.0 * dir
+	var tw := create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_box, "modulate:a", 1.0, 0.2)
+	tw.tween_property(_box, "position:x", base, 0.25)
 
 
 ## 카드 위에서 좌우로 밀어 넘기기 (터치·마우스 둘 다)

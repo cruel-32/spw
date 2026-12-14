@@ -34,12 +34,28 @@ static func _ask(host: Control) -> bool:
     dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     dim.z_index = 100
     host.add_child(dim)
-    var v: VBoxContainer = UI.centered_panel(dim, 460)
-    v.add_child(UI.heading("토큰이 부족해요", 28))
-    var body: Label = UI.label("", 17)
+    var v: VBoxContainer = UI.centered_panel(dim, 440)
+    v.alignment = BoxContainer.ALIGNMENT_CENTER
+    # 캐릭터가 두 손 모아 부탁하는 느낌: 아이 얼굴 + 귀여운 한마디 + 작은 안내 한 줄
+    var face := TextureRect.new()
+    face.texture = UI.portrait(4)
+    face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+    face.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+    face.custom_minimum_size = Vector2(130, 130)
+    face.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+    v.add_child(face)
+    var head: Label = UI.heading("토큰이 다 떨어졌어요", 26)
+    head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    v.add_child(head)
+    var body: Label = UI.heading("", 22, UI.INK)
+    body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     v.add_child(body)
+    var note: Label = UI.label("토큰은 하루에 %d개씩 충전돼요" % int(p.get("daily_free", 1)), 15, UI.MUTED)
+    note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    v.add_child(note)
     var status: Label = UI.label("", 15, UI.MUTED)
+    status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     status.visible = false
     v.add_child(status)
@@ -50,12 +66,15 @@ static func _ask(host: Control) -> bool:
     h.add_child(close)
     var watch: Button = null
     if can_ad:
-        body.text = "게임을 시작하면 토큰 1개를 써요.\n광고를 보고 토큰 %d개를 받을까요?" % int(p.get("ad_reward", 1))
+        body.text = "광고 한 편만 봐 주세요…\n제발요!"
         watch = UI.cta_button("광고 보기")
         watch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         h.add_child(watch)
+    elif OS.has_feature("mobile"):
+        body.text = "오늘 볼 수 있는 광고를 다 봤어요\n내일 또 만나요!" if not bool(p.get("ads_enabled", false)) else "광고를 준비하고 있어요\n잠시 뒤 다시 눌러 주세요!"
+        close.text = "확인"
     else:
-        body.text = _how_to_get_text(p)
+        body.text = "휴대폰 앱에서 광고 한 편만\n봐 주세요… 제발요!"
         close.text = "확인"
 
     var result := [false]
@@ -101,18 +120,3 @@ static func _ask(host: Control) -> bool:
     if is_instance_valid(dim):
         dim.queue_free()
     return result[0]
-
-
-static func _how_to_get_text(p: Dictionary) -> String:
-    var lines := ["게임을 시작하면 토큰 1개를 써요. 토큰은 계정에 저장돼서 모바일·PC·웹이 함께 써요.", "", "토큰 받는 방법"]
-    if OS.has_feature("mobile"):
-        if not bool(p.get("ads_enabled", false)):
-            lines.append("· 오늘은 광고로 받을 수 있는 토큰을 모두 받았어요")
-        else:
-            lines.append("· 광고를 준비하고 있어요. 잠시 뒤 다시 해 주세요")
-    else:
-        lines.append("· 모바일 앱에서 광고를 보면 1개씩 받아요")
-    lines.append("· 게임을 구매하면 토큰 없이 플레이해요 (준비 중)")
-    lines.append("· Steam에서 게임을 사면 토큰 없이 플레이해요 (준비 중)")
-    lines.append("· 토큰이 0개면 다음 날 %d개를 보너스로 받아요" % int(p.get("daily_free", 1)))
-    return "\n".join(lines)
