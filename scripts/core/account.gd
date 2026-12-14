@@ -26,12 +26,17 @@ var _poll_started := 0.0
 ## 앱 사용 기록 (scripts/core/activity.gd). 자동 로드로 두지 않고 여기 붙인다:
 ##   자동 로드 목록이 바뀌면 PC 앱이 업데이트 팩 대신 전체 zip("새 버전 받기")을 받아야 해서 (Boot.settings_sig)
 var activity: Node = null
+## 결제 "광고 없이 하기" (scripts/core/purchase.gd). 같은 이유로 자식으로 붙인다
+var purchase: Node = null
 
 
 func _ready() -> void:
     activity = preload("res://scripts/core/activity.gd").new()
     activity.name = "Activity"
     add_child(activity)
+    purchase = preload("res://scripts/core/purchase.gd").new()
+    purchase.name = "Purchase"
+    add_child(purchase)
     if _is_server():
         return
     var cfg := ConfigFile.new()

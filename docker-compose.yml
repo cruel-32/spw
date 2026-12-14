@@ -48,6 +48,11 @@ services:
       - APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
       - APPLE_KEY_ID=${APPLE_KEY_ID:-}
       - APPLE_PRIVATE_KEY=${APPLE_PRIVATE_KEY:-}
+      # 결제 "광고 없이 하기" — README "결제" 참고. 값이 없으면 그 결제 수단은 '준비 중'
+      - TOSS_CLIENT_KEY=${TOSS_CLIENT_KEY:-}
+      - TOSS_SECRET_KEY=${TOSS_SECRET_KEY:-}
+      - PLAY_SERVICE_ACCOUNT_JSON=${PLAY_SERVICE_ACCOUNT_JSON:-}
+      - PLAY_PACKAGE=cloud.cloudish.spw
     ports:
       - "127.0.0.1:7780:7780"
     volumes:

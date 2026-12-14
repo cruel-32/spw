@@ -36,6 +36,7 @@ export const DEFAULT_POLICY = {
     daily_free: 1,          // 매일 보너스 토큰: 날이 바뀔 때 토큰이 0개인 계정만 이만큼 받는다
     ad_reward: 1,           // 보상형 광고 1번에 받는 토큰
     ad_daily_max: 20,       // 하루에 광고로 받을 수 있는 최대 횟수 (부정 사용 방지)
+    price_krw: 3300,        // 웹 결제 "광고 없이 하기" 가격(원). Play 가격은 Play Console 상품에서 따로 정함
 };
 
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -419,6 +420,7 @@ h1{font-size:24px;margin:0 0 10px;color:${ok ? "#2a9d8f" : "#e63946"}}p{margin:0
                 daily_free: Math.max(0, Math.min(100, parseInt(b.daily_free, 10) || 0)),
                 ad_reward: Math.max(0, Math.min(10, parseInt(b.ad_reward, 10) || 0)),
                 ad_daily_max: Math.max(0, Math.min(50, parseInt(b.ad_daily_max, 10) || 0)),
+                price_krw: Math.max(100, Math.min(1000000, parseInt(b.price_krw, 10) || DEFAULT_POLICY.price_krw)),
             };
             setSetting("policy", v);
             audit(email, "policy_update", JSON.stringify(v));

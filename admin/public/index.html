@@ -140,6 +140,7 @@ th { font-size: 12px; color: var(--muted); }
         <div><label for="p-free">매일 보너스 토큰 (0개일 때만)</label><input type="text" id="p-free"></div>
         <div><label for="p-reward">광고 1번에 받는 토큰</label><input type="text" id="p-reward"></div>
         <div><label for="p-admax">하루 광고 보상 최대 횟수</label><input type="text" id="p-admax"></div>
+        <div><label for="p-price">웹 결제 가격 (원, 광고 없이 하기)</label><input type="text" id="p-price"></div>
       </div>
       <div style="margin-top:12px"><button id="p-save">저장</button></div>
       <div class="msg" id="p-msg"></div>
@@ -410,7 +411,7 @@ th { font-size: 12px; color: var(--muted); }
   function loadPolicy() {
     api("GET", "/admin/api/policy").then(function (d) {
       var p = d.policy;
-      $("p-phase").value = p.phase; $("p-signup").value = p.signup_tokens; $("p-free").value = p.daily_free; $("p-reward").value = p.ad_reward; $("p-admax").value = p.ad_daily_max;
+      $("p-phase").value = p.phase; $("p-signup").value = p.signup_tokens; $("p-free").value = p.daily_free; $("p-reward").value = p.ad_reward; $("p-admax").value = p.ad_daily_max; $("p-price").value = p.price_krw;
       $("p-stats").textContent = "켜진 로그인: " + (d.providers.map(function (x) { return PROV[x]; }).join(", ") || "없음 (서버 환경 변수 필요)") +
          " · 계정 " + d.stats.accounts + "개 (구매함 " + d.stats.ad_free + ") · 오늘 토큰 사용 " + d.stats.today.used + "개, 광고 " + d.stats.today.ads + "번";
     }).catch(function (e) { guard(e, $("p-msg")); });
@@ -418,7 +419,7 @@ th { font-size: 12px; color: var(--muted); }
   $("p-save").onclick = function () {
     var live = $("p-phase").value === "live";
     if (live && !confirm("정식 출시 단계로 바꾸면 모든 계정이 게임을 시작할 때 토큰을 써요. 바꿀까요?")) return;
-    api("PUT", "/admin/api/policy", { phase: $("p-phase").value, signup_tokens: $("p-signup").value, daily_free: $("p-free").value, ad_reward: $("p-reward").value, ad_daily_max: $("p-admax").value })
+    api("PUT", "/admin/api/policy", { phase: $("p-phase").value, signup_tokens: $("p-signup").value, daily_free: $("p-free").value, ad_reward: $("p-reward").value, ad_daily_max: $("p-admax").value, price_krw: $("p-price").value })
       .then(function () { msg($("p-msg"), "저장했어요", true); loadPolicy(); }).catch(function (e) { guard(e, $("p-msg")); });
   };
   var found = null;

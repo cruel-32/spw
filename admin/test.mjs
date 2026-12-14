@@ -332,3 +332,84 @@ test("접속·플레이 기록: 받기·사람별 요약·자세히·30일 정�
         assert.equal(u.data.users.length, 0);
     } finally { srv.close(); }
 });
+
+test("결제: Google Play 구매 확인·토스 웹 결제 → 구매함", async () => {
+    const crypto = await import("node:crypto");
+    const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const sa = { client_email: "play@x.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }) };
+    const providers = { google: { authorizeUrl: (s) => "https://fake-google/auth?state=" + s.id, exchange: async (q) => "sub-" + q.code } };
+    const calls = [];
+    const purchases = { "tok-good": { purchaseState: 0, acknowledgementState: 0, orderId: "GPA.1" }, "tok-pending": { purchaseState: 2 } };
+    const fetchImpl = async (u, o = {}) => {
+        const url = String(u);
+        calls.push([o.method || "GET", url]);
+        const res = (status, data) => ({ ok: status < 300, status, json: async () => data, text: async () => JSON.stringify(data) });
+        if (url === "https://oauth2.googleapis.com/token") return res(200, { access_token: "at" });
+        const m = url.match(/\/tokens\/([^/:]+)(:acknowledge)?$/);
+        if (m) return m[2] ? res(200, {}) : (purchases[decodeURIComponent(m[1])] ? res(200, purchases[decodeURIComponent(m[1])]) : res(400, { error: { message: "bad" } }));
+        if (url === "https://api.tosspayments.com/v1/payments/confirm") {
+            const b = JSON.parse(o.body);
+            assert.match(o.headers.Authorization, /^Basic /);
+            return b.paymentKey === "pk-ok" ? res(200, { status: "DONE" }) : res(400, { code: "REJECT", message: "거절됨" });
+        }
+        return res(404, {});
+    };
+    const db = openDb(":memory:");
+    const env = { TOSS_CLIENT_KEY: "test_ck", TOSS_SECRET_KEY: "test_sk", PLAY_SERVICE_ACCOUNT_JSON: JSON.stringify(sa) };
+    const srv = http.createServer(createApp({ db, clientId: "", ownerEmails: [], verifyGoogle: fakeVerify, secureCookie: false, providers, fetchImpl, env }));
+    await new Promise((r) => srv.listen(0, r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const req = async (method, path, body, headers = {}) => {
+        const r = await fetch(base + path, { method, redirect: "manual", body: body === undefined ? undefined : JSON.stringify(body), headers: { "Content-Type": "application/json", ...headers } });
+        return { status: r.status, data: await r.text().then((t) => { try { return JSON.parse(t); } catch { return t; } }) };
+    };
+    async function login(code) {
+        const st = await req("POST", "/api/auth/start", { provider: "google" });
+        const go = await fetch(st.data.url.replace(/^https:\/\/[^/]+/, base), { redirect: "manual" });
+        const state = new URL(go.headers.get("location")).searchParams.get("state");
+        await req("GET", `/api/auth/callback/google?state=${state}&code=${code}`);
+        return (await req("GET", "/api/auth/poll?id=" + st.data.id)).data;
+    }
+    const adFree = async (tok) => (await req("GET", "/api/account", undefined, { Authorization: "Bearer " + tok })).data.account.ad_free;
+    try {
+        const info = (await req("GET", "/api/purchase/info")).data;
+        assert.equal(info.price_krw, 3300);
+        assert.equal(info.web, true);
+        assert.equal(info.google, true);
+
+        // Google Play
+        const a = await login("p1"), b = await login("p2");
+        const H = (t) => ({ Authorization: "Bearer " + t.token });
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-good" })).status, 401);
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "coins", purchase_token: "tok-good" }, H(a))).status, 400);
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-pending" }, H(a))).status, 400);
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-fake" }, H(a))).status, 400);
+        assert.equal(await adFree(a.token), false);
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-good" }, H(a))).status, 200);
+        assert.equal(await adFree(a.token), true);
+        assert.ok(calls.some(([m, u]) => m === "POST" && u.endsWith(":acknowledge")));
+        // 같은 구매를 다시 보내면 괜찮고(복원), 다른 계정은 못 씀
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-good" }, H(a))).status, 200);
+        assert.equal((await req("POST", "/api/purchase/google", { product_id: "remove_ads", purchase_token: "tok-good" }, H(b))).status, 400);
+        assert.equal(await adFree(b.token), false);
+
+        // 토스 웹 결제
+        assert.equal((await req("POST", "/api/purchase/web/start", {}, H(a))).status, 409);       // 이미 구매함
+        const st = await req("POST", "/api/purchase/web/start", {}, H(b));
+        assert.equal(st.status, 200);
+        const order = new URL(st.data.url).searchParams.get("o");
+        const page = await req("GET", "/api/purchase/checkout?o=" + order);
+        assert.match(page.data, /3,300원/);
+        assert.match(page.data, /js\.tosspayments\.com/);
+        assert.match((await req("GET", `/api/purchase/toss/success?orderId=${order}&paymentKey=pk-ok&amount=100`)).data, /결제 실패/);   // 금액 바꿔치기
+        assert.match((await req("GET", `/api/purchase/toss/success?orderId=${order}&paymentKey=pk-bad&amount=3300`)).data, /거절됨/);
+        assert.equal(await adFree(b.token), false);
+        const st2 = await req("POST", "/api/purchase/web/start", {}, H(b));
+        const order2 = new URL(st2.data.url).searchParams.get("o");
+        assert.match((await req("GET", `/api/purchase/toss/success?orderId=${order2}&paymentKey=pk-ok&amount=3300`)).data, /결제 완료/);
+        assert.equal(await adFree(b.token), true);
+        assert.match((await req("GET", `/api/purchase/toss/success?orderId=${order2}&paymentKey=pk-ok&amount=3300`)).data, /결제 완료/);  // 새로 고침해도 괜찮음
+        assert.match((await req("GET", "/api/purchase/toss/fail?message=취소")).data, /결제하지 않았어요/);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM purchases WHERE status = 'done'").get().n, 2);
+    } finally { srv.close(); }
+});

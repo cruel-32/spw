@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { migrate as migrateAccounts, makeAccounts } from "./accounts.mjs";
+import { migrate as migratePurchases, makePurchases } from "./purchases.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_DAYS = 7;
@@ -128,6 +129,7 @@ export function openDb(file) {
         );
     `);
     migrateAccounts(db);
+    migratePurchases(db);
     return db;
 }
 
@@ -175,6 +177,7 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
         db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, JSON.stringify(value));
 
     const accounts = makeAccounts({ db, env: { GOOGLE_CLIENT_ID: clientId, ...env }, getSetting, setSetting, audit, providers, fetchImpl, ssvKeys });
+    const purchases = makePurchases({ db, env, policy: accounts.policy, accountByToken: accounts.accountByToken, audit, fetchImpl });
     const helpers = { json, readJson, readForm };
 
     const isAdmin = (email) => !!db.prepare("SELECT 1 FROM admins WHERE email = ?").get(email);
@@ -333,6 +336,7 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
 
         // 계정·로그인·토큰 (accounts.mjs)
         if (p.startsWith("/api/") && await accounts.handlePublic(req, res, url, helpers)) return;
+        if (p.startsWith("/api/purchase/") && await purchases.handlePublic(req, res, url, helpers)) return;   // 결제 (purchases.mjs)
 
         // 공개 API (게임·웹)
         if (p === "/api/notices" && m === "GET") {

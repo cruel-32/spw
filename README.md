@@ -258,7 +258,16 @@ const SERVER_LIST := [
   - 첫 광고 전에 UMP 동의 확인 (유럽 등 필요한 곳만 동의 창) → SDK 초기화
   - 보상은 **AdMob 서버 확인(SSV)** 으로만 지급: AdMob 콘솔 > 보상형 광고 단위 > 서버 측 확인 URL `https://spw.cloudish.cloud/api/ads/ssv`, 광고를 띄울 때 `custom_data` = 계정 번호
   - AdMob 콘솔에서 할 일: 앱이 Play 에 공개되면 AdMob 앱에 스토어 연결(검토 후 광고 게재), 유럽용 GDPR 동의 메시지 만들기(개인 정보 보호 및 메시지)
-- 구매함(`accounts.ad_free` = 1, 토큰 무제한·광고 없음): 스토어 결제 연동 전까지 관리 페이지 운영 정책 탭 > 계정 찾기(계정 번호) > 구매함 켬, 또는 DB 에서 `UPDATE accounts SET ad_free = 1, ad_free_note = '...' WHERE public_id = '계정번호'`
+- 구매함(`accounts.ad_free` = 1, 토큰 무제한·광고 없음): 결제하면 자동으로 켜짐(아래 "결제"). 직접 켜려면 관리 페이지 운영 정책 탭 > 계정 찾기(계정 번호) > 구매함 켬, 또는 DB 에서 `UPDATE accounts SET ad_free = 1, ad_free_note = '...' WHERE public_id = '계정번호'`
+- **결제 "광고 없이 하기"** (`admin/purchases.mjs`, 게임 `scripts/core/purchase.gd`, 토큰 부족 창의 버튼). 기록은 `purchases` 표 (계정을 지워도 남김)
+  - Android 앱: Google Play 결제만 (Play 정책: 앱 안 디지털 상품은 Play 결제, 외부 결제 페이지 링크 금지). 플러그인 `addons/GodotGooglePlayBilling` (3.3.0). 앱이 구매 토큰을 `POST /api/purchase/google` 로 보내면 서버가 Google Play Developer API 로 확인(purchaseState 0)하고 구매함을 켠 뒤 승인(acknowledge — 3일 안에 안 하면 자동 환불). 같은 구매 토큰은 한 계정만. 토큰이 없을 때 창을 띄우기 전에 이미 산 구매를 다시 알림(재설치·새 기기)
+    - Play Console > 수익 창출 > 제품 > 인앱 상품: ID `remove_ads` (한 번 사는 상품), 가격은 여기서
+    - Play Console > 사용자 및 권한 > 서비스 계정: '재무 데이터 보기' + '주문 및 구독 관리' 권한
+    - 서버 비밀 `PLAY_SERVICE_ACCOUNT_JSON` (CI 업로드와 같은 키). 테스트 구매: Play Console > 설정 > 라이선스 테스트에 테스터 Gmail
+  - PC·웹: 토스페이먼츠. 게임이 `POST /api/purchase/web/start` 로 주문을 만들고 `/api/purchase/checkout?o=` 결제 페이지를 브라우저로 염 → 성공하면 토스가 `/api/purchase/toss/success` 로 돌아오고 서버가 결제 승인 API(금액은 우리 주문 금액)로 확인 → 구매함. 게임은 3초마다 계정을 다시 읽다가 켜지면 닫음
+    - 저장소 변수 `TOSS_CLIENT_KEY`, 비밀 `TOSS_SECRET_KEY` (없으면 PC·웹 버튼 숨김). 테스트 키(test_ck/test_sk)로 먼저 확인, 실 결제 키는 토스 가맹 심사 후
+    - 웹 가격: 관리 페이지 운영 정책 '웹 결제 가격' (기본 3,300원)
+  - 환불: Play 는 Play Console 주문 관리, 토스는 토스 상점관리자에서 취소 후 관리 페이지에서 구매함 끄기 (자동 회수 없음)
 
 #### 채팅 안전 (App Store 1.2 · 이용약관 제6조)
 - **금칙어**: `scripts/core/word_filter.gd` 기본 목록 + 관리 페이지에서 추가한 단어. 서버가 채팅은 `***`로 가리고, 닉네임은 거절, 방 이름은 가림.
