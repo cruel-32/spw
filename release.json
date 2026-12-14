@@ -1,9 +1,9 @@
 {
-  "version": "0.50.0",
+  "version": "0.50.1",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "토큰이 떨어졌을 때 '광고 없이 하기': 한 번 결제하면 그 계정은 앞으로 광고 없이 무제한 (모바일 = Google Play 결제, PC·웹 = 결제 페이지)"
+    "로비 위에도 '광고 없이 하기' 버튼"
   ]
 }

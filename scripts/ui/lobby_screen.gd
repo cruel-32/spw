@@ -33,6 +33,8 @@ var _tab_manor: Button
 var _code_btn: Button
 var _pick: Control                   ## 방 만들기 1단계: 어떤 방인지 고르기
 var _exp_note: Label                 ## 깜깜 저택 탭: 실험 중(미완성) 안내
+var _buy_btn: Button                  ## 광고 없이 하기 (결제)
+var _buying := false
 var _practice_btn: Button             ## 깜깜 저택 탭: 봇과 혼자 연습
 var _mdialog: Control                ## 깜깜 저택 방 만들기
 var _m_name: LineEdit
@@ -63,6 +65,12 @@ func _ready() -> void:
     var me_text := ("%s  ·  %s" % [Net.server_name, Net.nickname]) if Net.server_name != "" else Net.nickname
     var me := UI.badge("●  " + me_text, UI.BLUE)
     top.add_child(me)
+    _buy_btn = UI.pill_button("광고 없이 하기", UI.TEAL, UI.CREAM)        # 결제 (살 수 있고 아직 안 산 계정만)
+    _buy_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    _buy_btn.visible = false
+    _buy_btn.pressed.connect(_on_buy_pressed)
+    top.add_child(_buy_btn)
+    _check_buy.call_deferred()
     top.add_child(preload("res://scripts/ui/tips_popup.gd").button(self, func(): return ""))   # 조작법 (게임은 창에서 고름)
     var snd := UI.options_button()
     snd.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -252,6 +260,35 @@ func _on_practice_pressed() -> void:
     menu.popup_hide.connect(menu.queue_free)
     add_child(menu)
     menu.popup(Rect2i(Vector2i(_practice_btn.global_position + Vector2(0, _practice_btn.size.y)), Vector2i(int(_practice_btn.size.x), 0)))
+
+
+## '광고 없이 하기' 버튼: 로그인했고, 아직 안 샀고, 이 기기에서 살 수 있을 때만
+func _check_buy() -> void:
+    if not Account.is_logged_in() or bool(Account.info.get("ad_free", false)):
+        return
+    var can: bool = await Account.purchase.available()
+    if is_instance_valid(_buy_btn) and not bool(Account.info.get("ad_free", false)):
+        _buy_btn.visible = can
+
+
+## 결제 (Android = Play 결제창, PC·웹 = 브라우저 결제 페이지). 기다리는 동안 다시 누르면 취소
+func _on_buy_pressed() -> void:
+    if _buying:
+        Account.purchase.cancel_requested = true
+        return
+    _buying = true
+    _buy_btn.text = "결제 기다리는 중 · 취소" if not Account.purchase.native() else "결제 중…"
+    _buy_btn.disabled = Account.purchase.native()
+    var r: Dictionary = await Account.purchase.buy()
+    _buying = false
+    if not is_instance_valid(_buy_btn):
+        return
+    _buy_btn.text = "광고 없이 하기"
+    _buy_btn.disabled = false
+    if bool(r.get("ok", false)):
+        _buy_btn.visible = false
+    if app and String(r.get("message", "")) != "":
+        app.toast(String(r.message), UI.TEAL if bool(r.get("ok", false)) else UI.DANGER)
 
 
 ## 탭 바꾸기: 저택 탭은 패널이 어두운 밤 색
