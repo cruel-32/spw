@@ -596,7 +596,7 @@ export function createApp({ db, clientId, ownerEmails = [], verifyGoogle, secure
             json(res, 500, { error: "서버 오류" });
         }
     };
-    app.purgeOld = (now) => { accounts.purge(now); return purgeOld(now); };
+    app.purgeOld = (now) => { accounts.purge(now); purchases.purge(now); return purgeOld(now); };
     app.accounts = accounts;
     return app;
 }

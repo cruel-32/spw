@@ -221,5 +221,11 @@ catch(e){m.textContent=(e&&e.message)||"결제창을 열지 못했어요";b.disa
         return false;
     }
 
-    return { handlePublic, verifyGoogle, confirmToss, price };
+    // 결제 기록은 전자상거래법에 따라 5년 보관 후 파기 (개인정보처리방침). 끝나지 않은 웹 주문은 7일
+    function purge(now = Date.now()) {
+        db.prepare("DELETE FROM purchases WHERE created_at < ?").run(new Date(now - 5 * 365 * 864e5).toISOString());
+        db.prepare("DELETE FROM purchases WHERE status = 'pending' AND created_at < ?").run(new Date(now - 7 * 864e5).toISOString());
+    }
+
+    return { handlePublic, verifyGoogle, confirmToss, price, purge };
 }
