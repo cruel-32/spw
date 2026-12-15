@@ -1,6 +1,6 @@
 extends Control
 ## 조작법 장 그림 위에 겹쳐 그리는 조작 표시 — 이 기기에 맞게 (PC = 키캡·마우스, 모바일 = 스틱·버튼·손가락)
-##   kind: "move" | "look" | "jump" | "push" | "zoom" | "aim" | "" (없음)
+##   kind: move·look·jump·push·zoom·aim·move_jump·bomb·bomb_hold·drum_l·drum_r·view·overview·loft·shoot·weight·lr·tap_lr·pick·aim_shoot·swap, "" = 없음
 ##   게임 장면 캡처(games/<게임>/tips/<번호>.jpg)는 기기와 상관없이 하나, 그 위 표시만 기기별로 다르게
 
 const INK := Color(0.11, 0.2, 0.34)
@@ -72,6 +72,91 @@ func _draw() -> void:
                 _round_button(c, "조준", font)
             else:
                 _mouse(c, "right")
+        "move_jump":
+            if touch:
+                _stick(c + Vector2(-30, 4), Vector2(0.2, -0.7))
+                _round_button(c + Vector2(38, 4), "점프", font, 26.0)
+            else:
+                _key(c + Vector2(-34, -16), Vector2(26, 24), "W", font, false)
+                _key(c + Vector2(-62, 12), Vector2(26, 24), "A", font, false)
+                _key(c + Vector2(-34, 12), Vector2(26, 24), "S", font, false)
+                _key(c + Vector2(-6, 12), Vector2(26, 24), "D", font, false)
+                _key(c + Vector2(42, 12), Vector2(60, 26), "Space", font, true)
+        "bomb", "bomb_hold":
+            var hold := kind == "bomb_hold"
+            if touch:
+                _round_button(c + Vector2(0, -6), "던지기", font)
+            else:
+                _mouse(c + Vector2(-26, -4), "left")
+                _key(c + Vector2(34, -2), Vector2(34, 32), "E", font, true)
+            _caption(c + Vector2(0, 40), "길게 누르기" if hold else "톡", font)
+        "drum_l":
+            if touch:
+                _round_button(c, "둥", font)
+            else:
+                _key(c + Vector2(-30, 0), Vector2(70, 32), "Space", font, true)
+                _key(c + Vector2(34, 0), Vector2(32, 32), "F", font, true)
+        "drum_r":
+            if touch:
+                _round_button(c, "딱", font)
+            else:
+                _key(c + Vector2(-30, 0), Vector2(70, 32), "Enter", font, true)
+                _key(c + Vector2(34, 0), Vector2(32, 32), "J", font, true)
+        "view", "overview":
+            if touch:
+                _round_button(c, "시점" if kind == "view" else "전체", font)
+            else:
+                _key(c, Vector2(40, 36), "V", font, true)
+        "loft":
+            if touch:
+                _round_button(c + Vector2(0, -22), "▲", font, 20.0)
+                _round_button(c + Vector2(0, 22), "▼", font, 20.0)
+            else:
+                _key(c + Vector2(-22, 0), Vector2(32, 30), "W", font, true)
+                _key(c + Vector2(22, 0), Vector2(32, 30), "S", font, true)
+        "shoot":
+            if touch:
+                _round_button(c + Vector2(0, -6), "치기", font)
+            else:
+                _mouse(c + Vector2(-30, -4), "left")
+                _key(c + Vector2(34, -2), Vector2(62, 30), "Space", font, true)
+            _caption(c + Vector2(0, 40), "누르고 있다 떼기", font)
+        "weight":
+            if touch:
+                _round_button(c + Vector2(-26, 0), "−", font, 22.0)
+                _round_button(c + Vector2(26, 0), "+", font, 22.0)
+            else:
+                _key(c + Vector2(-22, 0), Vector2(32, 30), "S", font, true)
+                _key(c + Vector2(22, 0), Vector2(32, 30), "W", font, true)
+        "lr", "tap_lr":
+            if touch:
+                _round_button(c + Vector2(-30, -4), "◀", font, 24.0)
+                _round_button(c + Vector2(30, -4), "▶", font, 24.0)
+            else:
+                _key(c + Vector2(-26, -4), Vector2(36, 32), "A", font, true)
+                _key(c + Vector2(26, -4), Vector2(36, 32), "D", font, true)
+            if kind == "tap_lr":
+                _caption(c + Vector2(0, 38), "번갈아 연타!", font)
+        "pick":
+            if touch:
+                _finger(c)
+            else:
+                for i in 5:
+                    _key(c + Vector2(-56 + i * 28, 0), Vector2(24, 28), str(i + 1), font, i == 0)
+        "aim_shoot":
+            if touch:
+                _round_button(c + Vector2(-32, 0), "조준", font, 26.0)
+                _round_button(c + Vector2(32, 0), "쏘기", font, 26.0)
+            else:
+                _mouse(c + Vector2(-24, 0), "right")
+                _mouse(c + Vector2(24, 0), "left")
+        "swap":
+            if touch:
+                _finger(c + Vector2(10, 6))
+            else:
+                _key(c + Vector2(-40, 0), Vector2(30, 30), "1", font, true)
+                _key(c + Vector2(-6, 0), Vector2(30, 30), "2", font, true)
+                _key(c + Vector2(36, 0), Vector2(30, 30), "R", font, false)
 
 
 func _panel() -> StyleBoxFlat:
@@ -119,10 +204,16 @@ func _stick(center: Vector2, dir: Vector2) -> void:
     _arrow(center + dir * 6.0, center + dir * 44.0)
 
 
-func _round_button(center: Vector2, text: String, font: Font) -> void:
-    draw_circle(center, 36.0, Color(0.08, 0.1, 0.18, 0.7))
-    draw_arc(center, 36.0, 0, TAU, 40, HOT, 4.0, true)
+func _round_button(center: Vector2, text: String, font: Font, rad := 36.0) -> void:
+    draw_circle(center, rad, Color(0.08, 0.1, 0.18, 0.7))
+    draw_arc(center, rad, 0, TAU, 40, HOT, 4.0, true)
     var fs := 17
+    var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+    draw_string(font, Vector2(center.x - tw * 0.5, center.y + fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+
+
+func _caption(center: Vector2, text: String, font: Font) -> void:
+    var fs := 14
     var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
     draw_string(font, Vector2(center.x - tw * 0.5, center.y + fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
 

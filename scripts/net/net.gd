@@ -147,7 +147,14 @@ func is_online() -> bool:
 
 
 ## 이 PC의 시계(초)
+## 개발용 (tools/render_tips.gd): 0 이상이면 이 값을 시계로 씀 — 캡처 도구가 프레임마다 1/60 초씩 올려
+## 느리게 그려도 게임 속 시간이 화면 프레임과 맞게. 게임에선 늘 -1
+static var frame_clock := -1.0
+
+
 static func local_time() -> float:
+    if frame_clock >= 0.0:
+        return frame_clock
     return Time.get_ticks_usec() / 1000000.0
 
 
