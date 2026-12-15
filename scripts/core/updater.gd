@@ -119,15 +119,7 @@ func button_text() -> String:
             return "받는 중…"
         State.READY:
             return "다시 시작해서 적용"
-    match method():
-        "patch":
-            return "업데이트"
-        "full":
-            return "새 버전 받기"
-        "store":
-            return "스토어에서 업데이트" if OS.has_feature("ios") or String(manifest.get("android", {}).get("store", "")) != "" else "새 버전(APK) 받기"
-        "reload":
-            return "새로고침"
+    # 기기·방법(PC 팩 / PC 전체 / 스토어·APK / 웹 새로고침)과 상관없이 늘 같은 이름 — 누르면 그 기기에 맞게 처리
     return "업데이트"
 
 
