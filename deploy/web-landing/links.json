@@ -1,6 +1,6 @@
 {
   "windows": "/download/SmallPartyWorld-windows.zip",
-  "android": "",
+  "android": "https://play.google.com/store/apps/details?id=cloud.cloudish.spw",
   "android_apk": "/download/SmallPartyWorld-android.apk",
   "ios": "",
   "play": "/play/"
