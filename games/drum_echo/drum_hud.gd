@@ -30,6 +30,7 @@ var _result: PanelContainer
 var _result_list: VBoxContainer
 var _result_title: Label
 var _score_key := ""
+var _combo: Label
 var _diff_box: HBoxContainer        ## 난이도 고르기 (첫 차례 전까지)
 var _diff_btns: Array[Button] = []
 
@@ -40,6 +41,7 @@ func _ready() -> void:
     _banner = _label(32, true)
     _sub = _label(17)
     _judge = _label(46, true)
+    _combo = _label(26, true)
     _timing = _label(18, false)
     _score_box = UI.vbox(4)
     _score_box.position = Vector2(24, 22)
@@ -50,7 +52,7 @@ func _ready() -> void:
     _build_results()
 
 
-## 난이도: 쉬움 · 보통 · 어려움 (곡은 같이 듣고, 칠 노트만 사람마다 다름). 첫 차례 직전에 잠김
+## 난이도: 쉬움 · 보통 · 어려움 · 변주 (곡은 같이 듣고, 칠 노트만 사람마다 다름). 첫 차례 직전에 잠김
 func _build_diff_picker() -> void:
     _diff_box = UI.hbox(6)
     _diff_box.add_to_group("touch_block")
@@ -59,8 +61,8 @@ func _build_diff_picker() -> void:
     cap.add_theme_color_override("font_outline_color", UI.INK)
     cap.add_theme_constant_override("outline_size", 6)
     _diff_box.add_child(cap)
-    for d in 3:
-        var b := UI.pill_button(Chart.DIFF_NAMES[d], [UI.TEAL, UI.BLUE, UI.RED][d])
+    for d in Chart.DIFF_NAMES.size():
+        var b := UI.pill_button(Chart.DIFF_NAMES[d], [UI.TEAL, UI.BLUE, UI.RED, Color("7853c8")][d])
         b.focus_mode = Control.FOCUS_NONE
         b.add_theme_font_size_override("font_size", 15)
         b.pressed.connect(func(): game.set_my_diff(d))
@@ -70,7 +72,7 @@ func _build_diff_picker() -> void:
 
 func _update_diff_picker() -> void:
     var locked: bool = game.diff_locked() or game.state == PartyGame.State.ENDED or game.my_slot < 0
-    for d in 3:
+    for d in Chart.DIFF_NAMES.size():
         var b := _diff_btns[d]
         var on: bool = d == game.my_diff
         b.disabled = locked and not on
@@ -192,6 +194,16 @@ func _process(delta: float) -> void:
     var hr := _highway_rect()
     _place(_banner, hr.position.y - 50.0)
     _place(_sub, hr.position.y - 16.0)
+    _combo.visible = game.combo >= 2 and game.state == PartyGame.State.PLAYING
+    if _combo.visible:
+        var count := int(game.combo)
+        _combo.text = "%d 콤보" % count
+        var color := UI.CREAM if count < 10 else (Color("37eddb") if count < 30 else Color("e694ff"))
+        _combo.add_theme_color_override("font_color", color)
+        _combo.size = _combo.get_minimum_size()
+        _combo.pivot_offset = _combo.size * 0.5
+        _combo.scale = Vector2.ONE * (1.0 + 0.22 * clampf((game._spark_until - t) / 0.65, 0, 1))
+        _combo.position = Vector2(hr.end.x - _combo.size.x - 12, hr.position.y - 56)
     # 판정 문구 (노트 길 위, 0.6초 동안)
     var age: float = Time.get_ticks_msec() / 1000.0 - game.last_judge_time
     _judge.visible = (age < 0.6 and game.last_judge != "") or game.my_roll_count > 0
@@ -261,6 +273,8 @@ func _update_banner(t: float) -> void:
             _banner.add_theme_color_override("font_color", UI.YELLOW)
             _banner.text = "준비!"
             _sub.text = "진행자와 같이 쳐요 · 노트가 동그라미에 닿을 때"
+            if game.my_diff == Chart.VARIATION:
+                _sub.text = "변주 · 별표가 붙은 강세도 함께 쳐요"
         "play":
             var ti := int(ph[0])
             if ti >= 0 and ti < game.turns.size() and Chart.is_gogo(game.turns[ti]):
@@ -331,6 +345,8 @@ func _update_results() -> void:
         return
     if _result_list.get_child_count() == 0:
         _result_title.text = game.winner_text
+        if game.my_slot >= 0:
+            _result_list.add_child(UI.heading("내 최고 콤보  %d" % game.best_combo, 20, UI.CTA))
         for r in game.final_rank:
             var l := UI.label("%d위  %s  —  %d점" % [int(r.rank), String(r.name), int(r.score)], 22, UI.INK)
             _result_list.add_child(l)
@@ -490,6 +506,8 @@ func _draw_turn(i: int, tr: Dictionary, t: float, r: Rect2, hit_x: float, px: fl
         if tb < t - Chart.BAD:
             c = Color(0.5, 0.5, 0.55, 0.6)      # 놓침
         draw_circle(Vector2(xb, y), rad, c)
+        if game.my_diff == Chart.VARIATION and tr.accents.has(n):
+            draw_string(get_theme_default_font(), Vector2(xb - 8, y + 6), "★", HORIZONTAL_ALIGNMENT_CENTER, 16, 15, Color.WHITE)
         draw_arc(Vector2(xb, y), rad, 0, TAU, 24, Color(FEVER, 0.95) if Chart.is_fever(n) else Color(1, 1, 1, 0.9), 2.5)
 
 

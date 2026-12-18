@@ -178,7 +178,7 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
                 e.append(1)                 # 연타
             notes.append(e)
         var extras: Array = Accents.BY_SONG.get(id, Accents.BY_SONG[DEFAULT_SONG])[turns.size()]
-        turns.append({"bars": n, "gap": clampi(int(round((a - prev_end) / beat)), 0, 4), "start": a, "notes": notes,
+        turns.append({"phrase": turns.size(), "bars": n, "gap": clampi(int(round((a - prev_end) / beat)), 0, 4), "start": a, "notes": notes,
                 "beat": beat, "bar": bar, "accents": extras, "kit": int(td.get("kit", 0))})
         prev_end = a + n * bar
     return turns
@@ -188,9 +188,11 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
 ## 0 쉬움: 북 파트에서 박(4분음표) 자리 노트와 피버만, 서로 거의 한 박 이상 떨어지게
 ## 1 보통: 반주에 녹음된 진행자의 둥·딱과 일치
 ## 2 어려움: 실제 편곡의 타악기 강세를 추가. 피버·연타와 겹치지 않게 미리 추출
-## 점수: 노트 하나의 점수 = 기본 점수 × (보통 노트 수 / 내 노트 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%
-const DIFF_NAMES := ["쉬움", "보통", "어려움"]
-const DIFF_BONUS := [0.9, 1.0, 1.12]
+## 점수: 노트 하나의 점수 = 기본 점수 × (보통 노트 수 / 내 노트 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%, 변주 106%
+## 변주: 마디마다 둥 → 딱 → 두 북 → 기본으로 강세를 교대한다.
+const VARIATION := 3
+const DIFF_NAMES := ["쉬움", "보통", "어려움", "변주"]
+const DIFF_BONUS := [0.9, 1.0, 1.12, 1.06]
 const DIFF_DEFAULT := 1
 
 
@@ -215,6 +217,11 @@ static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
         out.append(n.duplicate())
     if diff >= 2:
         for hit in turn.get("accents", []):
+            if diff == VARIATION:
+                var bar := floori((float(hit[0]) + 0.5) / (4.0 * beat_ms))
+                var pattern := (int(turn.get("phrase", 0)) + bar) % 4
+                if pattern != 2 and pattern != int(hit[1]):
+                    continue
             out.append(hit.duplicate())
         out.sort_custom(func(x, y): return int(x[0]) < int(y[0]))
     return out
@@ -222,7 +229,7 @@ static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
 
 ## 이 난이도의 점수 배율 (노트 하나당)
 static func diff_factor(base: Array, mine: Array, diff: int) -> float:
-    return float(maxi(units(base), 1)) / float(maxi(units(mine), 1)) * float(DIFF_BONUS[clampi(diff, 0, 2)])
+    return float(maxi(units(base), 1)) / float(maxi(units(mine), 1)) * float(DIFF_BONUS[clampi(diff, 0, DIFF_BONUS.size() - 1)])
 
 
 static func points(j: String, factor: float) -> int:

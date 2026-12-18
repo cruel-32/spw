@@ -67,7 +67,12 @@ var my_roll_count := 0              ## 지금 연타 중이면 친 횟수 (HUD),
 var my_roll_t := -10.0
 var _duck := 0.0                    ## 1 = 막 침 (반주 살짝 줄임) → 0
 var scores := {}                    ## fighter slot -> 총점
-var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
+var combo := 0
+var best_combo := 0
+var _combo_cursor := {}
+var _bulbs: StandardMaterial3D
+var _spark_until := -1.0
+var my_diff := Chart.DIFF_DEFAULT   ## 내 난이도 (0 쉬움 1 보통 2 어려움 3 변주, 곡 첫 차례 전까지 바꿀 수 있음 — 옵션에 저장)
 var diffs := {}                     ## fighter slot -> 난이도 (서버·오프라인이 정하고 "diffs" 로 알림. 봇은 보통)
 var final_rank: Array = []          ## 끝난 뒤 [{name, score, team, rank}]
 var final_players: Array = []       ## 팀전이 끝난 뒤 개인 순위 [{rank, name, team, detail, slot}]
@@ -120,7 +125,7 @@ func diff_locked(margin: float = 1.5) -> bool:
 
 
 func set_my_diff(d: int) -> void:
-    d = clampi(d, 0, 2)
+    d = clampi(d, 0, Chart.DIFF_NAMES.size() - 1)
     if diff_locked() or my_slot < 0:
         return
     my_diff = d
@@ -170,7 +175,7 @@ func _ready() -> void:
     _spawn_fighters()
     if is_server():
         return
-    my_diff = clampi(Settings.get_i("drum_diff"), 0, 2)
+    my_diff = clampi(Settings.get_i("drum_diff"), 0, Chart.DIFF_NAMES.size() - 1)
     if my_slot >= 0:
         diffs[my_slot] = my_diff
     _build_stage()
@@ -372,11 +377,55 @@ func _build_stage() -> void:
     add_child(rim)
     rim.global_position = Vector3(0, h + 0.46, 2.0)
     rim.scale = Vector3(1, 0.4, 1)
+    _build_lights(h, r)
     _build_team_areas(h)
     # 북 두 개 (화면 왼쪽 둥 = 큰 주황 북, 오른쪽 딱 = 작은 보라 북)
     for f in fighters:
         _drums[f.slot] = _make_drum_pair(f, 1.0)
     _build_hosts(h, r)
+
+
+# 무대 테두리 전구를 한 번에 그린다. 실제 조명과 그림자 패스는 추가하지 않는다.
+func _build_lights(h: float, r: float) -> void:
+    var lights := MultiMeshInstance3D.new()
+    var bulb := SphereMesh.new()
+    bulb.radius = 0.16
+    bulb.height = 0.32
+    bulb.radial_segments = 10
+    bulb.rings = 4
+    var batch := MultiMesh.new()
+    batch.transform_format = MultiMesh.TRANSFORM_3D
+    batch.mesh = bulb
+    batch.instance_count = 40
+    for i in batch.instance_count:
+        var angle := TAU * i / batch.instance_count
+        var pos := Vector3(sin(angle), 0, cos(angle)) * (r + 1.72)
+        batch.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+    _bulbs = StandardMaterial3D.new()
+    _bulbs.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    lights.multimesh = batch
+    lights.material_override = _bulbs
+    lights.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(lights)
+    lights.global_position = Vector3(0, h + 0.56, 2.0)
+
+
+func _pulse_lights(t: float, turn: int) -> void:
+    if not _bulbs:
+        return
+    var glow := 0.0
+    var color := Color("ffbb45")
+    if turn >= 0:
+        var tr: Dictionary = turns[turn]
+        var phase := fposmod((t - float(tr.start)) / float(tr.beat), 1.0)
+        glow = 0.48 * (1.0 - smoothstep(0.0, 0.6, phase))
+        if Chart.is_gogo(tr):
+            color = Color("ff735a")
+    if combo >= 10:
+        color = Color("37eddb") if combo < 30 else Color("e694ff")
+    if t < _spark_until and combo > 0:
+        glow = maxf(glow, clampf((_spark_until - t) * 1.5, 0.0, 0.85))
+    _bulbs.albedo_color = color.lerp(Color.WHITE, glow)
 
 
 ## 툰 셰이더에 넣을 때 화면에서 원래 색처럼 진하게 보이도록 (sRGB → 선형)
@@ -626,6 +675,7 @@ func press(lane: int) -> void:
         return
     _key_down[lane] = true
     var t := input_time()
+    _expire_notes(t)
     _press_t[lane] = t
     _set_hold(my_slot, lane, true)
     if is_client():
@@ -642,6 +692,8 @@ func press(lane: int) -> void:
     if rk != "":
         view_roll[rk] = int(view_roll.get(rk, 0)) + 1
         my_roll_count = int(view_roll[rk])
+        if my_roll_count == 1:
+            _advance_combo("good")
         my_roll_t = t
         return
     var rt := _response_turn_at(t, lane)
@@ -713,6 +765,7 @@ func release(lane: int) -> void:
     if my_slot < 0 or state == State.ENDED or t0 < 0.0:
         return
     var t := input_time()
+    _expire_notes(t)
     if view_hold.has(lane):
         var vh: Array = view_hold[lane]
         view_hold.erase(lane)
@@ -754,7 +807,38 @@ func _response_turn_at(t: float, lane: int = -1) -> int:
     return best
 
 
+# 연타는 첫 타만, 피버는 시작과 끝을 각각 센다. 점수와 네트워크 판정은 그대로 둔다.
+func _advance_combo(j: String) -> void:
+    if j not in ["good", "perfect"]:
+        combo = 0
+        _spark_until = -1.0
+        return
+    combo += 1
+    best_combo = maxi(best_combo, combo)
+    if combo % 10 == 0:
+        _spark_until = heard_time() + 0.65
+
+
+# 입력하지 않은 노트도 한 번만 처리한다. 다음 입력 직전에도 검사해 낮은 FPS에서 순서를 지킨다.
+func _expire_notes(t: float) -> void:
+    for i in view_notes:
+        var notes: Array = view_notes[i]
+        var idx := int(_combo_cursor.get(i, 0))
+        while idx < notes.size():
+            var n: Array = notes[idx]
+            var roll := Chart.is_roll(n)
+            var deadline := Chart.note_end_time(turns[i], n) + 0.05 if roll else Chart.note_time(turns[i], n) + Chart.BAD
+            if t <= deadline:
+                break
+            var missed: bool = not view_roll.has("%d:%d" % [i, idx]) if roll else not view_taken.get(i, {}).has(idx)
+            if missed:
+                _show_judge("miss")
+            idx += 1
+            _combo_cursor[i] = idx
+
+
 func _show_judge(j: String, offset := 0.0) -> void:
+    _advance_combo(j)
     last_timing = ""
     if j in ["good", "bad"]:
         last_timing = "%s %dms" % ["빠름" if offset < 0 else "늦음", roundi(absf(offset) * 1000.0)]
@@ -850,8 +934,10 @@ func _process(delta: float) -> void:
     _update_rolls(mt, ht)
     _check_hold_miss(ht)
     if my_slot >= 0 and t0 >= 0.0:
+        _expire_notes(ht)
         _flush_rolls(ht)
     var cur := phase_at(ht)
+    _pulse_lights(ht, int(cur[0]))
     _update_camera(delta, ht, cur, -1)
 
 
@@ -1316,7 +1402,7 @@ func on_client_message(pid: int, msg: Array) -> void:
         "diff":
             # 난이도: 첫 차례 발표 전까지만 (늦게 온 것은 무시 — 노트 번호가 어긋나지 않게)
             if _slot_of_peer.has(pid) and msg.size() >= 2 and not diff_locked(0.0) and _announced < 0:
-                diffs[int(_slot_of_peer[pid])] = clampi(int(msg[1]), 0, 2)
+                diffs[int(_slot_of_peer[pid])] = clampi(int(msg[1]), 0, Chart.DIFF_NAMES.size() - 1)
                 broadcast(["diffs", diffs.duplicate()])
         "key":
             # 누름·뗌을 모두에게 그대로 전달 (캐릭터 움직임용)
