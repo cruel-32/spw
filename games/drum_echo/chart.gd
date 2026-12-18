@@ -1,7 +1,7 @@
 extends RefCounted
 ## 뒷북의 달인 — 곡 진행표·진행자 리듬·박자 판정 (서버·클라이언트·오프라인 공용, 화면 없음)
 ##
-## 곡: tools/music/song_*.py 로 만든 곡. 반주(backing.ogg)는 원곡 그대로(밴드 타악기 + 북 파트), 북 파트가 곧 노트(song.gd).
+## 곡: tools/music/song_*.py 로 만든 곡. 반주에서 북과 타악기를 빼고 입력으로 연주한다.
 ##   북 소리는 곡마다·구간마다 다르다 (don/ka.wav 기본, _1 신나는 구간, _2 색다른 구간 — 차례의 "kit"). 내가 칠 때도 그 소리
 ##   선창·따라 치기는 없다: 진행자가 치는 바로 그 자리에서 모두가 함께 친다
 ## 시간 단위: 곡 시작(반주 0초)부터의 초. 4/4. BPM 은 곡마다 다름 (차례마다 beat·bar 초를 실어 둔다)
@@ -101,11 +101,11 @@ static func prepare_audio(parent: Node, id: String) -> Dictionary:
         var request := HTTPRequest.new()
         parent.add_child(request)
         request.timeout = 12.0
-        var cache := "user://song-%s-%s.zip" % [Boot.version(), id]
+        var cache := "user://live-song-%s-%s.zip" % [Boot.version(), id]
         sounds = _read_song_pack(cache)
         if sounds.is_empty():
             var base_url := str(JavaScriptBridge.eval("new URL('songs/', document.baseURI).href"))
-            var url := "%s%s.zip?v=%s" % [base_url, id, Boot.version()]
+            var url := "%s%s.zip?v=live-%s" % [base_url, id, Boot.version()]
             for attempt in 2:
                 if request.request(url) != OK:
                     break
@@ -185,10 +185,10 @@ static func build_turns(_teams: int = 0, id: String = DEFAULT_SONG) -> Array:
 
 
 # ================================================================ 난이도 (사람마다 따로 고름, 곡은 같이 들음)
-## 0 쉬움: 북 파트에서 박(4분음표) 자리 노트와 피버만, 서로 거의 한 박 이상 떨어지게
-## 1 보통: 반주에 녹음된 진행자의 둥·딱과 일치
+## 0 쉬움: 두 박 간격 중심
+## 1 보통: 한 박 간격 중심
 ## 2 어려움: 실제 편곡의 타악기 강세를 추가. 피버·연타와 겹치지 않게 미리 추출
-## 점수: 노트 하나의 점수 = 기본 점수 × (보통 노트 수 / 내 노트 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%, 변주 106%
+## 점수: 노트 하나의 점수 = 기본 점수 × (기본 악보 판정 수 / 내 판정 수) × DIFF_BONUS — 다 맞히면 쉬움 90%, 보통 100%, 어려움 112%, 변주 106%
 ## 변주: 마디마다 둥 → 딱 → 두 북 → 기본으로 강세를 교대한다.
 const VARIATION := 3
 const DIFF_NAMES := ["쉬움", "보통", "어려움", "변주"]
@@ -201,13 +201,16 @@ const DIFF_DEFAULT := 1
 static func notes_for(turn: Dictionary, base: Array, diff: int) -> Array:
     var beat_ms := float(turn.beat) * 1000.0
     var out := []
-    if diff <= 0:
+    if diff <= 1:
+        var spacing := maxf(340.0, beat_ms * 0.9)
+        if diff == 0:
+            spacing = maxf(650.0, beat_ms * 1.8)
         var last := -1e9
         for n in base:
             var ms := float(n[0])
             var ph := fposmod(ms, beat_ms)
             var on_beat := ph < 25.0 or ph > beat_ms - 25.0
-            if is_roll(n) or ((on_beat or is_fever(n)) and ms - last >= beat_ms * 0.9):
+            if is_roll(n) or ((on_beat or is_fever(n)) and ms - last >= spacing):
                 out.append(n.duplicate())
                 last = float(n[2]) if has_span(n) else ms
         if out.is_empty() and not base.is_empty():

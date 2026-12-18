@@ -25,6 +25,8 @@ func run() -> void:
     game._announce(0)
     assert(game.view_notes[0] == game._auth[0].notes_by[game.my_slot])
     assert(game.view_notes[0].size() == 4)
+    for hit in game._bot_hits:
+        assert(hit[3] <= -90.0)
     for ms in [0, 500, 1000, 1100, 1200, 2000]:
         game._mix_clock = 1.0 + ms * 0.001 + load("res://scripts/core/settings.gd").get_f("drum_sync_ms") * 0.001
         if ms == 2000:
@@ -32,10 +34,16 @@ func run() -> void:
             game.press(1)
         else:
             game.press(0)
+            assert(game._sfx_pool.back().playing and game._sfx_pool.back().volume_db == 0.0)
+            assert(game._rolls.is_empty())
             game.release(0)
     assert(game.combo == 4 and game.view_roll["0:2"] == 3)
+    assert(game._rolls.size() == 1 and game._rolls[0].db > -90.0)
     game._mix_clock += 0.5
     game.release(1)
+    assert(game._rolls[0].until == 0.0)
+    game._update_rolls(3.2, 3.2)
+    assert(game._rolls.is_empty())
     assert(game.combo == 5 and game.scores[game.my_slot] > 0)
     assert(game.view_taken[0][-4] == "perfect")
     game._pulse_lights(1.0, 0)

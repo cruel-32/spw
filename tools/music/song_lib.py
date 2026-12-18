@@ -1,8 +1,7 @@
 """뒷북의 달인 곡 만들기 도구 — 곡 정의(마디 목록) → 반주 ogg + 노트 json + 북 소리
 
 곡 하나를 통째로 쓰고, 북 파트(둥 = 킥 역할, 딱 = 스네어 역할)가 곧 게임 노트가 된다.
-  반주(backing.ogg)는 원곡 그대로: 밴드의 드럼·타악기(9번 채널)와 북 파트(진행자가 치는 둥·딱, 곡마다의 소리 KITS)가 모두 들어 있다.
-  플레이어가 칠 때도 같은 소리(don.wav·ka.wav)를 살짝 작게 낸다
+  반주에서는 북과 MIDI 타악기 채널을 제외한다. 둥·딱은 플레이어가 입력한 순간에만 재생한다.
   북 마디(call·resp, 패턴 pat 이 있는 마디): 진행자가 치는 모습을 보이고, 플레이어도 같은 자리에서 함께 친다
     (call·resp 이름은 예전 선창·따라 치기 구성에서 온 것. 지금은 둘 다 그냥 '북 마디')
   그 밖(intro·rest·break·outro): 밴드만 (북 쉼)
@@ -22,7 +21,6 @@ import sfrender as R
 
 CH_BASS, CH_CLAV, CH_EP, CH_SAX, CH_BRASS, CH_DRUM = 0, 1, 2, 3, 4, 9
 PROGRAMS = {CH_BASS: (0, 33), CH_CLAV: (0, 7), CH_EP: (0, 4), CH_SAX: (0, 65), CH_BRASS: (0, 61), CH_DRUM: (128, 0)}
-DRUM_GAIN = 0.75
 ROLL_FROM = 8                        # 연타: 신나는 블록 마지막 마디의 몇 번째 16분 칸부터 (끝까지)
 ROLL_TAIL_MS = 40                    # 연타 끝을 마디 끝보다 살짝 앞에 (다음 노트와 붙지 않게)
 MAX_TURN_BARS = 4                    # 차례 하나 = 북 마디 최대 4개 (점수 정산·노트 발표 단위)
@@ -30,7 +28,6 @@ ROLL_STEP_16 = 1                     # 피버 '드르륵' 간격 = 16분음표 (
 
 
 # ================================================================ 곡마다 북 소리 (플레이어가 칠 때 나는 소리)
-# 반주에도 이 소리로 북 파트가 들어간다 (원곡 그대로). 플레이어가 칠 때도 같은 소리를 낸다
 # 소리: [(종류, 프리셋, 음, 세기, 배율)] 종류 "d" = 드럼 세트(뱅크 128, 프리셋 = 세트 번호), "m" = 일반 악기(뱅크 0, 프리셋 = 악기)
 #   GeneralUser GS 드럼 세트: 0 기본 · 8 룸 · 16 파워 · 24 일렉트로닉 · 25 TR-808 · 32 재즈 · 40 브러시 · 48 오케스트라
 #   음(GM 드럼): 35·36 킥 37 사이드스틱 38 스네어 39 박수 40 일렉 스네어 41 낮은 탐 45 탐 62·63 콩가 높은 64 콩가 낮은 65 팀발레스
@@ -451,6 +448,27 @@ def arrangement(song, song_id):
     return notes, blocks
 
 
+def render_backing(song, notes, length, out_audio_dir, preview_path=None):
+    """타악기 이벤트는 악보 생성에만 사용하고 연주용 반주에는 넣지 않는다."""
+    melodic = [event for event in notes if event[2] != CH_DRUM]
+    band = R.render(melodic, song.get("programs", PROGRAMS), length,
+                    cc={ch: [(7, v)] for ch, v in song.get("mix", {}).items()})
+    assert np.abs(band).max() > 0.001
+    wet = song.get("reverb", 0.16)
+    mix_b = R.reverb(band, wet=wet)
+    scale = 1.0 / (np.abs(mix_b).max() + 1e-9)
+    backing = R.soft_limit_fixed(mix_b * scale)
+    os.makedirs(out_audio_dir, exist_ok=True)
+    tmp = os.path.join(out_audio_dir, "_backing.wav")
+    R.save_wav(tmp, backing)
+    # 용량: Vorbis q0 (약 64kbps 스테레오) — 곡이 많아서
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp, "-c:a", "libvorbis", "-q:a", str(song.get("quality", 0)),
+                    os.path.join(out_audio_dir, "backing.ogg")], check=True)
+    os.remove(tmp)
+    if preview_path:                                   # 미리듣기 = 반주 그대로
+        R.save_wav(preview_path, backing)
+
+
 def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: str = None, song_id: str = "funk"):
     bpm = float(song["bpm"])
     beat = 60.0 / bpm
@@ -466,18 +484,6 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
     kits = [make_kit(song_id, v) for v in range(3)]          # [(둥, 딱)] variant 0·1·2
     don, ka = kits[0]
 
-    def place(buf, sample, t, gain=1.0):
-        i = int(round(t * R.SR))
-        j = min(i + len(sample), len(buf))
-        if j > i:
-            buf[i:j] += sample[: j - i] * gain
-
-    band = R.render(notes, song.get("programs", PROGRAMS), length,
-                    cc={ch: [(7, v)] for ch, v in song.get("mix", {}).items()})      # mix: 채널 볼륨 (CC7, 기본 100)
-    band = band / (np.abs(band).max() + 1e-9) * song.get("band_level", 0.55)
-    host = np.zeros_like(band)
-    # 북 마디(pat 이 있는 마디)가 이어진 구간 = 차례 (최대 MAX_TURN_BARS 마디씩). 진행자와 플레이어가 같은 자리에서 함께 친다
-    #   host = 북 파트(진행자 북) — 반주에 섞는다 (원곡 그대로)
     turns = []
     b = 0
     while b < n_bars:
@@ -511,37 +517,9 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
         mel = melody_notes(song, bars, c0, n, bar_len, step, tnotes)
         a = c0 * bar_len
         kv = blocks[c0][4] if blocks[c0] is not None else 0          # 이 차례의 북 소리 (구간마다 다름)
-        for nt in tnotes:
-            ms, lane, e = nt[0], nt[1], nt[2]
-            smp = kits[kv][0] if lane == 0 else kits[kv][1]
-            if len(nt) > 3 and nt[3] == 1:              # 연타: 16분음표마다 둥·딱 번갈아 (점점 세게)
-                t, k2 = ms, 0
-                while t < e:
-                    place(host, kits[kv][k2 % 2], a + t / 1000.0, 0.55 + 0.45 * (t - ms) / max(e - ms, 1))
-                    t += step * 1000
-                    k2 += 1
-                continue
-            place(host, smp, a + ms / 1000.0)
-            if e >= 0:                                   # 피버: 누르는 동안 16분음표마다 작게
-                t = ms + step * 1000 * ROLL_STEP_16
-                while t < e - 20:
-                    place(host, smp, a + t / 1000.0, 0.35)
-                    t += step * 1000 * ROLL_STEP_16
         turns.append({"bars": n, "start": round(a, 4), "notes": tnotes, "kit": kv, "mel": mel})
 
-    wet = song.get("reverb", 0.16)
-    mix_b = R.reverb(band + host * DRUM_GAIN, wet=wet)
-    scale = 1.0 / (np.abs(mix_b).max() + 1e-9)
-    backing = R.soft_limit_fixed(mix_b * scale)
-    os.makedirs(out_audio_dir, exist_ok=True)
-    tmp = os.path.join(out_audio_dir, "_backing.wav")
-    R.save_wav(tmp, backing)
-    # 용량: Vorbis q0 (약 64kbps 스테레오) — 곡이 많아서
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp, "-c:a", "libvorbis", "-q:a", str(song.get("quality", 0)),
-                    os.path.join(out_audio_dir, "backing.ogg")], check=True)
-    os.remove(tmp)
-    if preview_path:                                   # 미리듣기 = 반주 그대로
-        R.save_wav(preview_path, backing)
+    render_backing(song, notes, length, out_audio_dir, preview_path)
     # 이 곡의 북 소리 (게임이 칠 때 냄): audio/drum/songs/<곡>/don.wav · ka.wav (모노)
     from scipy.io import wavfile
     for v, (dx, kx) in enumerate(kits):
@@ -549,7 +527,7 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
         for name, x in (("don", dx), ("ka", kx)):
             wavfile.write(os.path.join(out_audio_dir, name + sfx + ".wav"), R.SR, (np.clip(x[:, 0], -1, 1) * 32767).astype(np.int16))
     if drums_dir:
-        # 게임의 북 소리 (모노, 짧게). 진행자 북(반주 안)과 같은 소리
+        # 게임의 북 소리 (모노, 짧게). 플레이어 입력용
         from scipy.io import wavfile
         for name, x in (("don", don), ("ka", ka)):
             wavfile.write(os.path.join(drums_dir, name + ".wav"), R.SR, (np.clip(x[:, 0], -1, 1) * 32767).astype(np.int16))

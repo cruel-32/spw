@@ -1,7 +1,7 @@
 extends PartyGame
 ## 뒷북의 달인 — 가면 쓴 진행자가 곡에 맞춰 북을 치고, 모든 플레이어가 같은 자리에서 함께 친다 (태고의 달인처럼)
 ##
-## 진행 (chart.gd): 완성곡(북 파트까지 든 반주)이 흐르고, 북 파트가 곧 노트. 선창·따라 치기 없이 진행자가 치는 바로 그 자리에서 친다
+## 진행: 반주는 선율과 화성만, 북은 직접 입력할 때 재생
 ##   차례 = 북 마디 최대 4개 묶음 (노트 발표·점수 정산 단위). 같은 노트를 같은 타이밍에 → PERFECT·GOOD·BAD·MISS
 ##   피버 = 누르고 있다가 끝 박자에 뗌 (누름·뗌 각각 판정). 곡이 끝나면 팀원 점수 합계(개인전은 개인 점수)로 순위
 ##
@@ -26,8 +26,8 @@ const Toon := preload("res://scripts/world/toon.gd")
 const START_DELAY := 3.0            ## 모두 준비되고 곡이 시작하기까지
 const BOT_SKILL := 0.55
 const ANNOUNCE_AHEAD := 3.5          ## 차례 노트를 시작 몇 초 전에 알리나 (노트 길 LOOK_AHEAD 2.2초보다 넉넉히)
-const MY_DRUM_DB := -3.0            ## 내 북소리 (반주에도 북 파트가 있지만, 치는 맛이 나게 또렷하게)
-const OTHER_DRUM_DB := -99.0        ## 다른 캐릭터(봇·다른 사람)·진행자: 소리 없이 움직임만 (북은 반주에 들어 있음, 여럿이 치면 헷갈림)
+const MY_DRUM_DB := 0.0
+const OTHER_DRUM_DB := -99.0
 const BOT_COLORS := Fighter.SLOT_COLORS
 const SND := {"don": preload("res://audio/drum/don.wav"), "ka": preload("res://audio/drum/ka.wav"),
         "cue": preload("res://audio/drum/cue.wav"), "miss": preload("res://audio/drum/miss.wav")}
@@ -37,9 +37,7 @@ const Settings := preload("res://scripts/core/settings.gd")
 const DON_COLOR := Color(0.96, 0.56, 0.16)
 const KA_COLOR := Color(0.60, 0.36, 0.86)
 const FEVER_COLOR := Color(1.0, 0.82, 0.2)
-const MUSIC_DB := 2.0
-const CLOCK_SLEW := 0.06            ## 화면 시계가 반주를 따라갈 때 속도를 최대 이만큼(6%)만 바꿈
-const MUSIC_RESEEK := 0.3           ## 반주가 시계와 이만큼(초) 넘게 어긋나면 반주를 시계로 옮김
+const MUSIC_DB := -5.0
 const CLOCK_SNAP := 2.0             ## 이만큼 넘게 어긋나면(앱 멈춤 등) 시계를 바로 맞춤
 const ROLL_DB := -9.0
 const DUCK_DB := 3.5                ## 내가 칠 때 반주를 이만큼 살짝 줄였다가(바로) 되돌림 — 내 북 소리가 앞에 들리게
@@ -98,7 +96,7 @@ var _sfx_pool: Array[AudioStreamPlayer] = []
 var _bot_hits: Array = []           ## [[song_time, fighter slot, lane, db, played, roll_until]] 봇·진행자·남의 공격 예약
 var _pop_labels := {}               ## slot -> Label3D 머리 위 판정 글자 (한 사람에 하나)
 var _popups: Array = []             ## [[song_time, fighter slot, judge]] 봇 판정 글자 (노트 시각에 머리 위)
-var _rolls: Array = []              ## [{who, lane, until, next, db}] 피버 '드르륵' (until -1 = 키를 떼면 끝)
+var _rolls: Array = []              ## [{who, lane, until, next, db}] 피버 '드르륵' (until 0 = 키를 뗌)
 var _key_down := [false, false]
 var _press_t := [0.0, 0.0]
 var _real_prev := -1
@@ -148,7 +146,7 @@ func cycle_view() -> String:
 
 var _overview_look := Vector3.ZERO
 # 시간 (화면)
-var _mix_clock := -999.0            ## 화면·판정 시계 (곡 시간). 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 천천히(최대 ±CLOCK_SLEW) 따라감 — 절대 튀지 않음
+var _mix_clock := -999.0
 var _lat := -1.0                    ## 소리 출력 지연 (부드럽게 — 웹 등에서 값이 출렁여도 노트가 흔들리지 않게)
 var _loop_base := 0                 ## 반주를 튼 회차 (반주 시계: 몇 바퀴째인지 직접 센다)
 var _loops := 0
@@ -681,11 +679,8 @@ func press(lane: int) -> void:
     if is_client():
         send_to_server(["key", lane, 1])        # 다른 사람 화면에서 내 캐릭터가 치도록 (판정과 별개)
     _strike(my_slot, lane)
-    # 반주에 같은 북이 이미 들어 있다. 출력 지연이 크면 뒤따르는 타격을 줄인다.
-    var echo_risk := smoothstep(0.035, 0.12, maxf(_lat, 0.0) + Settings.get_f("drum_sync_ms") / 1000.0)
-    _snd("don" if lane == 0 else "ka", MY_DRUM_DB - 10.0 * echo_risk)
-    _duck = 1.0 - 0.7 * echo_risk
-    _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
+    _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
+    _duck = 1.0
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
     # 연타 중이면: 판정 없이 친 횟수만 센다 (둥·딱 아무거나)
     var rk := _active_roll(t)
@@ -707,6 +702,9 @@ func press(lane: int) -> void:
             view_taken[rt] = taken
             if Chart.is_fever(notes[n_i]):
                 view_hold[lane] = [rt, n_i]
+                _rolls.append({"who": my_slot, "lane": lane, "mine": true, "db": ROLL_DB,
+                    "until": Chart.note_end_time(turns[rt], notes[n_i]),
+                    "next": maxf(t, Chart.note_time(turns[rt], notes[n_i])) + Chart.FEVER_HOLD_MIN})
         _show_judge(String(r[1]), float(r[2]))
         _send_result(["res", rt, n_i, r[1], lane])
 
@@ -781,7 +779,7 @@ func release(lane: int) -> void:
 
 func _stop_my_roll(lane: int) -> void:
     for r in _rolls:
-        if r.get("mine", false) and int(r.lane) == lane and float(r.until) < 0.0:
+        if r.get("mine", false) and int(r.lane) == lane:
             r.until = 0.0
 
 
@@ -952,13 +950,13 @@ func _update_rolls(mt: float, ht: float) -> void:
         if mine and float(r.until) == 0.0:
             continue
         var clock := ht if mine else mt
-        while clock >= float(r.next) and (mine or float(r.next) < float(r.until) - 0.02):
+        if clock >= float(r.until):
+            continue
+        if clock >= float(r.next) and float(r.next) < float(r.until) - 0.02:
             if float(r.db) > -90.0:
                 _snd("don" if int(r.lane) == 0 else "ka", float(r.db), 1.05)
             _strike(int(r.who), int(r.lane), true)
-            r.next = float(r.next) + _roll_step
-        if not mine and clock >= float(r.until):
-            continue
+            r.next = maxf(float(r.next) + _roll_step, clock + _roll_step * 0.5)
         keep.append(r)
     _rolls = keep
 
@@ -1107,10 +1105,6 @@ func _shot_pose(age: float) -> Array:
 
 ## 반주가 기준 시계: 반주가 몇 바퀴째인지 직접 세서 곡 시간을 낸다 (화면·판정 모두 이것)
 ##   사운드카드 시계와 컴퓨터 시계는 조금씩 다르게 가서(0.1% 안팎) 곡 후반엔 차이가 쌓인다.
-##   화면·판정 시계(_mix_clock)는 실제 흐른 시간만큼 매끄럽게 가고, 반주와의 차이는 속도를 최대 6%만 바꿔 천천히 따라간다
-##   → 노트는 정해진 시각에 정해진 자리를 지나가며 절대 순간이동하지 않는다 (연타로 소리가 몰려도, 웹에서 반주 위치가 들쭉날쭉해도)
-##   반주가 0.3초 넘게 어긋나면 노트가 아니라 반주를 시계 쪽으로 옮기고, 2초 넘게(앱 멈춤 등) 어긋날 때만 시계를 바로 맞춘다
-##   (예전: 0.25초 넘게 어긋나면 시계를 반주 위치로 바로 옮겨서 노트가 순간이동했음)
 func _sync_music(_delta: float) -> void:
     if _music == null or not _music.stream or t0 < 0.0:
         return
@@ -1144,17 +1138,8 @@ func _sync_music(_delta: float) -> void:
         _music.stop()
         _start_music(t, loop_len)
         return
-    # 시계는 실제 흐른 시간만큼 간다. 반주 위치와의 차이는 속도를 살짝(최대 ±CLOCK_SLEW) 바꿔 천천히 따라감
-    #   (반주 위치는 웹 등에서 덩어리로 갱신돼 들쭉날쭉 → 그대로 쓰면 노트가 순간이동. 연타로 소리가 몰려 반주가 잠깐 밀려도 마찬가지)
-    _mix_clock += real_dt
-    var err := at - _mix_clock
-    if absf(err) > CLOCK_SNAP:
-        _mix_clock = at                     # 앱이 멈췄다 돌아오는 등 아주 크게 어긋날 때만
-    elif absf(err) > MUSIC_RESEEK:
-        _music.seek(maxf(_mix_clock - (_loop_base + _loops) * loop_len, 0.0))   # 반주를 시계에 맞춤 (노트는 그대로)
-        _last_pos = _music.get_playback_position()
-    else:
-        _mix_clock += clampf(err * 2.0 * real_dt, -CLOCK_SLEW * real_dt, CLOCK_SLEW * real_dt)
+    # 오디오 재생 위치를 기준으로 작은 믹스 간격의 흔들림만 완화한다.
+    _mix_clock = clampf(_mix_clock + real_dt, at - 0.008, at + 0.008)
 
 
 func _start_music(t: float, loop_len: float) -> void:
@@ -1230,7 +1215,7 @@ func on_server_message(msg: Array) -> void:
             Sfx.play("win")
 
 
-## 노트 받음 → 진행자 인형 움직임(소리는 반주에 들어 있음)·봇 예약
+## 노트 받음 → 진행자 인형 움직임·봇 예약
 func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     var list := []
     for n in notes:
@@ -1242,7 +1227,7 @@ func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     view_final[i] = true
     if attack:
         var now := mix_time()
-        for n in list:
+        for n in view_notes[i]:
             var at := Chart.note_time(turns[i], n)
             if at > now - 0.05:
                 var until := Chart.note_end_time(turns[i], n) if Chart.has_span(n) else -1.0
@@ -1250,13 +1235,14 @@ func _set_notes(i: int, notes: Array, who: int, attack: bool) -> void:
     _schedule_responders(i, list)
 
 
-## 봇 인형 움직임 예약 (소리 없음 — 들리는 북은 진행자와 내 북뿐. 사람의 움직임은 "k" 로 옴)
-func _schedule_responders(i: int, notes: Array) -> void:
+## 봇 인형 움직임 예약 (소리 없음 — 들리는 북은 내 북뿐. 사람의 움직임은 "k" 로 옴)
+func _schedule_responders(i: int, base: Array) -> void:
     for f in fighters:
         if f.slot == my_slot or not is_responder(f.slot, i):
             continue
         if f.peer_id != 0 and is_online_match():
             continue
+        var notes := Chart.notes_for(turns[i], base, diff_of(f.slot))
         # 판정: 서버가 점수를 매길 때와 같은 씨앗 → 머리 위 판정과 점수가 일치
         var js := Chart.bot_judgements(Chart.units(notes), BOT_SKILL, i * 1000 + f.slot)
         var k := 0
@@ -1478,7 +1464,8 @@ func _finalize(i: int) -> void:
     for f in fighters:
         if not is_responder(f.slot, i):
             continue
-        var units := Chart.units(a.notes_by.get(f.slot, a.notes))
+        var played: Array = a.notes_by.get(f.slot, a.notes)
+        var units := Chart.units(played)
         var counts := {"perfect": 0, "good": 0, "bad": 0, "miss": 0}
         var pts := 0
         if _is_live_human(f) or (net_role == NetRole.OFFLINE and f.slot == my_slot):
@@ -1495,10 +1482,10 @@ func _finalize(i: int) -> void:
             var gm := Chart.GOGO_MULT if Chart.is_gogo(tr) else 1.0
             for j in Chart.bot_judgements(units, BOT_SKILL, i * 1000 + f.slot):
                 counts[j] += 1
-                pts += int(round(int(Chart.POINTS[j]) * gm))
-            for n_i in a.notes.size():
-                if Chart.is_roll(a.notes[n_i]):
-                    pts += int(round(Chart.bot_roll(tr, a.notes[n_i], BOT_SKILL, i * 1000 + f.slot * 31 + n_i) * Chart.ROLL_POINTS * gm))
+                pts += Chart.points(j, gm * float(a.factor.get(f.slot, 1.0)))
+            for n_i in played.size():
+                if Chart.is_roll(played[n_i]):
+                    pts += int(round(Chart.bot_roll(tr, played[n_i], BOT_SKILL, i * 1000 + f.slot * 31 + n_i) * Chart.ROLL_POINTS * gm))
             _add_score(f.slot, pts)
         res[f.slot] = [pts, counts.perfect, counts.good, counts.bad, counts.miss]
     _emit(["tres", i, res])

@@ -15,7 +15,7 @@ func run() -> void:
                 var notes: Array = chart.notes_for(tr, tr.notes, d)
                 total[d] += notes.size()
                 if d == 1:
-                    assert(notes == tr.notes)
+                    assert(notes.size() <= tr.notes.size())
                 if d == 2:
                     assert(notes.size() == tr.notes.size() + tr.accents.size())
                 if d == chart.VARIATION:
@@ -37,7 +37,7 @@ func run() -> void:
                     var result: Array = chart.judge_response(tr, notes, taken, n[1], chart.note_time(tr, n))
                     assert(result[0] == i and result[1] == "perfect")
                     taken[i] = result[1]
-    assert(total[1] < total[3] and total[3] < total[2])
+    assert(total[0] < total[1] and total[1] < 3500 and total[1] < total[3] and total[3] < total[2])
     var popup = load("res://scripts/ui/options_popup.gd").new()
     root.add_child(popup)
     popup._show_tab(popup._tab_names().find("소리 · 화면"))

@@ -25,8 +25,6 @@ const TIME_LIMIT := 180.0
 const MAX_HP := 100.0
 const RESPAWN_SEC := 3.0
 const INVULN_SEC := 1.5
-const REGEN_DELAY := 4.0
-const REGEN_RATE := 22.0               ## 초당 체력 회복 (안 맞은 지 4초 뒤부터)
 const MOVE_SPEED := 6.6
 const JUMP_VELOCITY := 9.5
 const HIT_R := 0.5                     ## 물방울이 몸(세로 막대)에 이만큼 가까이 지나가면 맞음
@@ -91,13 +89,12 @@ var slow_until := {}                   ## slot -> 거품 끝
 var picked := {}                       ## slot -> 카운트다운에 무기를 고름 (움직여도 됨)
 var _bot_inv := {}                     ## (권한 쪽 봇) slot -> [{k, mag, res}], 고른 칸은 weapon[slot]
 var _bot_reload := {}                  ## (권한 쪽 봇) slot -> 재장전 끝
-var _spot_t: Array = []                ## (권한 쪽) 아이템 자리마다 -1 = 아이템 있음, 0 = 비어 있음
+var _spot_t: Array = []                ## (권한 쪽) 아이템 자리마다 -1 = 아이템 있음, 그 외 = 다시 생성 가능한 시각
 var _regen: Array = []                 ## (권한 쪽) 새 아이템이 나올 시각들 (자리는 그때 무작위로)
 var _item_seq := 0
 var _items_root: Node3D
 
 var _hp := {}                          ## (권한 쪽) slot -> 체력
-var _last_hit := {}                    ## (권한 쪽) slot -> 마지막으로 맞은 시각
 var _shots := {}                       ## (서버) 쏜 것 id -> {owner, wk, t, origin, left}
 var _fire_next := {}                   ## (권한 쪽 봇·서버 검사) slot -> 다음에 쏠 수 있는 시각
 var _projs: Array = []
@@ -109,7 +106,6 @@ var _loaded := {}
 var _wait_time := 0.0
 var _snap_timer := 0.0
 var _send_timer := 0.0
-var _hp_send := {}
 var _fire_was := false
 var _face_t := 0.0
 var _nav_iter0 := -1
@@ -818,7 +814,6 @@ func _damage(v: Fighter, att: Fighter, dmg: int, wk: String, push: Vector3) -> v
 			_emit(["armoff", v.slot])
 	var h := float(_hp.get(v.slot, MAX_HP)) - left
 	_hp[v.slot] = maxf(h, 0.0)
-	_last_hit[v.slot] = now
 	var dir := push.normalized() if push.length() > 0.01 else Vector3.ZERO
 	_emit_to(v, ["hp", _hp[v.slot], att.slot if att else -1, dir])
 	_emit(["hit", v.slot, dmg, dir, att.slot if att else -1, h <= 0.0, wk], false)
@@ -879,22 +874,11 @@ func _pick_spawn(f: Fighter) -> Vector3:
 	return best + Vector3(0, 0.3, 0)
 
 
-func _authority_tick(delta: float, now: float) -> void:
+func _authority_tick(_delta: float, now: float) -> void:
 	# 다시 나오기
 	for slot in ko_until.keys():
 		if now >= float(ko_until[slot]):
 			_respawn(fighters[int(slot)])
-	# 체력 회복 (4초 안 맞으면)
-	for f in fighters:
-		if f.dead or is_ko(f):
-			continue
-		var h := float(_hp.get(f.slot, MAX_HP))
-		if h < MAX_HP and now - float(_last_hit.get(f.slot, -99.0)) >= REGEN_DELAY:
-			_hp[f.slot] = minf(h + REGEN_RATE * delta, MAX_HP)
-			var last := float(_hp_send.get(f.slot, -1.0))
-			if now - last > 0.25 or _hp[f.slot] >= MAX_HP:
-				_hp_send[f.slot] = now
-				_emit_to(f, ["hp", _hp[f.slot], -2, Vector3.ZERO])
 	# 오래된 쏜 기록 지우기
 	if is_server():
 		for id in _shots.keys():
@@ -1070,25 +1054,21 @@ func _item_spawn(spot: int, notify: bool) -> void:
 		broadcast(["it_add", id, k, p])
 
 
-## 빈 아이템 자리 하나 (무작위, 10m 안에 사람이 없는 곳 우선)
-func _free_spot() -> int:
-	var free: Array = []
+## 빈 아이템 자리 하나 (무작위, 10m 안에 사람이 없는 곳)
+func _free_spot(now: float) -> int:
+	var free := []
 	for i in _spot_t.size():
-		if float(_spot_t[i]) >= 0.0:
-			free.append(i)
-	if free.is_empty():
-		return -1
-	for tries in 12:
-		var i: int = free[_rng.randi_range(0, free.size() - 1)]
+		if float(_spot_t[i]) < 0.0 or float(_spot_t[i]) > now:
+			continue
 		var p: Vector3 = arena.position + (arena.item_spots[i] as Vector3)
-		var ok := true
+		var clear := true
 		for f in fighters:
 			if not f.dead and f.global_position.distance_to(p) < 10.0:
-				ok = false
+				clear = false
 				break
-		if ok:
-			return i
-	return free[_rng.randi_range(0, free.size() - 1)]
+		if clear:
+			free.append(i)
+	return -1 if free.is_empty() else int(free[_rng.randi_range(0, free.size() - 1)])
 
 
 func _items_list() -> Array:
@@ -1102,7 +1082,7 @@ func _items_list() -> Array:
 func _items_tick(now: float) -> void:
 	for k in range(_regen.size() - 1, -1, -1):
 		if now >= float(_regen[k]):
-			var spot := _free_spot()
+			var spot := _free_spot(now)
 			if spot >= 0:
 				_item_spawn(spot, true)
 				_regen.remove_at(k)
@@ -1125,6 +1105,8 @@ func _items_tick(now: float) -> void:
 
 ## 권한 쪽: f 가 아이템을 주움. 쓸모없으면(체력 가득에 물병 등) 안 주움
 func _take_item(f: Fighter, id: int) -> bool:
+	if not items.has(id):
+		return false
 	var it: Dictionary = items[id]
 	var k := String(it.k)
 	var now := net_now()
@@ -1132,7 +1114,7 @@ func _take_item(f: Fighter, id: int) -> bool:
 	match k:
 		"hp":
 			var h := float(_hp.get(f.slot, MAX_HP))
-			if h >= MAX_HP - 1.0:
+			if h >= MAX_HP:
 				return false
 			_hp[f.slot] = minf(h + HP_ITEM, MAX_HP)
 			_emit_to(f, ["hp", _hp[f.slot], -2, Vector3.ZERO])
@@ -1179,9 +1161,12 @@ func _take_item(f: Fighter, id: int) -> bool:
 					bi.append(_full_gun(gk))
 					_bot_inv[f.slot] = bi
 			weapon[f.slot] = gk
-	items.erase(id)
-	_spot_t[int(it.spot)] = 0.0
-	_regen.append(now + _rng.randf_range(ITEM_RESPAWN_MIN, ITEM_RESPAWN_MAX))
+	# 오프라인에서는 it_take가 표시 노드와 항목을 함께 제거한다.
+	if is_server():
+		items.erase(id)
+	var due := now + _rng.randf_range(ITEM_RESPAWN_MIN, ITEM_RESPAWN_MAX)
+	_spot_t[int(it.spot)] = due
+	_regen.append(due)
 	_emit(["it_take", id, f.slot, k, extra])
 	return true
 
@@ -1253,6 +1238,7 @@ func _item_show(id: int) -> void:
 
 func _item_remove_node(id: int) -> void:
 	if items.has(id) and items[id].node and is_instance_valid(items[id].node):
+		(items[id].node as Node3D).hide()
 		(items[id].node as Node).queue_free()
 
 
@@ -1448,7 +1434,7 @@ func _physics_process(delta: float) -> void:
 			_step_projs(delta)
 			_update_speeds()
 			_gadgets_tick(delta)
-			if is_playing() or (state == State.COUNTDOWN and play_start_t > 0.0):
+			if is_playing():
 				_items_tick(net_now())
 			return
 		NetRole.CLIENT:
@@ -1471,7 +1457,7 @@ func _physics_process(delta: float) -> void:
 	_lock_ko()
 	_update_speeds()
 	_gadgets_tick(delta)
-	if not is_client() and (is_playing() or (state == State.COUNTDOWN and (not is_online_match() or play_start_t > 0.0))):
+	if not is_client() and is_playing():
 		_items_tick(net_now())
 
 
