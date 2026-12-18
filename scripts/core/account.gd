@@ -1,7 +1,8 @@
 extends Node
 ## 계정 (자동 로드 "Account") — 온라인 대전은 구글·Apple 로그인이 필요하다. 혼자 연습은 로그인 없이.
 ##   Account.is_logged_in()            로그인했나 (이 기기에 토큰이 있나)
-##   Account.start_login("google")     브라우저로 로그인 화면을 열고, 끝날 때까지 기다린다 → changed / login_failed
+##   Account.start_login("google")     로그인 → changed / login_failed. Android 는 앱 안 계정 선택 창(안 되면 브라우저),
+##                                     PC·웹은 브라우저로 로그인 화면을 열고 끝날 때까지 기다린다
 ##   Account.refresh()                 계정·토큰 다시 읽기 → changed
 ##   Account.logout() / delete_account()
 ## 이 기기에는 로그인 토큰만 저장한다 (user://account.cfg). 이메일·이름은 받지 않는다.
@@ -21,6 +22,7 @@ var info: Dictionary = {}           ## {id, provider, provider_name, ad_free, pl
 var providers: Array = []           ## [{id, name}] 켜진 로그인
 var _login_id := ""
 var _poll_started := 0.0
+var _native_busy := false          ## Android 앱 안 로그인 창이 떠 있는 중
 
 
 ## 앱 사용 기록 (scripts/core/activity.gd). 자동 로드로 두지 않고 여기 붙인다:
@@ -123,6 +125,15 @@ func refresh(timeout := 10.0) -> void:
 
 # ---------------------------------------------------------------- 로그인
 func start_login(provider: String) -> void:
+    if _native_busy:
+        return
+    # Android: 브라우저 없이 앱 안 계정 선택 창 (Credential Manager). 안 되면 아래 브라우저 로그인으로
+    if provider == "google" and _native_signin() != null:
+        _native_busy = true
+        var res: String = await _native_login(provider)
+        _native_busy = false
+        if res != "fallback":
+            return
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
     if r.code != 200:
         login_failed.emit(String(r.data.get("error", "로그인 서버에 연결할 수 없어요")))
@@ -132,6 +143,50 @@ func start_login(provider: String) -> void:
     OS.shell_open(String(r.data.url))
     login_waiting.emit(provider)
     _poll(_login_id)
+
+
+## Android 앱 안 로그인 플러그인 (addons/SpwSignIn, 소스 tools/android_signin). 없으면 null
+func _native_signin() -> Object:
+    if OS.get_name() != "Android" or not Engine.has_singleton("SpwSignIn"):
+        return null
+    return Engine.get_singleton("SpwSignIn")
+
+
+## 앱 안 로그인 → "done" / "cancel" / "failed"(서버 확인 실패) / "fallback"(브라우저 로그인으로 넘어감)
+func _native_login(provider: String) -> String:
+    var st := await _request(HTTPClient.METHOD_POST, "/api/auth/native/start", {"provider": provider})
+    if st.code != 200 or String(st.data.get("client_id", "")) == "":
+        return "fallback"           # 서버가 아직 모름 (이전 서버) → 브라우저
+    var plugin := _native_signin()
+    var out := {"done": false, "id_token": "", "code": "", "msg": ""}
+    var on_done := func(id_token: String):
+        out.id_token = id_token
+        out.done = true
+    var on_fail := func(code: String, msg: String):
+        out.code = code
+        out.msg = msg
+        out.done = true
+    plugin.connect("sign_in_done", on_done)
+    plugin.connect("sign_in_failed", on_fail)
+    plugin.call("signIn", String(st.data.client_id), String(st.data.nonce))
+    var waited := 0.0
+    while not out.done and waited < 180.0:
+        await get_tree().create_timer(0.1).timeout
+        waited += 0.1
+    plugin.disconnect("sign_in_done", on_done)
+    plugin.disconnect("sign_in_failed", on_fail)
+    if out.id_token == "":
+        if out.code == "cancel":
+            return "cancel"         # 사용자가 창을 닫음 → 아무것도 안 함
+        push_warning("[account] 앱 안 로그인 실패 → 브라우저로: %s %s" % [out.code, out.msg])
+        return "fallback"
+    var r := await _request(HTTPClient.METHOD_POST, "/api/auth/native/finish", {"id": String(st.data.id), "id_token": out.id_token})
+    if r.code != 200 or String(r.data.get("token", "")) == "":
+        login_failed.emit(String(r.data.get("error", "로그인하지 못했어요")))
+        return "failed"
+    info = r.data.get("account", {}) if r.data.get("account") is Dictionary else {}
+    _set_token(String(r.data.token))
+    return "done"
 
 
 func cancel_login() -> void:

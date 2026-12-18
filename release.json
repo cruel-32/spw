@@ -1,9 +1,9 @@
 {
-  "version": "0.50.7",
+  "version": "0.50.8",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "업데이트 버튼 이름을 모든 기기에서 '업데이트'로 통일"
+    "안드로이드 앱: 구글 로그인을 브라우저 없이 앱 안에서 해요"
   ]
 }

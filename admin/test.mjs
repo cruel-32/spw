@@ -147,7 +147,8 @@ test("소셜 로그인 → 계정·토큰·광고 보상·계정 삭제", async 
     const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const ssvKeys = { "42": publicKey.export({ type: "spki", format: "pem" }) };
     const providers = {
-        google: { authorizeUrl: (s) => "https://fake-google/auth?state=" + s.id, exchange: async (q) => "sub-" + q.code },
+        google: { authorizeUrl: (s) => "https://fake-google/auth?state=" + s.id, exchange: async (q) => "sub-" + q.code, clientId: "web-client",
+            verifyIdToken: async (t) => { const [k, sub, nonce] = t.split("|"); if (k !== "idtok") throw new Error("bad"); return { sub: "sub-" + sub, nonce }; } },
         apple: { authorizeUrl: (s) => "https://fake-apple/auth?state=" + s.id, exchange: async (q) => "a-" + q.code },
     };
     const db = openDb(":memory:");
@@ -179,6 +180,19 @@ test("소셜 로그인 → 계정·토큰·광고 보상·계정 삭제", async 
         const a = await login("google", "111");
         const again = await login("google", "111");
         assert.equal(again.account.id, a.account.id);                 // 같은 사람 = 같은 계정
+        // Android 앱 안 로그인: 같은 Google 사람이면 브라우저 로그인과 같은 계정
+        assert.equal((await req("POST", "/api/auth/native/start", { provider: "apple" })).status, 400);
+        const ns = await req("POST", "/api/auth/native/start", { provider: "google" });
+        assert.equal(ns.data.client_id, "web-client");
+        const nf = await req("POST", "/api/auth/native/finish", { id: ns.data.id, id_token: `idtok|111|${ns.data.nonce}` });
+        assert.equal(nf.status, 200);
+        assert.equal(nf.data.account.id, a.account.id);
+        assert.equal((await req("GET", "/api/account", undefined, { Authorization: "Bearer " + nf.data.token })).status, 200);
+        assert.equal((await req("POST", "/api/auth/native/finish", { id: ns.data.id, id_token: `idtok|111|${ns.data.nonce}` })).status, 400);  // 한 번만
+        const ns2 = await req("POST", "/api/auth/native/start", { provider: "google" });
+        assert.equal((await req("POST", "/api/auth/native/finish", { id: ns2.data.id, id_token: "idtok|111|other-nonce" })).status, 401);    // nonce 다름
+        const ns3 = await req("POST", "/api/auth/native/start", { provider: "google" });
+        assert.equal((await req("POST", "/api/auth/native/finish", { id: ns3.data.id, id_token: "forged" })).status, 401);
         const k = await login("apple", "111");
         assert.notEqual(k.account.id, a.account.id);
         // 저장된 것은 해시뿐 (원래 번호가 DB 에 없음)

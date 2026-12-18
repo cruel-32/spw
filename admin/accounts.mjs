@@ -9,6 +9,8 @@
 //   GET    /api/auth/go?id=               제공자 로그인 화면으로 이동
 //   GET|POST /api/auth/callback/<p>       제공자가 돌아오는 곳 → "게임으로 돌아가세요" 화면
 //   GET    /api/auth/poll?id=             게임이 기다리며 확인 → {status, token}
+//   POST   /api/auth/native/start {provider}         Android 앱 안 로그인 시작 → {id, nonce, client_id}
+//   POST   /api/auth/native/finish {id, id_token}    기기가 받은 Google ID 토큰 확인 → {status, token, account}
 //   POST   /api/auth/logout               (Bearer) 이 기기 로그아웃
 //   GET    /api/account                   (Bearer) 내 계정·토큰
 //   DELETE /api/account                   (Bearer) 계정 삭제 (스토어 요구사항)
@@ -125,6 +127,12 @@ export function makeAccounts({ db, env = {}, getSetting, setSetting, audit, prov
                     if (!d.id_token) throw new Error("google token: " + (d.error || r.status));
                     const { payload } = await jwtVerify(d.id_token, jwks, { issuer: ["https://accounts.google.com", "accounts.google.com"], audience: env.GOOGLE_CLIENT_ID });
                     return String(payload.sub);
+                },
+                // Android 앱 안 로그인: Credential Manager 가 준 ID 토큰 (aud = 웹 클라이언트 ID) → {sub, nonce}
+                clientId: env.GOOGLE_CLIENT_ID,
+                async verifyIdToken(idToken) {
+                    const { payload } = await jwtVerify(idToken, jwks, { issuer: ["https://accounts.google.com", "accounts.google.com"], audience: env.GOOGLE_CLIENT_ID });
+                    return { sub: String(payload.sub), nonce: String(payload.nonce || "") };
                 },
             };
         })(),
@@ -359,6 +367,33 @@ h1{font-size:24px;margin:0 0 10px;color:${ok ? "#2a9d8f" : "#e63946"}}p{margin:0
                 console.error("[auth]", e.message);
                 s.status = "error"; s.error = "로그인을 확인하지 못했어요";
                 return sendHtml(res, 200, page("로그인 실패", "잠시 뒤 게임에서 다시 시도해 주세요.", false)), true;
+            }
+        }
+        // ---- Android 앱 안 로그인 (브라우저 없이). 1) 일회용 nonce 받기 2) 기기에서 받은 Google ID 토큰 보내기
+        if (p === "/api/auth/native/start" && m === "POST") {
+            const b = await readJson(req);
+            const prov = String(b.provider || "");
+            if (!providers[prov]?.verifyIdToken) return json(res, 400, { error: "지원하지 않는 로그인이에요" }, true), true;
+            purge();
+            const id = crypto.randomBytes(18).toString("base64url");
+            const nonce = crypto.randomBytes(24).toString("base64url");
+            logins.set(id, { id, provider: prov, nonce, native: true, status: "native", expires: Date.now() + LOGIN_TTL_MS });
+            return json(res, 200, { id, nonce, client_id: providers[prov].clientId || "" }, true), true;
+        }
+        if (p === "/api/auth/native/finish" && m === "POST") {
+            const b = await readJson(req);
+            const s = logins.get(String(b.id || ""));
+            if (!s || !s.native || s.expires < Date.now()) return json(res, 400, { error: "로그인 시간이 지났어요. 다시 시도해 주세요" }, true), true;
+            logins.delete(s.id);               // 한 번만
+            try {
+                const v = await providers[s.provider].verifyIdToken(String(b.id_token || ""));
+                if (!v.sub || v.nonce !== s.nonce) throw new Error("nonce 불일치");
+                const acc = upsertAccount(s.provider, v.sub);
+                const token = issueToken(acc.id);
+                return json(res, 200, { status: "done", token, account: publicAccount(accountByToken(token)) }, true), true;
+            } catch (e) {
+                console.error("[auth native]", e.message);
+                return json(res, 401, { error: "로그인을 확인하지 못했어요" }, true), true;
             }
         }
         if (p === "/api/auth/poll" && m === "GET") {
