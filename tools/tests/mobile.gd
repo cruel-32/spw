@@ -24,16 +24,17 @@ func run():
         field.release_focus()
         assert(root.global_canvas_transform.origin.y == 0)
         holder.free()
-    for mode in ["ok","cancel","unauthorized","browser","switch","private","offline"]:
+    for mode in ["ok","cancel","unauthorized","browser","switch","private","offline","missing"]:
         var auth = load("res://tools/tests/mock_login.gd").new()
         root.add_child(auth)
         auth.mode = mode
+        assert(not auth.has_method("javaOnly") and auth._plugin_method(auth, "javaOnly"))
         if mode == "browser":
             await auth.start_login("google", true)
         else:
             await auth.start_login("google")
         if mode in ["cancel", "unauthorized", "private", "offline"]:
-            var expected = {"cancel":"Google cancel button/10", "unauthorized":"finish HTTP 401", "private":"Google error", "offline":"start HTTP 0"}
+            var expected = {"missing":"plugin signIn", "cancel":"Google cancel button/10", "unauthorized":"finish HTTP 401", "private":"Google error", "offline":"start HTTP 0"}
             assert(auth.login_diagnostic.contains(expected[mode]))
             assert(auth.login_diagnostic.contains(auth.signingSha1()))
             assert(not auth.login_diagnostic.contains("@") and not auth.login_diagnostic.contains("secret-token"))

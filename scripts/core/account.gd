@@ -213,10 +213,17 @@ func _native_signin() -> Object:
 var login_diagnostic := ""
 
 
+# Android JNISingleton registers @UsedByGodot methods separately from Object methods.
+func _plugin_method(plugin: Object, method: String) -> bool:
+    if plugin.has_method("has_java_method"):
+        return bool(plugin.call("has_java_method", method))
+    return plugin.has_method(method)
+
+
 func _native_failure(stage: String, message: String) -> String:
     login_diagnostic = "%s UTC | SPW %s | %s" % [Time.get_datetime_string_from_system(true), Boot.version(), stage]
     var plugin := _native_signin()
-    if plugin != null and plugin.has_method("signingSha1"):
+    if plugin != null and _plugin_method(plugin, "signingSha1"):
         var sha: String = plugin.call("signingSha1")
         if sha.length() == 59 and sha.replace(":", "").length() == 40 and sha.replace(":", "").is_valid_hex_number():
             login_diagnostic += "\nSHA-1 " + sha
@@ -226,8 +233,12 @@ func _native_failure(stage: String, message: String) -> String:
 
 func _native_login(provider: String) -> String:
     var plugin := _native_signin()
-    if plugin == null or not plugin.has_method("signIn") or not plugin.has_signal("sign_in_done") or not plugin.has_signal("sign_in_failed"):
-        return _native_failure("plugin", "앱 로그인 기능을 불러오지 못했어요.")
+    if plugin == null:
+        return _native_failure("plugin missing", "앱 로그인 기능을 불러오지 못했어요.")
+    if not _plugin_method(plugin, "signIn"):
+        return _native_failure("plugin signIn", "Google 로그인 기능을 찾지 못했어요.")
+    if not plugin.has_signal("sign_in_done") or not plugin.has_signal("sign_in_failed"):
+        return _native_failure("plugin signals", "로그인 결과를 받을 수 없어요.")
     var st := await _request(HTTPClient.METHOD_POST, "/api/auth/native/start", {"provider": provider})
     if _use_browser:
         return "fallback"

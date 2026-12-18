@@ -439,6 +439,11 @@ func _build_login_box() -> void:
 func _show_login_diagnostic() -> void:
     var dialog := AcceptDialog.new()
     dialog.title = "최근 Google 로그인 오류"
+    var panel := StyleBoxFlat.new()
+    panel.bg_color = Color("#24344c")
+    panel.set_content_margin_all(16)
+    dialog.add_theme_stylebox_override("panel", panel)
+    dialog.get_label().add_theme_color_override("font_color", Color.WHITE)
     var report := Account.login_diagnostic
     dialog.dialog_text = report.replace("\nSHA-1 ", "\nSHA-1\n").replace(":", ":\u200b")
     dialog.dialog_autowrap = true

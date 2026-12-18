@@ -13,6 +13,8 @@ func _ready():
     pass
 func _native_signin() -> Object:
     return self
+func has_java_method(method: String) -> bool:
+    return method in ["signingSha1", "javaOnly"] or (method == "signIn" and mode != "missing")
 func signingSha1() -> String:
     return "AB:".repeat(19) + "CD"
 func signIn(_id, _nonce):
