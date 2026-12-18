@@ -6,3 +6,4 @@ admin/node_modules/
 admin/data/
 .secrets/
 __pycache__/
+.gradle/
