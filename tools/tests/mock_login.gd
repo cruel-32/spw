@@ -3,6 +3,12 @@ signal sign_in_done(id_token: String)
 signal sign_in_failed(code: String, msg: String)
 var mode := ""
 var browser_attempts := 0
+var opened := false
+func _open_login_url(_url: String) -> Error:
+    opened = true
+    return OK
+func _save_pending(_id: String) -> void:
+    pass
 func _ready():
     pass
 func _native_signin() -> Object:
@@ -22,6 +28,10 @@ func _request(_method: int, path: String, _body: Variant = null, _timeout := 10.
         return {"code":200,"data":{"token":"verified","account":{"id":1}}}
     if path == "/api/auth/start":
         browser_attempts += 1
+        if mode == "default":
+            return {"code":200,"data":{"id":"test","url":"https://example.invalid"}}
+    if path == "/api/auth/poll?id=test":
+        return {"code":200,"data":{"status":"done","token":"verified","account":{"id":1}}}
     return {"code":401,"data":{}}
 func _set_token(t: String):
     token=t

@@ -414,17 +414,13 @@ func _build_login_box() -> void:
     var loading := Account.providers.is_empty()
     _login_box.add_child(_login_button("google", "Google로 계속하기", Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading))
     _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
-    if OS.get_name() == "Android" and have.has("google"):
-        var browser := UI.pill_button("브라우저에서 Google 로그인", UI.BLUE)
-        browser.pressed.connect(func():
-            _set_status("", UI.MUTED)
-            Account.start_login("google", true))
-        _login_box.add_child(browser)
-    else:
-        var note := UI.label("로그인 서버에 연결하는 중…" if loading else "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요", 15, UI.MUTED)
-        note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-        note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-        _login_box.add_child(note)
+    var hint := "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요"
+    if OS.get_name() == "Android":
+        hint = "브라우저에서 Google 로그인 후 게임으로 돌아와 주세요."
+    var note := UI.label("로그인 서버에 연결하는 중…" if loading else hint, 15, UI.MUTED)
+    note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    _login_box.add_child(note)
 
 
 func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool) -> Button:

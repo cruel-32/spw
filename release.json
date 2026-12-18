@@ -1,10 +1,10 @@
 {
-  "version": "0.50.9",
+  "version": "0.50.10",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "Google 로그인 복구 경로와 모바일 키보드 가림 수정",
-    "골프와 뒷북의 달인 화면 겹침 수정 및 캐릭터 가독성 개선"
+    "Android Google 로그인은 브라우저에서 인증 후 게임으로 돌아오면 완료돼요.",
+    "인증 중 앱이 종료되어도 10분 안에 다시 열면 로그인 결과를 확인해요."
   ]
 }

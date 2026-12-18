@@ -1,11 +1,11 @@
 extends Node
 ## 계정 (자동 로드 "Account") — 온라인 대전은 구글·Apple 로그인이 필요하다. 혼자 연습은 로그인 없이.
 ##   Account.is_logged_in()            로그인했나 (이 기기에 토큰이 있나)
-##   Account.start_login("google")     로그인 → changed / login_failed. Android 는 앱 안 계정 선택 창(안 되면 브라우저),
+##   Account.start_login("google")     로그인 → changed / login_failed. Android 기본 경로는 시스템 브라우저,
 ##                                     PC·웹은 브라우저로 로그인 화면을 열고 끝날 때까지 기다린다
 ##   Account.refresh()                 계정·토큰 다시 읽기 → changed
 ##   Account.logout() / delete_account()
-## 이 기기에는 로그인 토큰만 저장한다 (user://account.cfg). 이메일·이름은 받지 않는다.
+## Android는 브라우저 인증 중에만 일회용 요청 ID도 저장한다. 이메일·이름은 받지 않는다.
 ## 정책(토큰, 광고 보상, 베타 여부)은 관리 서버가 정하고 info.plays 로 알려 준다.
 
 signal changed                      ## 로그인·로그아웃·토큰 정보가 바뀜
@@ -49,6 +49,36 @@ func _ready() -> void:
     load_providers()
     if token != "":
         refresh()
+    elif OS.get_name() == "Android":
+        _resume_pending(cfg)
+
+
+func _save_pending(id: String) -> void:
+    if OS.get_name() != "Android":
+        return
+    var cfg := ConfigFile.new()
+    cfg.load(FILE)
+    if id.is_empty():
+        if cfg.has_section("pending"):
+            cfg.erase_section("pending")
+    else:
+        cfg.set_value("pending", "id", id)
+        cfg.set_value("pending", "started", Time.get_unix_time_from_system())
+    cfg.save(FILE)
+
+
+func _resume_pending(cfg: ConfigFile) -> void:
+    var id := String(cfg.get_value("pending", "id", ""))
+    if id.is_empty():
+        return
+    var age := Time.get_unix_time_from_system() - float(cfg.get_value("pending", "started", 0))
+    if age < 0 or age >= POLL_MAX_SEC:
+        _save_pending("")
+        return
+    _login_id = id
+    _poll_started = Time.get_ticks_msec() / 1000.0 - age
+    _kick = true
+    _poll(id)
 
 
 func _is_server() -> bool:
@@ -135,10 +165,14 @@ func switch_to_browser() -> void:
         _use_browser = true
 
 
-func start_login(provider: String, browser_only := false) -> void:
+func _open_login_url(url: String) -> Error:
+    return OS.shell_open(url)
+
+
+func start_login(provider: String, browser_only := true) -> void:
     if _opening_browser or is_waiting() or is_logged_in() or _native_busy:
         return
-    # Android: 브라우저 없이 앱 안 계정 선택 창 (Credential Manager). 안 되면 아래 브라우저 로그인으로
+    # Credential Manager는 일부 서명/기기에서 계정 선택 직후 취소로 반환된다. 명시적으로 선택한 경우만 사용한다.
     if not browser_only and provider == "google" and _native_signin() != null:
         _use_browser = false
         _native_busy = true
@@ -158,7 +192,10 @@ func start_login(provider: String, browser_only := false) -> void:
         return
     _login_id = String(r.data.id)
     _poll_started = Time.get_ticks_msec() / 1000.0
-    if OS.shell_open(String(r.data.url)) != OK:
+    # 브라우저를 여는 순간 앱이 백그라운드로 전환되므로 먼저 기록한다.
+    _save_pending(_login_id)
+    if _open_login_url(String(r.data.url)) != OK:
+        _save_pending("")
         _login_id = ""
         login_failed.emit("브라우저를 열 수 없어요. 기본 브라우저를 확인해 주세요.")
         return
@@ -215,6 +252,7 @@ func _native_login(provider: String) -> String:
 
 
 func cancel_login() -> void:
+    _save_pending("")
     _login_id = ""
     changed.emit()
 
@@ -242,6 +280,7 @@ func _poll(id: String) -> void:
             return
         if Time.get_ticks_msec() / 1000.0 - _poll_started > POLL_MAX_SEC:
             _login_id = ""
+            _save_pending("")
             login_failed.emit("로그인 시간이 지났어요. 다시 시도해 주세요")
             return
         var r := await _request(HTTPClient.METHOD_GET, "/api/auth/poll?id=" + id.uri_encode())
@@ -250,15 +289,21 @@ func _poll(id: String) -> void:
         match String(r.data.get("status", "")):
             "done":
                 _login_id = ""
+                if String(r.data.get("token", "")).is_empty():
+                    _save_pending("")
+                    login_failed.emit("로그인 정보를 받지 못했어요. 다시 시도해 주세요.")
+                    return
                 info = r.data.get("account", {}) if r.data.get("account") is Dictionary else {}
                 _set_token(String(r.data.get("token", "")))
                 return
             "error":
                 _login_id = ""
+                _save_pending("")
                 login_failed.emit(String(r.data.get("error", "로그인하지 못했어요")))
                 return
             "expired":
                 _login_id = ""
+                _save_pending("")
                 login_failed.emit("로그인 시간이 지났어요. 다시 시도해 주세요")
                 return
 
@@ -284,6 +329,8 @@ func _set_token(t: String) -> void:
         info = {}
     var cfg := ConfigFile.new()
     cfg.load(FILE)
+    if cfg.has_section("pending"):
+        cfg.erase_section("pending")
     cfg.set_value("account", "token", t)
     cfg.save(FILE)
     changed.emit()

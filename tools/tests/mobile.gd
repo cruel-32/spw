@@ -31,5 +31,26 @@ func run():
         assert(auth.is_logged_in()==(mode=="ok"))
         assert(auth.browser_attempts==int(mode in ["unauthorized","browser","switch"]))
         auth.free()
+    for scenario in ["default", "restart", "expired", "cancel_browser"]:
+        var auth = load("res://tools/tests/mock_login.gd").new()
+        root.add_child(auth)
+        auth.mode = "default"
+        if scenario in ["default", "cancel_browser"]:
+            await auth.start_login("google")
+            assert(auth.opened and auth.is_waiting())
+            if scenario == "cancel_browser":
+                auth.cancel_login()
+            auth.poll_now()
+            await create_timer(0.25).timeout
+        else:
+            var cfg := ConfigFile.new()
+            cfg.set_value("pending","id","test")
+            cfg.set_value("pending","started",Time.get_unix_time_from_system() - (601 if scenario=="expired" else 15))
+            auth._resume_pending(cfg)
+            await create_timer(0.1).timeout
+        assert(not auth.is_waiting())
+        assert(auth.is_logged_in() == (scenario in ["default", "restart"]))
+        print("browser ",scenario," ok")
+        auth.free()
     print("PASS")
     quit()
