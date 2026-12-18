@@ -6,7 +6,7 @@
 uniform vec4 shadow_tint : source_color = vec4(0.45, 0.52, 0.85, 1.0);
 uniform float shadow_strength : hint_range(0.0, 1.0) = 0.35;
 uniform float shade_threshold : hint_range(-1.0, 1.0) = 0.0;
-uniform float shade_softness : hint_range(0.0, 0.5) = 0.06;
+uniform float shade_softness : hint_range(0.0, 0.5) = 0.12;
 uniform float rim_strength : hint_range(0.0, 2.0) = 0.35;
 uniform float rim_power : hint_range(0.5, 8.0) = 3.5;
 
@@ -17,10 +17,12 @@ void light() {
     lit = min(lit, shadow);
 
     vec3 sun = LIGHT_COLOR / PI;
-    vec3 band = mix(shadow_tint.rgb * shadow_strength, vec3(1.0), lit);
+    // 밝은 면의 곡률을 살리고 림은 남은 밝기 안에서만 더한다.
+    float key = 0.68 + 0.32 * max(ndl, 0.0);
+    vec3 band = mix(shadow_tint.rgb * shadow_strength, vec3(key), lit);
     DIFFUSE_LIGHT += sun * band;
 
     float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), rim_power);
     rim *= smoothstep(-0.2, 0.4, ndl);
-    DIFFUSE_LIGHT += sun * rim * rim_strength * lit;
+    DIFFUSE_LIGHT += sun * (1.0 - key) * min(rim * rim_strength, 1.0) * lit;
 }

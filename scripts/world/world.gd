@@ -156,8 +156,10 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.34
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# Compatibility는 sRGB 공간에서 합산하므로 밝은 면의 여유를 남긴다.
+	var compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
+	env.ambient_light_energy = 0.18 if compatibility else 0.34
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR if compatibility else Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.0
 
 	# 대기 원근: 멀리 있는 산이 푸르게 바래 보이게
@@ -165,7 +167,7 @@ func _build_environment() -> void:
 	env.fog_light_color = Color(0.70, 0.80, 0.93)
 	env.fog_density = 0.0028
 	env.fog_aerial_perspective = 0.55
-	env.fog_sky_affect = 0.25
+	env.fog_sky_affect = 0.12
 	env.fog_height = 2.0
 	env.fog_height_density = 0.02
 
@@ -175,8 +177,8 @@ func _build_environment() -> void:
 	env.glow_hdr_threshold = 1.3
 
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.14
-	env.adjustment_contrast = 1.09
+	env.adjustment_saturation = 1.05
+	env.adjustment_contrast = 1.02
 
 	# Forward+ 전용 효과 (Compatibility 렌더러에선 지원 안 됨)
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
@@ -196,7 +198,7 @@ func _build_environment() -> void:
 	sun.name = "Sun"
 	sun.rotation_degrees = Vector3(-38.0, -40.0, 0.0)
 	sun.light_color = Color(1.0, 0.95, 0.85)
-	sun.light_energy = 1.0
+	sun.light_energy = 0.60 if compatibility else 1.0
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5
 	sun.directional_shadow_max_distance = 120.0
