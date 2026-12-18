@@ -1,10 +1,10 @@
 {
-  "version": "0.50.12",
+  "version": "0.50.13",
   "min_supported": "0.47.3",
   "pc_full_required": false,
   "pc_settings_sig": "05b43d2365b589e3",
   "notes": [
-    "Android에서 Google로 계속하기를 누르면 앱 안에서 계정을 선택할 수 있어요.",
-    "로그인에 실패하면 로그인 진단에서 오류를 복사하거나 브라우저로 로그인할 수 있어요."
+    "Android에서 Google 계정 선택창이 열리기 전에 로그인이 중단되던 문제를 수정했어요.",
+    "로그인 진단창의 글자를 읽기 쉽게 바꿨어요."
   ]
 }
