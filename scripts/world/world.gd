@@ -42,6 +42,11 @@ var _menu_fighters: Array = []
 var _menu_t := 0.0
 
 
+# 잔디와 지형이 같은 색을 써야 풀의 표시 거리 경계가 드러나지 않는다.
+var _grass_a := GRASS_A
+var _grass_b := GRASS_B
+var _theme := ""
+
 var _show_ground := true          ## false = 하늘 위 게임: 땅은 충돌·높이만, 풀·나무·바위·유적 없음
 
 
@@ -54,6 +59,8 @@ func _ready() -> void:
 			arena_half = float(m.arena_half_for(cfg))
 		if m != null and not bool(m.show_ground):
 			_show_ground = false
+		if m != null:
+			_theme = m.id
 	if not server_config.is_empty():
 		# 서버: 보이는 것 없이 판정에 필요한 지형 충돌만
 		_build_terrain()
@@ -72,6 +79,22 @@ func _ready() -> void:
 	_setup_input()
 	noise_tex = _make_noise_texture(512, 0.012, 3, 7)
 	var began := Time.get_ticks_msec()
+	match _theme:
+		"drum_echo":
+			_grass_a = Color(0.12, 0.24, 0.23)
+			_grass_b = Color(0.19, 0.36, 0.29)
+		"water_battle":
+			_grass_a = Color(0.12, 0.37, 0.28)
+			_grass_b = Color(0.24, 0.5, 0.34)
+		"gym_lift":
+			_grass_a = Color(0.34, 0.34, 0.15)
+			_grass_b = Color(0.47, 0.45, 0.18)
+		"mugunghwa":
+			_grass_a = Color(0.28, 0.41, 0.18)
+			_grass_b = Color(0.48, 0.57, 0.25)
+		"bomber":
+			_grass_a = Color(0.14, 0.31, 0.23)
+			_grass_b = Color(0.25, 0.45, 0.28)
 	_build_environment()
 	_build_terrain()
 	print("[load] terrain_ms=", Time.get_ticks_msec() - began)
@@ -147,6 +170,15 @@ func _make_noise_texture(px: int, freq: float, octaves: int, seed_value: int) ->
 func _build_environment() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = SKY_SHADER
+	match _theme:
+		"drum_echo", "gym_lift":
+			sky_mat.set_shader_parameter("zenith_color", Color("55578d"))
+			sky_mat.set_shader_parameter("horizon_color", Color("ffc699"))
+			sky_mat.set_shader_parameter("cloud_shade", Color("ac88ab"))
+		"obstacle_race", "mini_golf", "water_battle":
+			sky_mat.set_shader_parameter("zenith_color", Color("2367bd"))
+			sky_mat.set_shader_parameter("horizon_color", Color("a4e3f1"))
+			sky_mat.set_shader_parameter("cloud_coverage", 0.55)
 	sky_mat.set_shader_parameter("cloud_noise", _make_noise_texture(512, 0.006, 5, 99))
 
 	var sky := Sky.new()
@@ -212,8 +244,8 @@ func _build_terrain() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = TERRAIN_SHADER
 	mat.set_shader_parameter("noise_tex", noise_tex)
-	mat.set_shader_parameter("grass_a", GRASS_A)
-	mat.set_shader_parameter("grass_b", GRASS_B)
+	mat.set_shader_parameter("grass_a", _grass_a)
+	mat.set_shader_parameter("grass_b", _grass_b)
 	mat.set_shader_parameter("shade_softness", 0.25)
 	mat.set_shader_parameter("rim_strength", 0.0)
 	mat.set_shader_parameter("snow_height", 36.0)
@@ -234,8 +266,8 @@ func _build_grass() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = GRASS_SHADER
 	mat.set_shader_parameter("noise_tex", noise_tex)
-	mat.set_shader_parameter("grass_a", GRASS_A)
-	mat.set_shader_parameter("grass_b", GRASS_B)
+	mat.set_shader_parameter("grass_a", _grass_a)
+	mat.set_shader_parameter("grass_b", _grass_b)
 	mat.set_shader_parameter("tip_color", Color(0.60, 0.70, 0.30))
 	mat.set_shader_parameter("rim_strength", 0.0)
 	mat.set_shader_parameter("shade_softness", 0.25)
@@ -469,6 +501,8 @@ func _start_game() -> void:
 		# 여러 라운드: 다음 라운드가 시작되면 경기 씬을 새로 연다
 		Net.game_started.connect(_on_next_round)
 	add_child(game)
+	if server_config.is_empty():
+		preload("res://scripts/world/backdrop.gd").new().build(game, module.id, Settings.quality())
 
 
 func _on_next_round(_room: Dictionary) -> void:
