@@ -1846,9 +1846,13 @@ func voice(kind: String, delay: float = 0.0) -> void:
     if delay <= 0.0:
         _voice(kind)
         return
-    get_tree().create_timer(delay).timeout.connect(func():
-        if is_instance_valid(self) and is_inside_tree():
-            _voice(kind))
+    # 메서드에 직접 연결하면 캐릭터가 사라질 때 예약된 호출도 해제된다.
+    get_tree().create_timer(delay).timeout.connect(_delayed_voice.bind(kind))
+
+
+func _delayed_voice(kind: String) -> void:
+    if is_inside_tree():
+        _voice(kind)
 
 
 ## 소리: 내 캐릭터는 화면 전체로, 다른 캐릭터는 그 위치에서 (멀면 작게)

@@ -9,6 +9,10 @@ func run() -> void:
     var scene = load("res://scenes/match.tscn").instantiate()
     root.add_child(scene)
     var game = scene.get_node("Game")
+    game.warm_done = true
+    while not game.nav_ready:
+        await physics_frame
+    assert(game.find_children("*", "NavigationRegion3D", false, false).size() == 1)
     game.on_server_message(["hp", 70, 1, Vector3.RIGHT])
     game.on_server_message(["hp", 32, 1, Vector3.FORWARD])
     assert(game.hp_before_hit == 100 and game.my_hp == 32)

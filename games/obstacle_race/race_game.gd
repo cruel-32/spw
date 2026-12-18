@@ -279,12 +279,15 @@ func _finish_fx(f: Fighter, order: int) -> void:
 		Sfx.play_at("race_finish", p, self, -4.0)
 	if order == 1:
 		for i in 3:
-			get_tree().create_timer(0.25 + i * 0.45).timeout.connect(func():
-				if not is_inside_tree():
-					return
-				var fp := Vector3((i - 1) * 5.0, finish_y + 8.0 + i, finish_z - 2.0)
-				_burst(fp, 130, 12.0, 1.6, true)
-				Sfx.play_at("race_firework", fp, self, 0.0))
+			get_tree().create_timer(0.25 + i * 0.45).timeout.connect(_finish_firework.bind(i))
+
+
+func _finish_firework(i: int) -> void:
+	if not is_inside_tree():
+		return
+	var fp := Vector3((i - 1) * 5.0, finish_y + 8.0 + i, finish_z - 2.0)
+	_burst(fp, 130, 12.0, 1.6, true)
+	Sfx.play_at("race_firework", fp, self, 0.0)
 
 
 ## 색종이·폭죽 입자 한 번 터뜨리기. sphere = 사방으로 (폭죽), 아니면 위로 솟음 (색종이)
@@ -1087,9 +1090,7 @@ func _fighter_at(slot: int) -> Fighter:
 
 func _on_net_disconnected() -> void:
 	_feed("서버와 연결이 끊어졌습니다", Color(1.0, 0.5, 0.45))
-	get_tree().create_timer(2.0).timeout.connect(func():
-		if is_inside_tree():
-			leave_to_menu())
+	leave_after_disconnect(2.0)
 
 
 func _exit_tree() -> void:

@@ -371,14 +371,22 @@ func _build_nav() -> void:
 		Vector3(-h, 0, -h), Vector3(h, 0, -h), Vector3(h, 0, h),
 		Vector3(-h, 0, -h), Vector3(h, 0, h), Vector3(-h, 0, h)]), Transform3D())
 	# 넓은 도시라 굽는 데 시간이 걸림 → 따로 굽고 끝나면 붙임 (그동안 봇은 기다림 — 서버의 다른 방이 멈추지 않게)
-	NavigationServer3D.bake_from_source_geometry_data_async(nm, src, func():
-		if not is_inside_tree():
-			return
-		var reg := NavigationRegion3D.new()
-		reg.navigation_mesh = nm
-		add_child(reg)
-		reg.global_transform = arena.global_transform
-		_nav_iter0 = NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map))
+	NavigationServer3D.bake_from_source_geometry_data_async(nm, src, _nav_baked.bind(weakref(self), nm))
+
+
+# 경기보다 오래 걸릴 수 있는 작업이므로 장면 인스턴스에 콜백을 묶지 않는다.
+static func _nav_baked(target: WeakRef, nm: NavigationMesh) -> void:
+	var game = target.get_ref()
+	if game != null and game.is_inside_tree() and not game.is_queued_for_deletion():
+		game._install_nav(nm)
+
+
+func _install_nav(nm: NavigationMesh) -> void:
+	var reg := NavigationRegion3D.new()
+	reg.navigation_mesh = nm
+	add_child(reg)
+	reg.global_transform = arena.global_transform
+	_nav_iter0 = NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map)
 
 
 # ================================================================ 쏘기 (이 PC)
@@ -2222,9 +2230,7 @@ func _fighter_at(slot: int) -> Fighter:
 
 func _on_net_disconnected() -> void:
 	_feed("서버와 연결이 끊어졌습니다", Color(1.0, 0.5, 0.45))
-	get_tree().create_timer(2.0).timeout.connect(func():
-		if is_inside_tree():
-			leave_to_menu())
+	leave_after_disconnect(2.0)
 
 
 func _exit_tree() -> void:

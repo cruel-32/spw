@@ -986,9 +986,7 @@ func on_player_left(pid: int) -> void:
 
 
 func _on_net_disconnected() -> void:
-	get_tree().create_timer(1.5).timeout.connect(func():
-		if is_inside_tree():
-			leave_to_menu())
+	leave_after_disconnect(1.5)
 
 
 func _exit_tree() -> void:

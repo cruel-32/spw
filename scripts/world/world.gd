@@ -153,6 +153,11 @@ func _in_arena_zone(x: float, z: float, margin: float) -> bool:
 
 
 func _make_noise_texture(px: int, freq: float, octaves: int, seed_value: int) -> NoiseTexture2D:
+	# 공용 하늘과 잔디의 고정 노이즈를 경기 전환마다 새로 생성하지 않는다.
+	var key := "spw_noise_%d_%d_%d_%d" % [px, roundi(freq * 1000000.0), octaves, seed_value]
+	var root := get_tree().root
+	if root.has_meta(key):
+		return root.get_meta(key)
 	var fn := FastNoiseLite.new()
 	fn.seed = seed_value
 	fn.frequency = freq
@@ -163,6 +168,7 @@ func _make_noise_texture(px: int, freq: float, octaves: int, seed_value: int) ->
 	tex.seamless = true
 	tex.generate_mipmaps = true
 	tex.noise = fn
+	root.set_meta(key, tex)
 	return tex
 
 
@@ -433,18 +439,21 @@ func _low_spec() -> bool:
 
 
 func _apply_low_spec() -> void:
-	if not _low_spec():
+	# 루트 뷰포트와 렌더링 서버 설정은 경기 장면을 바꿔도 유지된다.
+	var q := Settings.quality()
+	get_viewport().scaling_3d_scale = 0.75 if q == 1 else 1.0
+	if q >= 3:
+		get_viewport().msaa_3d = ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")
+		RenderingServer.directional_soft_shadow_filter_set_quality(ProjectSettings.get_setting(
+				"rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))
 		return
-	get_viewport().msaa_3d = Viewport.MSAA_2X
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED if q == 1 else Viewport.MSAA_2X
 	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 	var sun := get_node_or_null("Sun") as DirectionalLight3D
 	if sun:
 		sun.directional_shadow_max_distance = 60.0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	if Settings.quality() <= 1:
-		# 낮음: 3D 화면을 75% 해상도로 그려 늘림(글자·버튼은 그대로 선명), 계단 현상 보정 끔, 그림자는 가까이만
-		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-		get_viewport().scaling_3d_scale = 0.75
+	if q == 1:
 		if sun:
 			sun.directional_shadow_max_distance = 35.0
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL

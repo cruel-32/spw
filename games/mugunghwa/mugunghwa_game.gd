@@ -973,9 +973,7 @@ func _fighter_at(slot: int) -> Fighter:
 
 func _on_net_disconnected() -> void:
     _feed("서버와 연결이 끊어졌습니다", Color(1.0, 0.5, 0.45))
-    get_tree().create_timer(2.0).timeout.connect(func():
-        if is_inside_tree():
-            leave_to_menu())
+    leave_after_disconnect(2.0)
 
 
 func _exit_tree() -> void:

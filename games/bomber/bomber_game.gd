@@ -1435,14 +1435,20 @@ func _on_out(f: Fighter, killer: int) -> void:
         human_result = "탈락 — " + kname + " · 유령이 되어 밖에서 폭탄을 던질 수 있어요"
     if not is_server():
         popup_text(f.global_position + Vector3(0, 2.4, 0), "펑!" if killer >= 0 else "앗 뜨거!", Color(1.0, 0.55, 0.25))
-        get_tree().create_timer(0.7).timeout.connect(func():
-            if is_instance_valid(f) and f.visual:
-                f.visual.visible = false
-                if f.name_tag:
-                    f.name_tag.visible = false)
-    get_tree().create_timer(GHOST_DELAY).timeout.connect(func():
-        if is_inside_tree() and not _ended:
-            _make_ghost(f))
+        get_tree().create_timer(0.7).timeout.connect(_hide_eliminated.bind(f))
+    get_tree().create_timer(GHOST_DELAY).timeout.connect(_spawn_ghost.bind(f))
+
+
+func _hide_eliminated(f: Fighter) -> void:
+    if is_instance_valid(f) and f.visual:
+        f.visual.visible = false
+        if f.name_tag:
+            f.name_tag.visible = false
+
+
+func _spawn_ghost(f: Fighter) -> void:
+    if is_inside_tree() and not _ended and is_instance_valid(f):
+        _make_ghost(f)
 
 
 func _feed(text: String, color: Color) -> void:
@@ -2078,9 +2084,7 @@ func _fighter_at(slot: int) -> Fighter:
 
 func _on_net_disconnected() -> void:
     _feed("서버와 연결이 끊어졌습니다", Color(1.0, 0.5, 0.45))
-    get_tree().create_timer(2.0).timeout.connect(func():
-        if is_inside_tree():
-            leave_to_menu())
+    leave_after_disconnect(2.0)
 
 func _exit_tree() -> void:
     if Net.game_message.is_connected(on_server_message):

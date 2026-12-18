@@ -319,6 +319,15 @@ func series() -> Dictionary:
 
 
 ## 결과 화면에서 나가기: 온라인이면 방으로, 오프라인이면 메인 메뉴로
+func leave_after_disconnect(delay: float) -> void:
+    get_tree().create_timer(delay).timeout.connect(_leave_if_active)
+
+
+func _leave_if_active() -> void:
+    if is_inside_tree() and not is_queued_for_deletion():
+        leave_to_menu()
+
+
 func leave_to_menu() -> void:
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     if is_online_match():

@@ -63,6 +63,8 @@ func _generate_heights() -> void:
 
 
 func _height_fn(x: float, z: float) -> float:
+    if maxf(absf(x), absf(z)) <= flat_half:
+        return 0.0
     var d := Vector2(x, z).length()
     var h := _hills.get_noise_2d(x, z) * 11.0 + _detail.get_noise_2d(x, z) * 0.5
     var box_d := maxf(absf(x), absf(z))
@@ -70,6 +72,8 @@ func _height_fn(x: float, z: float) -> float:
     # 둘레 산맥: 기본 70~126m, 경기장이 넓으면 경기장 모서리 밖에서부터
     var r0 := maxf(70.0, flat_half * 1.42 + 8.0)
     var ridge := smoothstep(r0, r0 + 56.0, d)
+    if ridge == 0.0:
+        return h
     h += ridge * ridge * 48.0 * (0.75 + 0.35 * _hills.get_noise_2d(x * 2.5, z * 2.5))
     return h
 
