@@ -22,6 +22,8 @@ var info: Dictionary = {}           ## {id, provider, provider_name, ad_free, pl
 var providers: Array = []           ## [{id, name}] 켜진 로그인
 var _login_id := ""
 var _poll_started := 0.0
+var _use_browser := false
+var _opening_browser := false
 var _native_busy := false          ## Android 앱 안 로그인 창이 떠 있는 중
 
 
@@ -124,23 +126,42 @@ func refresh(timeout := 10.0) -> void:
 
 
 # ---------------------------------------------------------------- 로그인
-func start_login(provider: String) -> void:
+func native_pending() -> bool:
+    return _native_busy
+
+
+func switch_to_browser() -> void:
     if _native_busy:
+        _use_browser = true
+
+
+func start_login(provider: String, browser_only := false) -> void:
+    if _opening_browser or is_waiting() or is_logged_in() or _native_busy:
         return
     # Android: 브라우저 없이 앱 안 계정 선택 창 (Credential Manager). 안 되면 아래 브라우저 로그인으로
-    if provider == "google" and _native_signin() != null:
+    if not browser_only and provider == "google" and _native_signin() != null:
+        _use_browser = false
         _native_busy = true
+        login_waiting.emit(provider)
         var res: String = await _native_login(provider)
         _native_busy = false
-        if res != "fallback":
+        if res == "done":
             return
+        if res == "cancel":
+            login_failed.emit("계정 선택이 완료되지 않았어요. 브라우저로도 로그인할 수 있어요.")
+            return
+    _opening_browser = true
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
-    if r.code != 200:
+    _opening_browser = false
+    if r.code != 200 or not r.data.has("id") or not r.data.has("url"):
         login_failed.emit(String(r.data.get("error", "로그인 서버에 연결할 수 없어요")))
         return
     _login_id = String(r.data.id)
     _poll_started = Time.get_ticks_msec() / 1000.0
-    OS.shell_open(String(r.data.url))
+    if OS.shell_open(String(r.data.url)) != OK:
+        _login_id = ""
+        login_failed.emit("브라우저를 열 수 없어요. 기본 브라우저를 확인해 주세요.")
+        return
     login_waiting.emit(provider)
     _poll(_login_id)
 
@@ -152,12 +173,14 @@ func _native_signin() -> Object:
     return Engine.get_singleton("SpwSignIn")
 
 
-## 앱 안 로그인 → "done" / "cancel" / "failed"(서버 확인 실패) / "fallback"(브라우저 로그인으로 넘어감)
+## 앱 안 로그인 → "done" / "cancel" / "fallback"(브라우저 로그인으로 넘어감)
 func _native_login(provider: String) -> String:
     var st := await _request(HTTPClient.METHOD_POST, "/api/auth/native/start", {"provider": provider})
-    if st.code != 200 or String(st.data.get("client_id", "")) == "":
+    if _use_browser or st.code != 200 or not st.data.has_all(["client_id", "id", "nonce"]) or String(st.data.client_id).is_empty():
         return "fallback"           # 서버가 아직 모름 (이전 서버) → 브라우저
     var plugin := _native_signin()
+    if plugin == null or not plugin.has_signal("sign_in_done") or not plugin.has_signal("sign_in_failed"):
+        return "fallback"
     var out := {"done": false, "id_token": "", "code": "", "msg": ""}
     var on_done := func(id_token: String):
         out.id_token = id_token
@@ -170,20 +193,22 @@ func _native_login(provider: String) -> String:
     plugin.connect("sign_in_failed", on_fail)
     plugin.call("signIn", String(st.data.client_id), String(st.data.nonce))
     var waited := 0.0
-    while not out.done and waited < 180.0:
+    while not out.done and not _use_browser and waited < 45.0:
         await get_tree().create_timer(0.1).timeout
         waited += 0.1
     plugin.disconnect("sign_in_done", on_done)
     plugin.disconnect("sign_in_failed", on_fail)
+    if _use_browser:
+        return "fallback"
     if out.id_token == "":
         if out.code == "cancel":
-            return "cancel"         # 사용자가 창을 닫음 → 아무것도 안 함
-        push_warning("[account] 앱 안 로그인 실패 → 브라우저로: %s %s" % [out.code, out.msg])
+            return "cancel"
+        push_warning("[account] Google 앱 로그인 미완료, 브라우저로 전환")
         return "fallback"
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/native/finish", {"id": String(st.data.id), "id_token": out.id_token})
     if r.code != 200 or String(r.data.get("token", "")) == "":
-        login_failed.emit(String(r.data.get("error", "로그인하지 못했어요")))
-        return "failed"
+        push_warning("[account] Google 검증 실패 HTTP %d, 브라우저로 전환" % r.code)
+        return "fallback"
     info = r.data.get("account", {}) if r.data.get("account") is Dictionary else {}
     _set_token(String(r.data.token))
     return "done"

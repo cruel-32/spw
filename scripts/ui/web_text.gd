@@ -2,7 +2,7 @@ extends RefCounted
 ## 웹(사파리·아이폰/아이패드의 모든 브라우저 = WebKit, 카카오톡 등 앱 안 브라우저)에서 글자 입력 대신 쓰는 HTML 입력 창
 ##   Godot 웹의 글자 입력(LineEdit)은 WebKit 에서 키 입력·한글 조합이 들어오지 않는 경우가 있어서,
 ##   입력칸을 누르면 브라우저의 진짜 <input> 을 화면 가운데 띄워 받고, 확인하면 LineEdit 에 넣는다.
-##   다른 브라우저(크롬·엣지·파이어폭스·안드로이드 크롬)는 원래대로 LineEdit 에 바로 입력.
+##   안드로이드 브라우저도 키보드에 가리지 않도록 같은 입력 창을 사용한다.
 ##   사용: UI.line_edit 가 저절로 붙임 (attach). 개발용: 환경과 상관없이 쓰려면 force = true
 
 static var force := false
@@ -37,7 +37,7 @@ static func needed_for(ua: String, plat: String, touch: int) -> bool:
         if u.contains(k):
             inapp = true
             break
-    return ios or safari or inapp
+    return ios or safari or inapp or ua.contains("Android")
 
 
 ## LineEdit 에 붙이기: 누르면 HTML 입력 창이 뜨고, LineEdit 에는 직접 입력하지 않음
@@ -72,7 +72,7 @@ static func _setup() -> void:
     JavaScriptBridge.get_interface("window").spwTextResult = _cb
     JavaScriptBridge.eval("""
 window.spwTextOpen = function (text, title, maxLen) {
-  var old = document.getElementById('spw-text'); if (old) old.remove();
+  var old = document.getElementById('spw-text'); if (old) old.cleanup();
   var wrap = document.createElement('div'); wrap.id = 'spw-text';
   wrap.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(29,53,87,.55);display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif';
   var box = document.createElement('div');
@@ -88,7 +88,26 @@ window.spwTextOpen = function (text, title, maxLen) {
     b.style.cssText = 'font-size:17px;font-weight:700;padding:9px 18px;border-radius:999px;border:2px solid #1d3557;color:#fff;background:' + bg; return b; }
   var cancel = btn('취소', '#457b9d'), ok = btn('확인', '#2a9d8f');
   var done = false;
-  function finish(val, enter) { if (done) return; done = true; wrap.remove();
+  var vv = window.visualViewport;
+  function fit() {
+    var h = vv ? vv.height : window.innerHeight;
+    wrap.style.top = (vv ? vv.offsetTop : 0) + 'px';
+    wrap.style.height = h + 'px';
+    wrap.style.bottom = 'auto';
+    t.style.display = h < 200 ? 'none' : '';
+    box.style.padding = h < 200 ? '6px' : '18px';
+    box.style.maxHeight = h + 'px';
+    box.style.overflowY = 'auto';
+  }
+  fit();
+  window.addEventListener('resize', fit);
+  if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+  wrap.cleanup = function () {
+    window.removeEventListener('resize', fit);
+    if (vv) { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); }
+    wrap.remove();
+  };
+  function finish(val, enter) { if (done) return; done = true; wrap.cleanup();
     try { var c = document.getElementById('canvas'); if (c) c.focus(); } catch (e) {}
     window.spwTextResult(val === null ? '' : val, val === null ? 0 : 1, enter ? 1 : 0); }
   var composing = false;
@@ -106,7 +125,8 @@ window.spwTextOpen = function (text, title, maxLen) {
   row.appendChild(cancel); row.appendChild(ok);
   box.appendChild(t); box.appendChild(inp); box.appendChild(row); wrap.appendChild(box);
   document.body.appendChild(wrap);
-  setTimeout(function () { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} }, 30);
+  inp.focus();
+  setTimeout(function () { if (!wrap.isConnected) return; inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {} }, 30);
 };
 """, true)
 

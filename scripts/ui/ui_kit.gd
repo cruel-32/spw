@@ -341,6 +341,8 @@ static func line_edit(placeholder: String, text: String = "", max_len: int = 0) 
     if max_len > 0:
         e.max_length = max_len
     e.custom_minimum_size.y = 52
+    if OS.get_name() in ["Android", "iOS"]:
+        e.add_child(preload("res://scripts/ui/keyboard_pan.gd").new())
     WebText.attach(e)          # 사파리·아이폰 웹: 누르면 브라우저 입력 창으로 받음
     return e
 

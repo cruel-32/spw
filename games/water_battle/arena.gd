@@ -26,6 +26,7 @@ var doors: Array = []              ## 건물 1층 문 [{p, n, tg, open, leaves}]
 var gadgets: Array = []            ## 장치 [{t: cannon/tramp/track/hole/geyser, p, dir, ...}] — 날리기 판정은 water_game
 var _body: StaticBody3D
 var _boxes := {}
+var _cylinders := {}
 var _mats := {}
 var _rng := RandomNumberGenerator.new()
 
@@ -796,7 +797,11 @@ func _cyl(center: Vector3, r: float, h: float, c: Color, seg: int) -> void:
 	m.height = h
 	m.radial_segments = seg
 	m.rings = 1
-	_mesh_mat(m, center, _mat(c))
+	# 고정 원기둥도 같은 재질끼리 합친다. 충돌체는 각각 유지한다.
+	var key := c.to_html()
+	if not _cylinders.has(key):
+		_cylinders[key] = [c, []]
+	_cylinders[key][1].append([Transform3D(Basis(), center), m])
 
 
 func _mesh_mat(m: Mesh, pos: Vector3, mat: Material) -> void:
@@ -811,6 +816,13 @@ func _mesh_mat(m: Mesh, pos: Vector3, mat: Material) -> void:
 func _flush() -> void:
 	if server:
 		return
+	for key in _cylinders:
+		var batch := SurfaceTool.new()
+		batch.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for entry in _cylinders[key][1]:
+			batch.append_from(entry[1], 0, entry[0])
+		_mesh_mat(batch.commit(), Vector3.ZERO, _mat(_cylinders[key][0]))
+	_cylinders.clear()
 	for key in _boxes:
 		var c: Color = _boxes[key][0]
 		var st := SurfaceTool.new()

@@ -214,6 +214,13 @@ func _process(delta: float) -> void:
         b.position = Vector2(30.0 if lane == 0 else sc.x - bs - 30.0, sc.y - bs - 30.0)
         b.visible = game.state != PartyGame.State.ENDED
     _update_scores()
+    # 다른 연주자의 판정이 순위와 겹칠 때만 숨긴다.
+    var camera := get_viewport().get_camera_3d()
+    if camera:
+        var reserved := _score_box.get_global_rect().grow_individual(125, 42, 125, 42)
+        for popup in game._pop_labels.values():
+            if is_instance_valid(popup):
+                popup.visible = not reserved.has_point(camera.unproject_position(popup.global_position))
     _update_diff_picker()
     _update_results()
     queue_redraw()

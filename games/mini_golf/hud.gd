@@ -21,9 +21,11 @@ func _ready() -> void:
 	if _touch:
 		_help.text = "화면을 끌어 시점·방향 · ▲▼ 띄우는 각도 · 치기 버튼을 누르고 있다 떼면 쳐요 (오래 누를수록 세게)"
 	else:
-		_help.text = "마우스 = 시점·방향 · W/S 띄우는 각도 · 왼쪽 클릭·Space 누르고 있다 떼기 = 치기 (누른 채 마우스 = 둘러보기) · 휠 확대 · V 전체 보기 · Q 취소 · Esc 커서%s" \
+		_help.text = "마우스 방향 · W/S 각도 · 클릭/Space 떼기 샷 · 휠 확대 · V 전체 · Q 취소 · Esc 커서%s" \
 				% ("" if game.is_online_match() else " · R 재시작")
 	_help.position = Vector2(22, 20)
+	_help.clip_text = true
+	_help.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_build_menu_bar()
 	_build_result_box()
 	_top = _make_label(24, true)
@@ -102,6 +104,7 @@ func _process(delta: float) -> void:
 	var scr := _screen()
 	if _bar:
 		_bar.position = Vector2(scr.x - _bar.size.x - 22.0, 18.0)
+		_help.size.x = maxf(0.0, _bar.position.x - _help.position.x - 12.0)
 	_view_toggle.text = "공 보기" if game.overview else "전체 보기"
 	_update_result_box()
 	var h = game.hole()

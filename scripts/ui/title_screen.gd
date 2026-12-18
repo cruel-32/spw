@@ -165,7 +165,7 @@ func _ready() -> void:
     _update_connect_btn()
     if UI.WebText.needed():
         # 사파리·아이폰 웹: 글자 입력은 브라우저 입력 창으로 받는다 (Godot 웹 입력이 WebKit 에서 안 먹는 경우가 있음)
-        var tip := UI.label("사파리·아이폰에서는 닉네임 칸을 누르면 입력 창이 떠요. 그래도 입력이 안 되면 크롬 브라우저나 PC 버전을 써 주세요.", 14, UI.MUTED)
+        var tip := UI.label("닉네임 칸을 누르면 입력 창이 열려요.", 14, UI.MUTED)
         tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
         cv.add_child(tip)
 
@@ -388,6 +388,14 @@ func _build_login_box() -> void:
     title.add_theme_color_override("font_color", UI.INK)
     title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _login_box.add_child(title)
+    if Account.native_pending():
+        var pending := UI.label("Google 계정 확인 중…", 19)
+        pending.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        _login_box.add_child(pending)
+        var switch := UI.pill_button("브라우저로 전환", UI.BLUE)
+        switch.pressed.connect(Account.switch_to_browser)
+        _login_box.add_child(switch)
+        return
     if Account.is_waiting():
         var w := UI.label("브라우저에서 로그인을 마치고 돌아와 주세요…", 19)
         w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -406,10 +414,17 @@ func _build_login_box() -> void:
     var loading := Account.providers.is_empty()
     _login_box.add_child(_login_button("google", "Google로 계속하기", Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading))
     _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
-    var note := UI.label("로그인 서버에 연결하는 중…" if loading else "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요", 15, UI.MUTED)
-    note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    _login_box.add_child(note)
+    if OS.get_name() == "Android" and have.has("google"):
+        var browser := UI.pill_button("브라우저에서 Google 로그인", UI.BLUE)
+        browser.pressed.connect(func():
+            _set_status("", UI.MUTED)
+            Account.start_login("google", true))
+        _login_box.add_child(browser)
+    else:
+        var note := UI.label("로그인 서버에 연결하는 중…" if loading else "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요", 15, UI.MUTED)
+        note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+        note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        _login_box.add_child(note)
 
 
 func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool) -> Button:

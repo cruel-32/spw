@@ -406,6 +406,8 @@ static func _flat_copy(m: Material) -> Material:
 static func _lower_poly(mesh: Mesh) -> void:
     if mesh is SphereMesh:
         var seg := clampi(int(mesh.radius * 90.0), 12, 28)
+        if fx_level <= 2:
+            seg = mini(seg, 18 if fx_level == 1 else 24)
         mesh.radial_segments = mini(mesh.radial_segments, seg)
         mesh.rings = mini(mesh.rings, seg / 2)
     elif mesh is CapsuleMesh:
@@ -468,7 +470,11 @@ func _build_mannequin() -> void:
     var shirt := Toon.make(shirt_color, {"rim_strength": 0.4, "shade_softness": 0.05})
     var skin := Toon.make(SKIN_TONES[lk], {"rim_strength": 0.3, "shade_softness": 0.08})
     var hair := Toon.make(HAIR_COLORS[lk], {"rim_strength": 0.5, "shade_softness": 0.06})
-    var shoe := Toon.make(Color(0.97, 0.96, 0.93), {"rim_strength": 0.3, "shade_softness": 0.05})
+    var shoe := Toon.make(Color(0.91, 0.90, 0.87), {"rim_strength": 0.12, "shade_softness": 0.05})
+    # 낮음에서도 몸통과 신발은 밝은 바닥에 묻히지 않도록 선을 남긴다.
+    if not Toon.outline_enabled:
+        skin_mat.next_pass = Toon.outline(body_color, 1.6)
+        shoe.next_pass = Toon.outline(Color(0.60, 0.58, 0.56), 1.6)
     var sole := Toon.make(Color(0.114, 0.208, 0.341), {"rim_strength": 0.1, "shade_softness": 0.05})
     var button := Toon.make(Color(0.98, 0.97, 0.94), {"rim_strength": 0.5, "shade_softness": 0.05})
     var ink := Toon.make(Color(0.11, 0.13, 0.22), {"rim_strength": 0.0, "shade_softness": 0.3})

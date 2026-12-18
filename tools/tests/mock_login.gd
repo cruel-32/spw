@@ -1,0 +1,28 @@
+extends "res://scripts/core/account.gd"
+signal sign_in_done(id_token: String)
+signal sign_in_failed(code: String, msg: String)
+var mode := ""
+var browser_attempts := 0
+func _ready():
+    pass
+func _native_signin() -> Object:
+    return self
+func signIn(_id, _nonce):
+    if mode == "switch":
+        switch_to_browser.call_deferred()
+    elif mode == "cancel":
+        sign_in_failed.emit("cancel", "")
+    else:
+        sign_in_done.emit("mock")
+func _request(_method: int, path: String, _body: Variant = null, _timeout := 10.0) -> Dictionary:
+    await get_tree().process_frame
+    if path.ends_with("/native/start"):
+        return {"code":200,"data":{"id":"1","nonce":"2","client_id":"3"}}
+    if path.ends_with("/native/finish") and mode == "ok":
+        return {"code":200,"data":{"token":"verified","account":{"id":1}}}
+    if path == "/api/auth/start":
+        browser_attempts += 1
+    return {"code":401,"data":{}}
+func _set_token(t: String):
+    token=t
+    changed.emit()
