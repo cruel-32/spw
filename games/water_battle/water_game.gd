@@ -75,6 +75,7 @@ var spin := 0.0                        ## 개틀링 돌리기 0~1
 var hitmark_t := 0.0                   ## 맞혔을 때 조준점 표시
 var hitmark_ko := false
 var hurt_t := 0.0
+var hp_before_hit := MAX_HP
 var hurt_dir := Vector3.ZERO
 var picker_open := false               ## 무기 고르기 창
 var inv: Array = []                    ## 이 PC: 가진 총 [{k, mag, res}] (최대 2)
@@ -2081,6 +2082,7 @@ func on_server_message(msg: Array) -> void:
 			var old := my_hp
 			my_hp = float(msg[1])
 			if my_hp < old - 0.5:
+				hp_before_hit = maxf(old, hp_before_hit) if hurt_t > 0.0 else old
 				hurt_t = 0.5
 				hurt_dir = msg[3] if msg.size() > 3 and msg[3] is Vector3 else Vector3.ZERO
 		"hit":
@@ -2179,6 +2181,7 @@ func on_server_message(msg: Array) -> void:
 				if f == human:
 					_teleport(f, msg[2])
 					my_hp = MAX_HP
+					hurt_t = 0.0
 					my_armor = 0.0
 					my_boost_until = 0.0
 					my_slow_until = 0.0

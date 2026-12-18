@@ -52,6 +52,8 @@ func _ready() -> void:
     _sub = _make_label(22, true)
     _wind_label = _make_label(16)
     _skill_label = _make_label(18)
+    _skill_label.add_theme_stylebox_override("normal", UI.box(Color(UI.INK, 0.86), 12, 10, UI.INK, 0, 2))
+    _skill_label.add_theme_constant_override("outline_size", 0)
     _status_label = _make_label(18)
     for i in 5:
         var l := _make_label(18)
@@ -160,7 +162,8 @@ func _process(delta: float) -> void:
     _wind_label.position = Vector2(scr.x - 90 - _wind_label.size.x * 0.5, 206)
 
     _skill_label.text = _skill_text()
-    _place_centered(_skill_label, scr.y - 100)
+    _skill_label.visible = not _skill_label.text.is_empty()
+    _place_centered(_skill_label, scr.y - 110)
 
     _status_label.text = _status_text()
     _status_label.size = _status_label.get_minimum_size()
@@ -198,7 +201,7 @@ func _skill_text() -> String:
         return "차징 %d%%" % int(c * 100.0) + extra
     if h.cooldown_timer > 0.0:
         return "쿨타임 %.1f초" % h.cooldown_timer + extra
-    return "밀치기 준비 — 좌클릭/E" + extra
+    return ("밀치기 준비" if _touch else "밀치기 준비 · 좌클릭/E") + extra
 
 
 func _status_text() -> String:
@@ -290,11 +293,16 @@ func _draw_skill_bar() -> void:
         col = UI.BLUE
     else:
         fill = 1.0
+    fill = clampf(fill, 0.0, 1.0)
     if fill > 0.02:
         var bar := StyleBoxFlat.new()
         bar.bg_color = col
         bar.set_corner_radius_all(int(BAR_H * 0.5))
         draw_style_box(bar, Rect2(pos, Vector2(maxf(BAR_W * fill, BAR_H), BAR_H)))
+    if h.charging or h.cooldown_timer > 0.0:
+        for i in range(1, 4):
+            var tick := pos + Vector2(BAR_W * i / 4.0, 0)
+            draw_line(tick, tick + Vector2.DOWN * BAR_H, Color(UI.INK, 0.48), 2.0)
 
 
 # ---- 소리: 화면에 뜨는 큰 글자·상태 변화에 맞춰 효과음

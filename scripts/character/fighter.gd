@@ -2460,6 +2460,8 @@ func hit_fx(impulse: Vector3 = Vector3.ZERO) -> void:
     var back := Vector3(-impulse.x, 0.0, -impulse.z).normalized() * 0.3
     _hit_fx.global_position = global_position + Vector3(0, 0.9 * body_scale, 0) + back
     _hit_fx.restart()
+    const Impact := preload("res://scripts/world/impact.gd")
+    Impact.play(game, _hit_fx.global_position, Impact.HIT, body_scale * clampf(0.9 + impulse.length() * 0.045, 0.9, 1.65), fx_level)
 
 
 ## 경직 중 머리 위를 빙글빙글 도는 별 세 개

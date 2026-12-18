@@ -117,6 +117,7 @@ var _aim_arrow: Node3D            ## 떨어질 칸 위에서 아래를 가리키
 var _mat_bomb: Material
 var _mat_fuse: Material
 var _mat_spark: StandardMaterial3D
+var _blast_shell: StandardMaterial3D
 var _mat_flame: StandardMaterial3D
 var _mat_flame_core: StandardMaterial3D
 var _mat_debris: Material
@@ -454,6 +455,9 @@ func _make_materials() -> void:
     _mat_flame.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
     _mat_flame.albedo_color = Color(1.0, 0.45, 0.1, 0.85)
     _mat_flame.cull_mode = BaseMaterial3D.CULL_DISABLED
+    _blast_shell = _mat_flame.duplicate()
+    _blast_shell.albedo_color = Color(1.0, 0.38, 0.07, 0.45)
+    _blast_shell.cull_mode = BaseMaterial3D.CULL_BACK
     _mat_flame_core = StandardMaterial3D.new()
     _mat_flame_core.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     _mat_flame_core.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1117,9 +1121,11 @@ func _warm_fx(holder: Node3D) -> void:
 
 
 func _show_blast(p: Vector3, r: float) -> void:
+    const Impact := preload("res://scripts/world/impact.gd")
+    Impact.play(self, p, Impact.BLAST, r, Fighter.fx_level)
     var outer := MeshInstance3D.new()
     outer.mesh = _flame_core_mesh
-    outer.material_override = _mat_flame
+    outer.material_override = _blast_shell
     outer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(outer)
     outer.global_position = p

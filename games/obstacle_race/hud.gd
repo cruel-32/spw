@@ -94,7 +94,7 @@ func _process(delta: float) -> void:
                 center = "출발!"
                 center_col = Color(0.55, 1.0, 0.6)
             if human and game.is_finished(human) and now - float(game.goal_t) < 2.4:
-                center = "골인!"
+                center = "1등 골인!" if int(game.finished[human.slot][0]) == 1 else "골인!"
                 center_col = UI.YELLOW
                 _center.pivot_offset = _center.size * 0.5
                 _center.scale = Vector2.ONE * (1.0 + 0.35 * maxf(0.0, 1.0 - (now - float(game.goal_t)) * 3.0))

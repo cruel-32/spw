@@ -458,6 +458,8 @@ func _gold() -> void:
 			(p.f as Fighter).voice("win", 0.3)
 		(p.f as Fighter).cheer_pose = 1.0
 	_confetti.emitting = true
+	const Impact := preload("res://scripts/world/impact.gd")
+	Impact.play(_world, Vector3(0, STEP_H[0] + 1.0, -0.65), Impact.GOLD, 2.45, FighterScript.fx_level)
 	for sx in [-1.0, 1.0]:
 		_cannon(Vector3(sx * 6.2, 0.3, 2.0), sx)
 	for k in 4:

@@ -455,7 +455,11 @@ func _draw_ov() -> void:
 	if game.hitmark_t > 0.0:
 		var hc := Color(1.0, 0.35, 0.3) if game.hitmark_ko else Color(1, 1, 1)
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			_ov.draw_line(c + d * 8.0, c + d * 16.0, hc, 3.0)
+			var spread := 8.0 + 6.0 * clampf(float(game.hitmark_t) / (0.45 if game.hitmark_ko else 0.22), 0.0, 1.0)
+			var start: Vector2 = c + d * spread
+			var end: Vector2 = start + d * (12.0 if game.hitmark_ko else 8.0)
+			_ov.draw_line(start, end, UI.INK, 6.0, true)
+			_ov.draw_line(start, end, hc, 3.0, true)
 	# 맞았을 때 가장자리 물빛 + 맞은 쪽 표시
 	if game.hurt_t > 0.0:
 		var a := float(game.hurt_t) / 0.5 * 0.45
@@ -466,14 +470,18 @@ func _draw_ov() -> void:
 		_ov.draw_rect(Rect2(0, 0, e, scr.y), bc)
 		_ov.draw_rect(Rect2(scr.x - e, 0, e, scr.y), bc)
 		var hd: Vector3 = game.hurt_dir
-		if hd.length() > 0.1:
+		if Vector2(hd.x, hd.z).length() > 0.1:
 			var cb := me._camera_basis()
 			var from := -hd                                  # 날아온 쪽
 			var lx := from.dot(cb.x)
 			var lz := from.dot(-cb.z)
 			var ang := atan2(lx, lz)
-			var p := c + Vector2(sin(ang), -cos(ang)) * 120.0
-			_ov.draw_circle(p, 12.0, Color(0.3, 0.6, 1.0, a * 2.0))
+			var dir := Vector2(sin(ang), -cos(ang))
+			var p := c + dir * clampf(scr.y * 0.15, 72, 120)
+			var wing := dir.orthogonal() * 19.0
+			var arrow := PackedVector2Array([p + wing, p + dir * 13.0, p - wing])
+			_ov.draw_polyline(arrow, Color(UI.INK, a * 2.0), 12, true)
+			_ov.draw_polyline(arrow, Color(0.4, 0.91, 1, a * 2.0), 6, true)
 	# 낮은 체력: 화면이 물에 젖은 듯
 	if alive and game.my_hp < 40.0:
 		var k: float = (40.0 - game.my_hp) / 40.0 * 0.25
@@ -483,7 +491,14 @@ func _draw_ov() -> void:
 	var by := scr.y - 46 - (330.0 if _touch else 0.0)
 	_ov.draw_rect(Rect2(28, by, bw, 18), Color(0, 0, 0, 0.5))
 	var hpk := clampf(float(game.my_hp) / 100.0, 0.0, 1.0)
+	if game.hurt_t > 0.0:
+		var prior := clampf(float(game.hp_before_hit) / 100.0, hpk, 1.0)
+		var trail := lerpf(hpk, prior, smoothstep(0.0, 0.34, float(game.hurt_t)))
+		_ov.draw_rect(Rect2(28, by, bw * trail, 18), Color("ffcf66"))
 	_ov.draw_rect(Rect2(28, by, bw * hpk, 18), Color(0.35, 0.8, 1.0) if hpk > 0.35 else Color(1.0, 0.45, 0.4))
+	for i in range(1, 4):
+		var tick := Vector2(28 + bw * i / 4.0, by)
+		_ov.draw_line(tick, tick + Vector2.DOWN * 18, Color(UI.INK, 0.55), 2.0)
 	_ov.draw_rect(Rect2(28, by, bw, 18), Color(1, 1, 1, 0.8), false, 2.0)
 	if game.my_armor > 0.0:
 		var ak := clampf(float(game.my_armor) / float(game.ARMOR_ITEM), 0.0, 1.0)

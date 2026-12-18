@@ -270,6 +270,9 @@ func _finish_fx(f: Fighter, order: int) -> void:
 	_burst(p, 90, 9.0, 1.6)
 	if f == human:
 		goal_t = net_now()
+		const Impact := preload("res://scripts/world/impact.gd")
+		if order == 1:
+			Impact.play(self, p + Vector3.UP * 0.55, Impact.GOLD, 2.15, Fighter.fx_level)
 		Sfx.play("race_finish")
 		f.voice("win")
 	else:
