@@ -205,6 +205,11 @@ var _jump_buffer := 0.0
 var _t := 0.0
 var _anim_time := 0.0
 var _anim_amp := 0.0
+var _eyes: Node3D
+var _mouth: Node3D
+var _ankles: Array[Node3D] = []
+var _bounce := 1.0
+var _blink_offset := 0.0
 var _air_blend := 0.0
 # 움직임 연출 (보이기만, 조작엔 영향 없음): 착지 찌그러짐·점프 늘어남·방향 틀 때 기울기·먼지
 var _was_grounded := true
@@ -365,7 +370,7 @@ func _part(parent: Node3D, mesh: Mesh, pos: Vector3, mat: Material) -> MeshInsta
 ## 관절(피벗)마다 같은 재질 부품들을 메시 하나로 합친다 — 겉모습은 같고 그리기 호출만 줄어듦
 ## (한 명당 부품 약 40개 → 15개 안팎. 외곽선·그림자도 합친 메시 단위로 한 번씩만 그림)
 func _merge_parts() -> void:
-    for pivot: Node3D in [visual, torso, head, left_arm, right_arm, left_fore, right_fore, left_leg, right_leg]:
+    for pivot: Node3D in [visual, torso, head, left_arm, right_arm, left_fore, right_fore, left_leg, right_leg, _eyes, _mouth]:
         if pivot == null:
             continue
         var groups := {}
@@ -507,14 +512,27 @@ func _build_mannequin() -> void:
         st.scale = Vector3(1.0, 1.0, 1.08)
         _part(torso, _sphere(0.032), Vector3(side * 0.11, 0.8 - WAIST, -0.27), button)
 
+    # 앞주머니의 둥근 V자 스티치와 등쪽 멜빵 단추는 앞 단추와 한 메시로 합친다.
+    for side: float in [-1.0, 1.0]:
+        var seam := _part(torso, _capsule(0.009, 0.092), Vector3(side * 0.04, 0.675 - WAIST, -0.268), button)
+        seam.rotation.z = PI * 0.5 + side * 0.32
+        _part(torso, _sphere(0.026), Vector3(side * 0.12, 0.75 - WAIST, 0.27), button)
+
     # 머리 (얼굴은 -Z 쪽)
     head = _pivot(torso, Vector3(0, 1.2 - WAIST, 0))
+    # 양쪽 눈과 입을 각각 묶어 표정이 바뀌어도 부품별로 그리지 않는다.
+    _eyes = _pivot(head, Vector3.ZERO)
+    _mouth = _pivot(head, Vector3(0, -0.152, -0.348))
+    _blink_offset = fposmod(lk * 0.73 + slot * 0.41, 3.7)
+    match HAIR_STYLES[lk]:
+        "pigtails", "spiky", "cap": _bounce = 1.22
+        "beanie", "bald", "robot": _bounce = 0.78
     var skull := _part(head, _sphere(0.38), Vector3.ZERO, skin)
     skull.scale = Vector3(1.04, 0.96, 1.0)
     for side: float in [-1.0, 1.0]:
-        var e := _part(head, _sphere(0.055), Vector3(side * 0.13, 0.0, -0.345), ink)
+        var e := _part(_eyes, _sphere(0.055), Vector3(side * 0.13, 0.0, -0.345), ink)
         e.scale = Vector3(0.9, 1.35, 0.55)
-        var sh := _part(head, _sphere(0.018), Vector3(side * 0.13 + 0.018, 0.035, -0.38), shine)
+        var sh := _part(_eyes, _sphere(0.018), Vector3(side * 0.13 + 0.018, 0.035, -0.38), shine)
         sh.scale = Vector3(1, 1, 0.5)
         var brow := _part(head, _capsule(0.012, 0.09), Vector3(side * 0.13, 0.11, -0.35), hair)
         brow.rotation = Vector3(0, 0, PI * 0.5 + side * 0.12)
@@ -526,7 +544,7 @@ func _build_mannequin() -> void:
     nose.scale = Vector3(1.2, 0.9, 0.8)
     # 웃는 입: 짧은 막대 두 개를 살짝 V 로
     for side: float in [-1.0, 1.0]:
-        var mo := _part(head, _capsule(0.011, 0.065), Vector3(side * 0.024, -0.152, -0.343), ink)
+        var mo := _part(_mouth, _capsule(0.013, 0.065), Vector3(side * 0.024, 0, 0), ink)
         mo.rotation = Vector3(0.25, 0, PI * 0.5 + side * 0.38)
     _build_hair(HAIR_STYLES[lk], hair)
     if HAIR_STYLES[lk] == "beanie":
@@ -551,9 +569,11 @@ func _build_mannequin() -> void:
     right_leg = _pivot(visual, Vector3(0.13, 0.36, 0))
     for leg in [left_leg, right_leg]:
         _part(leg, _capsule(0.1, 0.32), Vector3(0, -0.14, 0), skin_mat)
-        var foot := _part(leg, _sphere(0.11), Vector3(0, -0.29, -0.04), shoe)
+        var ankle := _pivot(leg, Vector3(0, -0.22, 0))
+        _ankles.append(ankle)
+        var foot := _part(ankle, _sphere(0.11), Vector3(0, -0.07, -0.04), shoe)
         foot.scale = Vector3(1.0, 0.68, 1.4)
-        var so := _part(leg, _sphere(0.112), Vector3(0, -0.33, -0.04), sole)
+        var so := _part(ankle, _sphere(0.112), Vector3(0, -0.11, -0.04), sole)
         so.scale = Vector3(1.02, 0.25, 1.42)
 
 
@@ -685,7 +705,7 @@ func _build_special_head(style: String, hair: Material) -> void:
         _part(head, visor, Vector3(0, 0.02, -0.36), dark)          # 얼굴 앞 검은 화면
         var eye_mat := Toon.make(Color(0.3, 1.0, 0.85), {"rim_strength": 0.0, "shade_softness": 0.5, "shadow_strength": 1.0})
         for side: float in [-1.0, 1.0]:
-            var e := _part(head, _sphere(0.04), Vector3(side * 0.12, 0.02, -0.42), eye_mat)
+            var e := _part(_eyes, _sphere(0.04), Vector3(side * 0.12, 0.02, -0.42), eye_mat)
             e.scale = Vector3(1.4, 0.7, 0.4)
             var bolt := _part(head, _capsule(0.05, 0.12), Vector3(side * 0.44, 0.0, 0.0), metal)
             bolt.rotation.z = PI * 0.5
@@ -1934,6 +1954,33 @@ func _update_invuln_fx() -> void:
         skin_mat.set_shader_parameter("albedo", body_color)
         skin_mat.set_shader_parameter("rim_strength", 0.4)
 
+func _animate_face(k: float) -> void:
+    # 게임 난수와 독립적인 눈 깜박임. 피격 시 눈을 감고 입꼬리를 내린다.
+    var blink := absf(fposmod(_t + _blink_offset, 3.7) - 1.85)
+    var openness := lerpf(0.14, 1.0, smoothstep(0.02, 0.095, blink))
+    var smile := 1.0
+    var width := 1.0
+    if flinch_t > 0.0 or is_stunned() or downed:
+        openness = 0.16
+        smile = -1.15
+        width = 1.16
+        k = 1.0
+    elif charging or aiming or lift_strain > 0.5:
+        openness *= 0.55
+        smile = 0.18
+    elif cheer_pose > 0.0:
+        smile = 1.45
+        width = 1.25
+    elif velocity.y > 2.0 and _air_blend > 0.2:
+        openness *= 1.18
+        width = 0.66
+        smile = 1.4
+    _eyes.scale.y = openness
+    # 0을 가로지르는 스케일 대신 입 전체를 뒤집어 찡그린다.
+    _mouth.rotation.z = PI if smile < 0.0 else 0.0
+    _mouth.scale = _mouth.scale.lerp(Vector3(width, absf(smile), 1.0), k)
+
+
 func _animate(delta: float) -> void:
     var k := clampf(delta * 14.0, 0.0, 1.0)
 
@@ -1972,6 +2019,9 @@ func _animate(delta: float) -> void:
 
     var vz := 0.0
     var leg_add := 0.0                 # 두 다리를 함께 앞(+)/뒤(-)로 (앉기·눕기)
+    _animate_face(k)
+    var ankle_l := 0.0
+    var ankle_r := 0.0
     if downed:
         # 기절: 배를 깔고 엎드려 (몸 가운데가 제자리), 고개는 들어 앞을 보고, 팔을 번갈아 앞으로 뻗어 끌고 다리는 버둥
         var amt := clampf(hspeed / 1.2, 0.0, 1.0)
@@ -2169,14 +2219,34 @@ func _animate(delta: float) -> void:
         if c >= 0.999:
             jitter = sin(_t * 60.0) * 0.025
 
+    else:
+        # 일반 이동에만 적용해 양손을 쓰는 종목과 별도 포즈를 보존한다.
+        var rise := smoothstep(-3.0, 4.0, velocity.y) * _air_blend
+        var fall := _air_blend - rise
+        var stride := cos(_anim_time) * _anim_amp
+        ankle_l = -0.64 * maxf(stride, 0.0) - rise * 0.35
+        ankle_r = -0.64 * maxf(-stride, 0.0) - rise * 0.52
+        crouch *= _bounce
+        wobble = s * 0.1 * _bounce
+        bend -= _anim_amp * 0.14 + rise * 0.14
+        la += rise * 0.95
+        ra -= rise * 0.48
+        arm_spread += fall * 0.58
+        head_x += rise * 0.24 - fall * 0.2
+        s += rise * 0.34 - fall * 0.24
+
+    _ankles[0].rotation.x = lerpf(_ankles[0].rotation.x, ankle_l, k)
+    _ankles[1].rotation.x = lerpf(_ankles[1].rotation.x, ankle_r, k)
     if flinch_t > 0.0 and not downed:
         # 움찔: 윗몸·고개가 뒤로 젖혀지고 팔이 들리며 살짝 떨림 (맞은 순간 가장 크게)
-        var fk := clampf(flinch_t / 0.22, 0.0, 1.0) * flinch_amt
-        fk = fk * fk * (3.0 - 2.0 * fk)
+        var fk := clampf(flinch_t / 0.22, 0.0, 1.0)
+        fk = fk * fk * (3.0 - 2.0 * fk) * flinch_amt
         flinch_t = maxf(flinch_t - delta, 0.0)
         bend += 0.45 * fk
         lean += 0.18 * fk
-        head_x -= 0.45 * fk
+        wobble += 0.16 * fk
+        twist -= 0.22 * fk
+        head_x -= 0.18 * fk
         arm_spread += 0.5 * fk
         la += 0.5 * fk
         ra += 0.35 * fk
