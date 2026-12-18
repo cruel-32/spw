@@ -1,4 +1,7 @@
 extends SceneTree
+class StubApp extends Node:
+    func load_setting(_key, fallback):
+        return fallback
 func _initialize():
     create_timer(8.0).timeout.connect(func(): quit(1))
     run.call_deferred()
@@ -21,22 +24,30 @@ func run():
         field.release_focus()
         assert(root.global_canvas_transform.origin.y == 0)
         holder.free()
-    for mode in ["ok","cancel","unauthorized","browser","switch"]:
+    for mode in ["ok","cancel","unauthorized","browser","switch","private","offline"]:
         var auth = load("res://tools/tests/mock_login.gd").new()
         root.add_child(auth)
         auth.mode = mode
-        await auth.start_login("google",mode=="browser")
+        if mode == "browser":
+            await auth.start_login("google", true)
+        else:
+            await auth.start_login("google")
+        if mode in ["cancel", "unauthorized", "private", "offline"]:
+            var expected = {"cancel":"Google cancel button/10", "unauthorized":"finish HTTP 401", "private":"Google error", "offline":"start HTTP 0"}
+            assert(auth.login_diagnostic.contains(expected[mode]))
+            assert(auth.login_diagnostic.contains(auth.signingSha1()))
+            assert(not auth.login_diagnostic.contains("@") and not auth.login_diagnostic.contains("secret-token"))
         print("auth ",mode," ",auth.is_logged_in()," ",auth.browser_attempts)
         assert(not auth.native_pending())
         assert(auth.is_logged_in()==(mode=="ok"))
-        assert(auth.browser_attempts==int(mode in ["unauthorized","browser","switch"]))
+        assert(auth.browser_attempts==int(mode in ["browser","switch"]))
         auth.free()
     for scenario in ["default", "restart", "expired", "cancel_browser"]:
         var auth = load("res://tools/tests/mock_login.gd").new()
         root.add_child(auth)
         auth.mode = "default"
         if scenario in ["default", "cancel_browser"]:
-            await auth.start_login("google")
+            await auth.start_login("google", true)
             assert(auth.opened and auth.is_waiting())
             if scenario == "cancel_browser":
                 auth.cancel_login()
@@ -52,5 +63,17 @@ func run():
         assert(auth.is_logged_in() == (scenario in ["default", "restart"]))
         print("browser ",scenario," ok")
         auth.free()
+    var screen = load("res://scripts/ui/title_screen.gd").new()
+    var account = root.get_node("Account")
+    account.login_diagnostic = "Google cancel button/10"
+    screen.app = StubApp.new()
+    screen.add_child(screen.app)
+    root.add_child(screen)
+    screen._show_login_diagnostic()
+    var dialogs = screen.find_children("*", "AcceptDialog", false, false)
+    assert(dialogs.size() == 1 and dialogs[0].dialog_text.contains("button/10"))
+    dialogs[0].hide()
+    screen.queue_free()
+    await process_frame
     print("PASS")
     quit()

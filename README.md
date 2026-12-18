@@ -235,7 +235,12 @@ const SERVER_LIST := [
 - 관리 페이지 **'접속 기록'** 탭: 사람별(계정 번호, 로그인 안 했으면 기기 ID) 요약 — 마지막 닉네임·접속 중 표시·다른 닉네임, 처음·마지막 기록, 앱 실행 횟수·시간, 온라인 접속 횟수·시간, 게임 판 수(온라인·혼자, 끝까지 한 판)·방 수, 플레이 시간, 접속한 날 수. 닉네임·계정 번호로 찾기. 누르면 게임별 판(온라인·혼자)·1등·시간 표와 날짜별 기록 줄
 
 #### 계정·로그인 (온라인 대전 필수, 혼자 연습은 로그인 없이)
-- 게임 첫 화면 "계정" 줄의 구글·Apple 버튼 → 브라우저에서 로그인 → 게임이 `/api/auth/poll` 로 기다렸다가 토큰을 받음 (`user://account.cfg`)
+- Android의 Google 버튼은 Credential Manager로 로그인한다. 실패하면 같은 화면의 **로그인 진단 → 진단 복사**에서 이번 실행의 최근 오류를 확인한다. 브라우저 로그인도 직접 선택할 수 있다.
+  - `start HTTP`는 앱 로그인 요청, `Google`은 기기의 계정 선택·토큰 처리, `finish HTTP`는 서버 검증 단계다. HTTP 0은 응답을 받지 못한 경우다. `cancel`만으로 사용자가 직접 취소했는지 알 수 없다.
+  - 계정 선택 직후 반복해서 실패하면 Google Cloud의 Android OAuth 클라이언트 패키지 `cloud.cloudish.spw`와 진단에 나온 SHA-1을 대조한다. Play 앱 서명과 직접 설치 APK 서명이 다르면 각각 등록한다. 서버의 웹 클라이언트 ID도 같은 프로젝트에 있어야 한다.
+  - 기기 연결 시 `adb logcat | grep GoogleLogin`으로도 확인할 수 있다. 원문 예외, 이메일, 토큰은 진단에 포함하지 않는다.
+  - 플러그인 변경 후 Gradle 8.9로 `gradle -p tools/android_signin assembleRelease`를 실행하고 결과 AAR을 `addons/SpwSignIn/bin/SpwSignIn-release.aar`에 복사한다.
+- 브라우저 로그인 버튼 또는 PC·웹의 계정 버튼 → 브라우저에서 로그인 → 게임이 `/api/auth/poll` 로 기다렸다가 토큰을 받음 (`user://account.cfg`)
 - 게임 서버는 접속 때 토큰(`y_auth`)을 관리 서버 `/internal/account/verify` 로 확인. **ADMIN_URL 이 없는 로컬 테스트 서버는 로그인 없이 닉네임만**
 - 저장하는 것: 제공자 이름 + 제공자 사용자 번호의 해시(`ACCOUNT_PEPPER`, 없으면 DB 에 자동 생성) + 무작위 계정 번호(12자리, 정보 창에 표시). 이메일·이름은 요청도 저장도 안 함
 - 계정 삭제: 게임 정보 창 → 계정 삭제 (`DELETE /api/account`)

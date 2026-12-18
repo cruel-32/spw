@@ -1,7 +1,7 @@
 extends Node
 ## 계정 (자동 로드 "Account") — 온라인 대전은 구글·Apple 로그인이 필요하다. 혼자 연습은 로그인 없이.
 ##   Account.is_logged_in()            로그인했나 (이 기기에 토큰이 있나)
-##   Account.start_login("google")     로그인 → changed / login_failed. Android 기본 경로는 시스템 브라우저,
+##   Account.start_login("google")     로그인 → changed / login_failed. Android 기본 경로는 앱 안 Google 계정 선택창,
 ##                                     PC·웹은 브라우저로 로그인 화면을 열고 끝날 때까지 기다린다
 ##   Account.refresh()                 계정·토큰 다시 읽기 → changed
 ##   Account.logout() / delete_account()
@@ -169,20 +169,20 @@ func _open_login_url(url: String) -> Error:
     return OS.shell_open(url)
 
 
-func start_login(provider: String, browser_only := true) -> void:
+func start_login(provider: String, browser_only := false) -> void:
     if _opening_browser or is_waiting() or is_logged_in() or _native_busy:
         return
-    # Credential Manager는 일부 서명/기기에서 계정 선택 직후 취소로 반환된다. 명시적으로 선택한 경우만 사용한다.
-    if not browser_only and provider == "google" and _native_signin() != null:
+    if not browser_only and provider == "google" and (OS.get_name() == "Android" or _native_signin() != null):
         _use_browser = false
         _native_busy = true
+        login_diagnostic = ""
         login_waiting.emit(provider)
         var res: String = await _native_login(provider)
         _native_busy = false
         if res == "done":
             return
-        if res == "cancel":
-            login_failed.emit("계정 선택이 완료되지 않았어요. 브라우저로도 로그인할 수 있어요.")
+        if not _use_browser:
+            login_failed.emit(res)
             return
     _opening_browser = true
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
@@ -210,14 +210,29 @@ func _native_signin() -> Object:
     return Engine.get_singleton("SpwSignIn")
 
 
-## 앱 안 로그인 → "done" / "cancel" / "fallback"(브라우저 로그인으로 넘어감)
-func _native_login(provider: String) -> String:
-    var st := await _request(HTTPClient.METHOD_POST, "/api/auth/native/start", {"provider": provider})
-    if _use_browser or st.code != 200 or not st.data.has_all(["client_id", "id", "nonce"]) or String(st.data.client_id).is_empty():
-        return "fallback"           # 서버가 아직 모름 (이전 서버) → 브라우저
+var login_diagnostic := ""
+
+
+func _native_failure(stage: String, message: String) -> String:
+    login_diagnostic = "%s UTC | SPW %s | %s" % [Time.get_datetime_string_from_system(true), Boot.version(), stage]
     var plugin := _native_signin()
-    if plugin == null or not plugin.has_signal("sign_in_done") or not plugin.has_signal("sign_in_failed"):
+    if plugin != null and plugin.has_method("signingSha1"):
+        var sha: String = plugin.call("signingSha1")
+        if sha.length() == 59 and sha.replace(":", "").length() == 40 and sha.replace(":", "").is_valid_hex_number():
+            login_diagnostic += "\nSHA-1 " + sha
+    print("[GoogleLogin] ", login_diagnostic)
+    return message
+
+
+func _native_login(provider: String) -> String:
+    var plugin := _native_signin()
+    if plugin == null or not plugin.has_method("signIn") or not plugin.has_signal("sign_in_done") or not plugin.has_signal("sign_in_failed"):
+        return _native_failure("plugin", "앱 로그인 기능을 불러오지 못했어요.")
+    var st := await _request(HTTPClient.METHOD_POST, "/api/auth/native/start", {"provider": provider})
+    if _use_browser:
         return "fallback"
+    if st.code != 200 or not st.data.has_all(["client_id", "id", "nonce"]) or String(st.data.client_id).is_empty():
+        return _native_failure("start HTTP %d" % st.code, "로그인 요청을 시작하지 못했어요.")
     var out := {"done": false, "id_token": "", "code": "", "msg": ""}
     var on_done := func(id_token: String):
         out.id_token = id_token
@@ -238,14 +253,16 @@ func _native_login(provider: String) -> String:
     if _use_browser:
         return "fallback"
     if out.id_token == "":
-        if out.code == "cancel":
-            return "cancel"
-        push_warning("[account] Google 앱 로그인 미완료, 브라우저로 전환")
-        return "fallback"
+        var code: String = out.code if out.code in ["cancel", "no_account", "provider", "interrupted", "credential", "unexpected_type", "not_ready"] else "error"
+        if not out.done:
+            code = "timeout"
+        var parts := String(out.msg).split("/")
+        if parts.size() == 2 and parts[0] in ["button", "sheet", "parse"] and (parts[1] == "-" or (parts[1].length() <= 5 and parts[1].is_valid_int())):
+            code += " " + String(out.msg)
+        return _native_failure("Google " + code, "Google 계정 확인이 완료되지 않았어요.")
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/native/finish", {"id": String(st.data.id), "id_token": out.id_token})
     if r.code != 200 or String(r.data.get("token", "")) == "":
-        push_warning("[account] Google 검증 실패 HTTP %d, 브라우저로 전환" % r.code)
-        return "fallback"
+        return _native_failure("finish HTTP %d" % r.code, "서버에서 Google 로그인을 확인하지 못했어요.")
     info = r.data.get("account", {}) if r.data.get("account") is Dictionary else {}
     _set_token(String(r.data.token))
     return "done"

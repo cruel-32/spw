@@ -416,11 +416,42 @@ func _build_login_box() -> void:
     _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
     var hint := "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요"
     if OS.get_name() == "Android":
-        hint = "브라우저에서 Google 로그인 후 게임으로 돌아와 주세요."
+        var actions := UI.hbox(8)
+        actions.alignment = BoxContainer.ALIGNMENT_CENTER
+        _login_box.add_child(actions)
+        var browser := UI.pill_button("브라우저에서 Google 로그인", UI.BLUE)
+        browser.disabled = not have.has("google")
+        browser.pressed.connect(func():
+            _set_status("", UI.MUTED)
+            Account.start_login("google", true))
+        actions.add_child(browser)
+        if not Account.login_diagnostic.is_empty():
+            var diag := UI.pill_button("로그인 진단", UI.INK)
+            diag.pressed.connect(_show_login_diagnostic)
+            actions.add_child(diag)
+        return
     var note := UI.label("로그인 서버에 연결하는 중…" if loading else hint, 15, UI.MUTED)
     note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     _login_box.add_child(note)
+
+
+func _show_login_diagnostic() -> void:
+    var dialog := AcceptDialog.new()
+    dialog.title = "최근 Google 로그인 오류"
+    var report := Account.login_diagnostic
+    dialog.dialog_text = report.replace("\nSHA-1 ", "\nSHA-1\n").replace(":", ":\u200b")
+    dialog.dialog_autowrap = true
+    dialog.ok_button_text = "닫기"
+    var copy := dialog.add_button("진단 복사", true, "copy")
+    dialog.custom_action.connect(func(_action):
+        DisplayServer.clipboard_set(report)
+        copy.text = "복사했어요")
+    dialog.visibility_changed.connect(func():
+        if not dialog.visible:
+            dialog.queue_free())
+    add_child(dialog)
+    dialog.popup_centered_clamped(Vector2i(530, 220))
 
 
 func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool) -> Button:

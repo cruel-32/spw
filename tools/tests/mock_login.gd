@@ -13,15 +13,21 @@ func _ready():
     pass
 func _native_signin() -> Object:
     return self
+func signingSha1() -> String:
+    return "AB:".repeat(19) + "CD"
 func signIn(_id, _nonce):
     if mode == "switch":
         switch_to_browser.call_deferred()
     elif mode == "cancel":
-        sign_in_failed.emit("cancel", "")
+        sign_in_failed.emit("cancel", "button/10")
+    elif mode == "private":
+        sign_in_failed.emit("private@example.org", "secret-token")
     else:
         sign_in_done.emit("mock")
 func _request(_method: int, path: String, _body: Variant = null, _timeout := 10.0) -> Dictionary:
     await get_tree().process_frame
+    if mode == "offline":
+        return {"code":0,"data":{}}
     if path.ends_with("/native/start"):
         return {"code":200,"data":{"id":"1","nonce":"2","client_id":"3"}}
     if path.ends_with("/native/finish") and mode == "ok":
