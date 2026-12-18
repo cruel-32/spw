@@ -150,6 +150,7 @@ func _show_tab(i: int) -> void:
 			srow.add_child(sb)
 			_body.add_child(srow)
 			_slider_row("소리 크기", "volume", 0.0, 1.0, true)
+			_slider_row("뒷북 박자 보정 · 빠르면 − / 늦으면 +", "drum_sync_ms", -250, 250)
 			_check_row("화면 흔들림", "shake", "폭발·부딪힘 때 화면이 흔들려요")
 			_choice_row("그래픽 품질", "quality", Settings.QUALITY_NAMES,
 					"다음 판부터 적용 · 자동 = PC 높음, 웹·모바일 보통 · 낮음은 외곽선·먼지를 끄고 화면을 조금 흐리게 그려요")
@@ -168,12 +169,16 @@ func _slider_row(text: String, key: String, lo: float = Settings.SENS_MIN, hi: f
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
-	s.step = 0.05 if not percent else 0.01
+	s.step = 5.0 if key == "drum_sync_ms" else (0.01 if percent else 0.05)
 	s.value = Settings.get_f(key)
 	s.custom_minimum_size = Vector2(0, 34)
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.focus_mode = Control.FOCUS_NONE
-	var show := func(x: float): val.text = ("%d%%" % roundi(x * 100.0)) if percent else ("%.2f배" % x)
+	var show := func(x: float):
+		if key == "drum_sync_ms":
+			val.text = "%+d ms" % roundi(x)
+		else:
+			val.text = ("%d%%" % roundi(x * 100.0)) if percent else ("%.2f배" % x)
 	show.call(s.value)
 	s.value_changed.connect(func(x: float):
 		Settings.values[key] = x

@@ -29,7 +29,7 @@ const WordFilter := preload("res://scripts/core/word_filter.gd")
 const TokenGate := preload("res://scripts/core/token_gate.gd")
 
 ## 서버·클라이언트 통신 규약 버전. 메시지 형식이 바뀌면 올린다 → 다르면 로그인 단계에서 안내
-const PROTOCOL_VERSION := 69
+const PROTOCOL_VERSION := 70
 const LOGIN_TIMEOUT := 6.0
 const DEFAULT_PORT := 7777
 const DEFAULT_TEAMS := 2                    # 새 방의 기본 모드: 2팀전 (0 = 개인전)

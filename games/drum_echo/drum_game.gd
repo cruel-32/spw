@@ -72,6 +72,7 @@ var diffs := {}                     ## fighter slot -> 난이도 (서버·오프
 var final_rank: Array = []          ## 끝난 뒤 [{name, score, team, rank}]
 var final_players: Array = []       ## 팀전이 끝난 뒤 개인 순위 [{rank, name, team, detail, slot}]
 var last_judge := ""                ## 내 마지막 판정 (HUD)
+var last_timing := ""
 var last_judge_time := -10.0
 var winner_text := ""
 
@@ -540,7 +541,7 @@ func _snd(name: String, db: float = 0.0, pitch: float = 1.0) -> void:
     var p: AudioStreamPlayer = _sfx_pool.pop_front()
     _sfx_pool.append(p)
     if name in ["don", "ka"]:
-        var kit := Chart.kit_at(song_id, song_time())
+        var kit := Chart.kit_at(song_id, heard_time())
         var key := name + ("_" + str(kit) if kit in [1, 2] else "")
         p.stream = _sounds.get(key, SND[name])
     else:
@@ -565,7 +566,7 @@ func mix_time() -> float:
 func heard_time() -> float:
     if t0 < 0.0:
         return -999.0
-    return mix_time() - maxf(_lat, 0.0)
+    return mix_time() - maxf(_lat, 0.0) - clampf(Settings.get_f("drum_sync_ms"), -250.0, 250.0) / 1000.0
 
 
 ## 키를 누른 순간의 곡 시각: 화면 시계는 프레임마다 갱신되므로 마지막 갱신 뒤 흐른 시간을 더한다
@@ -630,8 +631,10 @@ func press(lane: int) -> void:
     if is_client():
         send_to_server(["key", lane, 1])        # 다른 사람 화면에서 내 캐릭터가 치도록 (판정과 별개)
     _strike(my_slot, lane)
-    _snd("don" if lane == 0 else "ka", MY_DRUM_DB)
-    _duck = 1.0
+    # 반주에 같은 북이 이미 들어 있다. 출력 지연이 크면 뒤따르는 타격을 줄인다.
+    var echo_risk := smoothstep(0.035, 0.12, maxf(_lat, 0.0) + Settings.get_f("drum_sync_ms") / 1000.0)
+    _snd("don" if lane == 0 else "ka", MY_DRUM_DB - 10.0 * echo_risk)
+    _duck = 1.0 - 0.7 * echo_risk
     _rolls.append({"who": my_slot, "lane": lane, "until": -1.0, "next": t + Chart.FEVER_HOLD_MIN, "db": -99.0, "mine": true})   # 피버 '드르륵'은 반주에 들어 있음 → 움직임만
     # 판정은 이 기기에서 한다 (박자에 민감하므로). 서버에는 결과만 보내고, 서버는 그대로 점수에 반영해 다른 사람에게 알린다
     # 연타 중이면: 판정 없이 친 횟수만 센다 (둥·딱 아무거나)
@@ -652,7 +655,7 @@ func press(lane: int) -> void:
             view_taken[rt] = taken
             if Chart.is_fever(notes[n_i]):
                 view_hold[lane] = [rt, n_i]
-        _show_judge(String(r[1]))
+        _show_judge(String(r[1]), float(r[2]))
         _send_result(["res", rt, n_i, r[1], lane])
 
 
@@ -719,7 +722,7 @@ func release(lane: int) -> void:
             var taken: Dictionary = view_taken.get(int(vh[0]), {})
             taken[-(int(vh[1]) + 1)] = j
             view_taken[int(vh[0])] = taken
-            _show_judge(j)
+            _show_judge(j, t - Chart.note_end_time(turns[int(vh[0])], notes[int(vh[1])]))
             _send_result(["resrel", int(vh[0]), int(vh[1]), j, lane])
 
 
@@ -751,7 +754,10 @@ func _response_turn_at(t: float, lane: int = -1) -> int:
     return best
 
 
-func _show_judge(j: String) -> void:
+func _show_judge(j: String, offset := 0.0) -> void:
+    last_timing = ""
+    if j in ["good", "bad"]:
+        last_timing = "%s %dms" % ["빠름" if offset < 0 else "늦음", roundi(absf(offset) * 1000.0)]
     last_judge = j
     last_judge_time = Time.get_ticks_msec() / 1000.0
     # 판정 소리는 내지 않는다 (연주 중엔 음악과 내 북소리만 — 판정은 글자로)

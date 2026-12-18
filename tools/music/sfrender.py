@@ -2,13 +2,13 @@
 note: (start_sec, dur_sec, chan, key, vel). 채널별 악기는 programs={chan: (bank, preset)} (9번 채널은 드럼)
 """
 import numpy as np
-import tinysoundfont
 
 SR = 44100
 SF2 = "/home/claude/sf/gugs/GeneralUser-GS.sf2"
 
 
 def render(notes, programs, length_sec, gain_db=0.0, cc=None):
+    import tinysoundfont
     synth = tinysoundfont.Synth(gain=gain_db, samplerate=SR)
     sf = synth.sfload(SF2)
     for ch, (bank, preset) in programs.items():

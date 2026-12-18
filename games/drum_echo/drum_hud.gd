@@ -19,6 +19,7 @@ var game
 
 var _banner: Label
 var _sub: Label
+var _timing: Label
 var _judge: Label
 var _score_box: VBoxContainer
 var _buttons: Array[Button] = []
@@ -39,6 +40,7 @@ func _ready() -> void:
     _banner = _label(32, true)
     _sub = _label(17)
     _judge = _label(46, true)
+    _timing = _label(18, false)
     _score_box = UI.vbox(4)
     _score_box.position = Vector2(24, 22)
     add_child(_score_box)
@@ -193,6 +195,10 @@ func _process(delta: float) -> void:
     # 판정 문구 (노트 길 위, 0.6초 동안)
     var age: float = Time.get_ticks_msec() / 1000.0 - game.last_judge_time
     _judge.visible = (age < 0.6 and game.last_judge != "") or game.my_roll_count > 0
+    _timing.visible = _judge.visible and game.my_roll_count == 0 and game.last_timing != ""
+    if _timing.visible:
+        _timing.text = game.last_timing
+        _timing.position = Vector2(hr.position.x + hr.size.x * 0.12 + 40, hr.end.y - 27)
     if _judge.visible:
         if game.my_roll_count > 0:
             _judge.text = "연타 %d!" % game.my_roll_count

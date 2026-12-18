@@ -425,17 +425,13 @@ def melody_notes(song, bars, c0, n, bar_len, step, base):
     return out
 
 
-def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: str = None, song_id: str = "funk"):
-    bpm = float(song["bpm"])
-    beat = 60.0 / bpm
-    bar_len = beat * 4
-    step = beat / 4
+def arrangement(song, song_id):
+    """음원과 어려움 노트가 같은 MIDI 연주를 참조한다."""
+    bar_len = 240.0 / float(song["bpm"])
+    step = bar_len / 16
     bars = song["bars"]
-    patterns = song["patterns"]
-    chords = song["chords"]                 # 이름 → {"voicing": [...], "root": n}
-    riffs = song.get("riffs", {})
     n_bars = len(bars)
-    length = n_bars * bar_len + 2.5
+    patterns, chords, riffs = song["patterns"], song["chords"], song.get("riffs", {})
     notes = []
 
     def add(b, s, d, ch, key, vel):
@@ -452,6 +448,21 @@ def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: s
 
 
     blocks = auto_perc(song_id, bars, add) if song.get("auto_perc", True) else drum_blocks(bars)
+    return notes, blocks
+
+
+def build(song: dict, out_audio_dir: str, drums_dir: str = None, preview_path: str = None, song_id: str = "funk"):
+    bpm = float(song["bpm"])
+    beat = 60.0 / bpm
+    bar_len = beat * 4
+    step = beat / 4
+    bars = song["bars"]
+    patterns = song["patterns"]
+    chords = song["chords"]                 # 이름 → {"voicing": [...], "root": n}
+    riffs = song.get("riffs", {})
+    n_bars = len(bars)
+    length = n_bars * bar_len + 2.5
+    notes, blocks = arrangement(song, song_id)
     kits = [make_kit(song_id, v) for v in range(3)]          # [(둥, 딱)] variant 0·1·2
     don, ka = kits[0]
 
