@@ -14,9 +14,9 @@ func _ready() -> void:
     mouse_filter = Control.MOUSE_FILTER_IGNORE
     _help = _make_label(16)
     if _touch:
-        _help.text = "왼쪽 스틱 이동 · 오른쪽 드래그 시점 · 점프로 장애물을 넘고 밀치기로 방해! · 떨어지면 깃발에서 다시"
+        _help.text = "스틱 이동 · 드래그 시점 · 점프 중 한 번 더 눌러 다이빙 · 추락 시 깃발에서 다시"
     else:
-        _help.text = "WASD 이동 · Space 점프 · 좌클릭/E 밀치기(길게 = 돌진) · 떨어지면 마지막 깃발에서 다시%s" \
+        _help.text = "WASD 이동 · Space 점프 / 공중 재입력 다이빙 · 좌클릭/E 밀치기(길게 돌진)%s" \
                 % ("" if game.is_online_match() else " · R 재시작")
     _help.position = Vector2(22, 20)
     _build_menu_bar()
@@ -103,6 +103,8 @@ func _process(delta: float) -> void:
                 var s = game.section_at(human.global_position.z)
                 if s:
                     sec_text = "구간 %d/%d · %s" % [int(s.idx) + 1, game.sections.size(), String(game.Course.NAMES.get(s.kind, ""))]
+                    if s.kind == "fork":
+                        sec_text = "← 초록 안전길    |    분홍 가속길 ×1.5 →  점프 3회"
         PartyGame.State.ENDED:
             center = game.winner_text
             center_col = UI.YELLOW

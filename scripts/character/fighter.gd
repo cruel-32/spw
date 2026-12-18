@@ -181,6 +181,11 @@ var shield_timer := 0.0             # 무적 아이템 (헬멧이 막은 직후�
 var charge_stacks := 0              # 차징 가속 아이템 개수 (경기 끝까지 유지, 중첩)
 var cooldown_stacks := 0            # 쿨타임 감소 아이템 개수 (〃)
 var glove_stacks := 0               # 글러브 아이템 개수 (〃)
+var race_dive_enabled := false
+var race_speed := 1.0
+var _dive_ready := false
+var _dive_left := 0.0
+var _dive_dir := Vector3.ZERO
 var _jump_arc := false
 var _air_time := 0.0                # 공중에 있던 시간 (착지음 크기)
 var _full_sfx := false              # 이번 차징에서 '풀차징' 소리를 냈는지              # 스스로 점프해서 떠 있는 중 (중력 배수 적용)
@@ -1134,6 +1139,19 @@ func _physics_process(delta: float) -> void:
 
     # 점프 (코요테 타임 + 입력 버퍼)
     _coyote = COYOTE if on_floor else _coyote - delta
+    if race_dive_enabled:
+        _dive_left = maxf(0.0, _dive_left - delta)
+        if on_floor or not controllable or not _jump_arc or is_on_wall():
+            _dive_left = 0.0
+            _dive_ready = false
+        # 착지 직전 재입력은 다음 점프에 양보한다.
+        if _dive_ready and intent_jump and _air_time >= 0.10 and velocity.y > -5.0 and lock_timer <= 0 and not charging and dash_timer <= 0:
+            _dive_ready = false
+            _dive_left = 0.24
+            _dive_dir = intent_move.normalized() if intent_move.length() > 0.1 else facing()
+            velocity.y = minf(velocity.y, 1.0)
+            intent_jump = false
+            _sfx("jump")
     if controllable and intent_jump and not can_jump:
         if game and game.has_method(&"on_action"):
             game.on_action(self)
@@ -1150,6 +1168,7 @@ func _physics_process(delta: float) -> void:
         if randf() < 0.45:
             _voice("jump")             # 점프 기합 (매번 내면 시끄러워 가끔)
         _jump_arc = true
+        _dive_ready = race_dive_enabled
         _jump_buffer = 0.0
         _coyote = 0.0
         _sfx("jump")
@@ -1178,13 +1197,15 @@ func _physics_process(delta: float) -> void:
     if controllable and game and game.has_method(&"adjust_move"):
         intent_move = game.adjust_move(self, intent_move)      # 예: 격자 모퉁이 미끄러짐 보정
     if controllable:
-        desired = intent_move.limit_length(1.0) * move_speed * (charge_move_mult if charging else 1.0) * (0.75 if aiming else 1.0)
+        desired = intent_move.limit_length(1.0) * move_speed * race_speed * (charge_move_mult if charging else 1.0) * (0.75 if aiming else 1.0)
     var accel := ground_accel if on_floor else air_accel
     if is_stunned():
         accel = 3.0
     control_vel = control_vel.lerp(desired, clampf(accel * delta, 0.0, 1.0))
 
     var h := control_vel + knock
+    if _dive_left > 0.0:
+        h += _dive_dir * 6.0
     if air_carry != Vector3.ZERO:
         h += air_carry
         _air_carry_t -= delta
@@ -2167,6 +2188,8 @@ func _animate(delta: float) -> void:
     right_arm.rotation.x = lerpf(right_arm.rotation.x, ra, k)
     left_arm.rotation.z = lerpf(left_arm.rotation.z, -arm_spread, k)
     right_arm.rotation.z = lerpf(right_arm.rotation.z, arm_spread, k)
+    if _dive_left > 0.0:
+        lean = -1.05
     visual.rotation.x = lerpf(visual.rotation.x, lean, k)
     visual.rotation.z = lerpf(visual.rotation.z - _bank, wobble, k)     # _bank 는 _animate_motion 이 따로 더함
     visual.position = Vector3(jitter, crouch, lerpf(visual.position.z, vz, k))

@@ -102,15 +102,8 @@ func _ready() -> void:
 
 # ================================================================ 코스
 func _build_course() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = _seed
-	var pool: Array = Course.KINDS.duplicate()
-	for i in range(pool.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp = pool[i]
-		pool[i] = pool[j]
-		pool[j] = tmp
-	kinds = pool.slice(0, SECTIONS)
+	kinds = Course.route(_seed)
+	assert(kinds.size() == SECTIONS)
 	var force := OS.get_environment("RACE_KINDS")          # 개발용 (혼자 연습): 구간 지정 "discs,doors"
 	if force != "" and not is_online_match():
 		kinds = Array(force.split(","))
@@ -384,6 +377,7 @@ func _spawn_fighters(entries: Array) -> void:
 		var e: Dictionary = entries[i]
 		var f := Fighter.new()
 		f.game = self
+		f.race_dive_enabled = true
 		f.slot = i
 		f.peer_id = e.peer
 		f.display_name = e.name
@@ -472,6 +466,7 @@ func respawn_point(f: Fighter) -> Vector3:
 func _local_tick(f: Fighter, t: float, dt: float) -> void:
 	if f.remote or left.has(f.slot):
 		return
+	f.race_speed = 1.0
 	var pos := f.global_position
 	if f.velocity.y > 14.0:                # 움직이는 장애물에 끼어 하늘로 튕겨 나가는 일 막기 (점프대도 10 안쪽)
 		f.velocity.y = 14.0

@@ -1,5 +1,5 @@
 extends RefCounted
-## 꽈당 레이스 코스 구간 15가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
+## 꽈당 레이스 코스 구간 16가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
 ##
 ## 모든 구간의 공통 약속
 ##   - 구간 노드의 위치 = (0, 들어오는 바닥 높이, 구간 시작 z). 안쪽 좌표: x = 옆, y = 위(0 = 바닥 윗면), z = 0 → -length (앞으로)
@@ -12,9 +12,28 @@ extends RefCounted
 const Toon := preload("res://scripts/world/toon.gd")
 const Shapes := preload("res://scripts/world/shapes.gd")
 
-const KINDS := ["sweep", "pendulum", "doors", "blink", "balls", "steps", "conveyor", "pads", "discs", "cannon",
-	"windmill", "press", "logs", "drum", "holes"]
+const ENTRY := ["sweep", "doors", "balls", "logs"]
+const MIDDLE := ["pendulum", "blink", "conveyor", "cannon", "holes", "discs"]
+const FINAL := ["steps", "pads", "windmill", "press", "drum"]
+const KINDS := ENTRY + MIDDLE + FINAL + ["fork"]
+
+
+## 같은 시드면 서버·클라이언트 모두 같은 순서. 갈림길은 중반 또는 역전 구간에 나온다.
+static func route(course_seed: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = course_seed
+	var route_ids := []
+	for tier in [ENTRY, MIDDLE, FINAL]:
+		var pool: Array = tier.duplicate()
+		var count := 3 if tier == MIDDLE else 2
+		for i in count:
+			route_ids.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+	route_ids.insert(3 if rng.randi_range(0, 1) == 0 else 6, "fork")
+	return route_ids
+
+
 const NAMES := {
+	"fork": "두 갈래 하늘길",
 	"sweep": "빙글빙글 막대", "pendulum": "흔들 망치 다리", "doors": "가짜 문 찾기", "blink": "깜빡 발판",
 	"balls": "굴러오는 공 언덕", "steps": "움직이는 징검다리", "conveyor": "벨트 펀치", "pads": "점프대 섬",
 	"discs": "회전 원판", "cannon": "대포 다리",
@@ -31,6 +50,7 @@ const C_METAL := Color(0.3, 0.34, 0.44)
 
 static func make(kind: String) -> Section:
 	match kind:
+		"fork": return Fork.new()
 		"sweep": return Sweep.new()
 		"pendulum": return Pendulum.new()
 		"doors": return Doors.new()
@@ -2215,3 +2235,39 @@ class HoleWalls extends Section:
 				return {"x": hx, "wait": not lined, "jump": lined and hb > 0.0 and dz < 1.9 and f.is_on_floor()}
 			return {"x": hx}
 		return {"x": 0.0}
+
+
+## 같은 높이로 합류하는 두 경로. 오른쪽은 3번 점프해야 가속을 유지한다.
+class Fork extends Section:
+	const SAFE_X := -4.5
+	const FAST_X := 4.5
+	const RUN_IN := 10.0
+	const STRIDE := 11.0
+	const LAND := 7.0
+
+	func build() -> void:
+		width = 18.0
+		length = RUN_IN + 3 * STRIDE + 8.0
+		var join := length - 8.0
+		floor_box(0, 0, -RUN_IN, width)
+		floor_box(SAFE_X, -RUN_IN, -join, 8.0, 0, C_FLOOR2)
+		floor_box(0, -join, -length, width)
+		for i in 3:
+			var z := -RUN_IN - STRIDE * i
+			floor_box(FAST_X, z, z - LAND, 3.6, 0, C_EDGE)
+			if not srv():
+				for side in [-1, 1]:
+					var arrow := box(Vector3(FAST_X + side * 0.46, 0.024, z - 4.5),
+							Vector3(0.32, 0.045, 1.52), Color.WHITE, false)
+					arrow.rotation.y = side * 0.78
+				box(Vector3(FAST_X, 0.024, z - LAND + 0.35), Vector3(3.4, 0.045, 0.35), C_FLOOR, false)
+
+	func affect(f: Fighter, _t: float, _dt: float) -> void:
+		var p := local(f.global_position)
+		if absf(p.x - FAST_X) <= 2.0 and -p.z >= RUN_IN - 2.0 and -p.z < length - 8.0 and p.y >= -0.2:
+			f.race_speed = 1.5
+
+	func bot_hint(f: Fighter, _t: float) -> Dictionary:
+		var d := -local(f.global_position).z
+		return {"x": SAFE_X + (f.slot % 5 - 2) * 0.85 if d < length - 7.0 else 0.0,
+				"align": d < RUN_IN and f.global_position.x > -0.8}
