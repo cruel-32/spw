@@ -1,5 +1,5 @@
 extends RefCounted
-## 꽈당 레이스 코스 구간 16가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
+## 꽈당 레이스 코스 구간 18가지. 판마다 시드로 몇 개를 골라 이어 붙인다 (race_game.gd)
 ##
 ## 모든 구간의 공통 약속
 ##   - 구간 노드의 위치 = (0, 들어오는 바닥 높이, 구간 시작 z). 안쪽 좌표: x = 옆, y = 위(0 = 바닥 윗면), z = 0 → -length (앞으로)
@@ -13,8 +13,8 @@ const Toon := preload("res://scripts/world/toon.gd")
 const Shapes := preload("res://scripts/world/shapes.gd")
 
 const ENTRY := ["sweep", "doors", "balls", "logs"]
-const MIDDLE := ["pendulum", "blink", "conveyor", "cannon", "holes", "discs"]
-const FINAL := ["steps", "pads", "windmill", "press", "drum"]
+const MIDDLE := ["pendulum", "blink", "conveyor", "cannon", "holes", "discs", "slalom"]
+const FINAL := ["steps", "pads", "windmill", "press", "drum", "pulse"]
 const KINDS := ENTRY + MIDDLE + FINAL + ["fork"]
 
 
@@ -33,6 +33,7 @@ static func route(course_seed: int) -> Array:
 
 
 const NAMES := {
+	"slalom": "지그재그 골목", "pulse": "번쩍 전류문",
 	"fork": "두 갈래 하늘길",
 	"sweep": "빙글빙글 막대", "pendulum": "흔들 망치 다리", "doors": "가짜 문 찾기", "blink": "깜빡 발판",
 	"balls": "굴러오는 공 언덕", "steps": "움직이는 징검다리", "conveyor": "벨트 펀치", "pads": "점프대 섬",
@@ -51,6 +52,8 @@ const C_METAL := Color(0.3, 0.34, 0.44)
 static func make(kind: String) -> Section:
 	match kind:
 		"fork": return Fork.new()
+		"slalom": return Slalom.new()
+		"pulse": return Pulse.new()
 		"sweep": return Sweep.new()
 		"pendulum": return Pendulum.new()
 		"doors": return Doors.new()
@@ -2271,3 +2274,91 @@ class Fork extends Section:
 		var d := -local(f.global_position).z
 		return {"x": SAFE_X + (f.slot % 5 - 2) * 0.85 if d < length - 7.0 else 0.0,
 				"align": d < RUN_IN and f.global_position.x > -0.8}
+
+
+## 바깥쪽으로 크게 돌아도 되고 벽 모서리를 바짝 붙어 돌아도 된다.
+class Slalom extends Section:
+	const GATES := [8.0, 16.0, 24.0, 32.0]
+	var first := 1.0
+
+	func build() -> void:
+		length = 40.0
+		first = -1.0 if rng.randi_range(0, 1) == 0 else 1.0
+		floor_box(0, 0, -length, width)
+		for i in GATES.size():
+			var side := opening(i)
+			var z := -float(GATES[i])
+			box(Vector3(-side * 2.0, 1.7, z), Vector3(8, 3.4, 0.8), C_HAZ2)
+			if not srv():
+				box(Vector3(side * 1.9, 1.7, z + 0.41), Vector3(0.2, 3.4, 0.04), C_EDGE, false)
+				for j in 2:
+					var arrow := box(Vector3(side * 3.9, 0.02, z + 1.4),
+							Vector3(0.26, 0.04, 1.4), Color.WHITE, false)
+					arrow.position.x += 0.45 if j else -0.45
+					arrow.rotation.y = 0.78 if j else -0.78
+
+	func opening(i: int) -> float:
+		return first if i % 2 == 0 else -first
+
+	func bot_hint(f: Fighter, _t: float) -> Dictionary:
+		var d := -local(f.global_position).z
+		for i in GATES.size():
+			if d < float(GATES[i]) + 0.95:
+				return {"x": opening(i) * (3.55 + (f.slot % 3) * 0.35), "align": true}
+		return {"x": 0.0}
+
+
+## 두 반쪽이 번갈아 켜진다. 점등 전 노란 예고선, 점등 중 빨간 낮은 장벽.
+class Pulse extends Section:
+	const ROWS := [8.0, 16.5, 24.0, 30.5]
+	const PERIOD := 2.8
+	var bars: Array[Node3D] = []
+	var warnings: Array[Node3D] = []
+
+	func build() -> void:
+		length = 38.0
+		floor_box(0, 0, -length, width, 0, C_FLOOR2)
+		if srv():
+			return
+		for d: float in ROWS:
+			box(Vector3(0, 0.02, -d), Vector3(width, 0.04, 0.72), C_METAL, false)
+			for x in [-3, 3]:
+				var mount := Node3D.new()
+				add_child(mount)
+				mount.position = Vector3(x, 0, -d)
+				bars.append(box(Vector3(0, 0.45, 0), Vector3(6, 0.9, 0.6), C_HAZ, false, mount))
+				warnings.append(box(Vector3(0, 0.06, 0), Vector3(6, 0.04, 0.68), Color.YELLOW, false, mount))
+
+	func phase(t: float, row: int) -> float:
+		return fposmod(t + row * 0.87, PERIOD)
+
+	func update(t: float) -> void:
+		if bars.is_empty():
+			return
+		# 한 행은 같은 위상에서 양쪽을 결정해야 전환 순간에도 한쪽만 켜진다.
+		for row in ROWS.size():
+			var p := phase(t, row)
+			var left := p < PERIOD * 0.5
+			var i := row * 2
+			bars[i].visible = left
+			bars[i + 1].visible = not left
+			warnings[i].visible = p >= PERIOD - 0.5
+			warnings[i + 1].visible = left and p >= PERIOD * 0.5 - 0.5
+
+	func affect(f: Fighter, t: float, _dt: float) -> void:
+		var p := local(f.global_position)
+		if p.y >= 0.9 or p.y < -0.5 or absf(p.x) > 6.3:
+			return
+		for i in ROWS.size():
+			if absf(p.z + float(ROWS[i])) <= 0.6:
+				var center := -3.0 if phase(t, i) < PERIOD * 0.5 else 3.0
+				if absf(p.x - center) <= 3.3:
+					hit(f, Vector3(0, 4, 7), 0.28)
+				return
+
+	func bot_hint(f: Fighter, _t: float) -> Dictionary:
+		var d := -local(f.global_position).z
+		for row: float in ROWS:
+			if row > d:
+				return {"x": -2.5 if f.slot % 2 == 0 else 2.5, "jump": row - d < 2.1 and f.is_on_floor()}
+		return {}

@@ -1,6 +1,6 @@
 extends PartyGame
 ## [게임 모듈] 꽈당 레이스 — 장애물 달리기
-## - 하늘에 떠 있는 코스: 출발 → 구간 SECTIONS 개 → 결승 오르막. 구간은 16가지(course.gd) 중에서 판마다 무작위로 골라 이어 붙임
+## - 하늘에 떠 있는 코스: 출발 → 구간 SECTIONS 개 → 결승 오르막. 구간은 18가지(course.gd) 중에서 판마다 무작위로 골라 이어 붙임
 ##   (방이 정한 시드 online_match.seed 로 모든 기기가 같은 코스를 만든다)
 ## - 구간 사이마다 체크포인트(깃발). 떨어지면 잠깐 뒤 마지막으로 지난 깃발에서 다시 시작 (탈락 없음)
 ## - 먼저 결승선을 넘을수록 높은 순위: 점수는 무궁화와 같음 (12명이면 1등 12점, 2등 11점 …). 팀전은 팀원 점수 합
@@ -63,6 +63,30 @@ var winner_text := ""
 var human_result := ""
 
 var _seed := 0
+var record_cs := 0
+var record_key := ""
+const RECORD_PATH := "user://race_records.cfg"
+
+
+static func clock_text(cs: int) -> String:
+	return "%d:%02d.%02d" % [cs / 6000, (cs / 100) % 60, cs % 100]
+
+
+# 무작위 8구간 완주 개인 기록. 연습과 온라인은 따로 저장하고 강제 코스는 제외한다.
+static func record_time(path: String, key: String, cs: int = 0) -> int:
+	if key.is_empty():
+		return 0
+	var cfg := ConfigFile.new()
+	var err := cfg.load(path)
+	if err != OK and err != ERR_FILE_NOT_FOUND:
+		return 0
+	var old := int(cfg.get_value("random8", key, 0))
+	if cs > 0 and (old <= 0 or cs < old):
+		cfg.set_value("random8", key, cs)
+		if cfg.save(path) == OK:
+			return cs
+	return old
+
 var _fall_t := {}                 ## slot -> 떨어지기 시작한 시각 (로컬)
 var _door_sent := {}
 var _ended := false
@@ -82,6 +106,9 @@ func _ready() -> void:
 	_seed = int(online_match.get("seed", 0)) if is_online_match() else randi()
 	if is_server():
 		countdown_time = 3.0
+	if not is_server() and (is_online_match() or OS.get_environment("RACE_KINDS").is_empty()):
+		record_key = "online" if is_online_match() else "practice"
+		record_cs = record_time(RECORD_PATH, record_key)
 	course_y = terrain.get_height(0, 0) + LIFT
 	_build_course()
 	_spawn_fighters(_entries())
@@ -582,7 +609,14 @@ func _on_finished(f: Fighter) -> void:
 	var order := int(finished[f.slot][0])
 	_feed("%s 도착! (%d등, +%d점)" % [f.display_name, order, arrival_points(f)], Color(0.55, 1.0, 0.6) if f != human else Color(1.0, 0.9, 0.35))
 	if f == human:
-		human_result = "도착! %d등" % order
+		var cs := roundi(float(finished[f.slot][1]) * 100.0)
+		human_result = "%d등 · %s" % [order, clock_text(cs)]
+		var previous := record_cs
+		record_cs = record_time(RECORD_PATH, record_key, cs)
+		if cs > 0 and cs == record_cs and previous != record_cs:
+			human_result += " · 첫 기록!" if previous == 0 else " · 신기록! −%.2f초" % ((previous - cs) * 0.01)
+		elif record_cs > 0:
+			human_result += " · 최고 %s" % clock_text(record_cs)
 	if not is_server():
 		popup_text(f.global_position + Vector3(0, 2.6, 0), "%d등!" % order, Color(1.0, 0.9, 0.35))
 		_finish_fx(f, order)

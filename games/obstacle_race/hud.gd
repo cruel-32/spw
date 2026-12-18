@@ -27,6 +27,7 @@ func _ready() -> void:
     _top.add_theme_color_override("font_color", UI.CREAM)
     _top.add_theme_stylebox_override("normal", UI.box(UI.INK, 22, 20, UI.INK, 0, 4))
     _chant = _make_label(22, true)
+    _chant.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     _chant.add_theme_constant_override("outline_size", 0)
     _chant.add_theme_color_override("font_color", UI.INK)
     _chant.add_theme_stylebox_override("normal", UI.box(UI.YELLOW, 16, 16, UI.INK, 3, 4))
@@ -80,6 +81,8 @@ func _process(delta: float) -> void:
         PartyGame.State.COUNTDOWN:
             center = str(int(ceil(game.countdown_time - game.state_time)))
             sub = "장애물을 피해 결승선까지! 떨어지면 마지막 깃발에서 다시 시작해요"
+            if game.record_cs > 0:
+                sub = "무작위 코스 · 내 최고 기록 " + game.clock_text(game.record_cs)
             if game.is_client() and game.play_start_t < 0.0:
                 center = "…"
                 sub = "다른 플레이어를 기다리는 중"
@@ -100,11 +103,25 @@ func _process(delta: float) -> void:
             if human and game.is_finished(human):
                 sub = game.human_result + " · 다른 사람을 기다려요"
             elif human:
+                var cs := maxi(0, int((now - float(game.play_start_t)) * 100))
+                var pace: String = game.clock_text(cs)
+                if game.record_cs > 0:
+                    pace += "  /  최고 " + game.clock_text(game.record_cs)
+                if not game.finished.is_empty():
+                    for result in game.finished.values():
+                        if int(result[0]) == 1:
+                            pace += "  ·  1등 " + game.clock_text(roundi(float(result[1]) * 100))
+                            break
                 var s = game.section_at(human.global_position.z)
                 if s:
                     sec_text = "구간 %d/%d · %s" % [int(s.idx) + 1, game.sections.size(), String(game.Course.NAMES.get(s.kind, ""))]
                     if s.kind == "fork":
                         sec_text = "← 초록 안전길    |    분홍 가속길 ×1.5 →  점프 3회"
+                    elif s.kind == "pulse":
+                        sec_text = "노랑은 예고 · 빨강은 점프!"
+                    elif s.kind == "slalom":
+                        sec_text = "지그재그 골목 · 흰 화살표를 따라가세요"
+                sec_text = sec_text + "\n" + pace if sec_text != "" else pace
         PartyGame.State.ENDED:
             center = game.winner_text
             center_col = UI.YELLOW
