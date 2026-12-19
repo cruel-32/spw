@@ -30,9 +30,9 @@ func run():
         auth.mode = mode
         assert(not auth.has_method("javaOnly") and auth._plugin_method(auth, "javaOnly"))
         if mode == "browser":
-            await auth.start_login("google", true)
-        else:
             await auth.start_login("google")
+        else:
+            await auth.start_login("google", auth.LoginRoute.NATIVE)
         if mode in ["cancel", "unauthorized", "private", "offline", "missing", "nested"]:
             var expected = {"nested":"Google cancel button/16/28444", "missing":"plugin signIn", "cancel":"Google cancel button/10", "unauthorized":"finish HTTP 401", "private":"Google error", "offline":"start HTTP 0"}
             assert(auth.login_diagnostic.contains(expected[mode]))
@@ -46,35 +46,49 @@ func run():
     var retry = load("res://tools/tests/mock_login.gd").new()
     root.add_child(retry)
     retry.mode = "cancel16"
-    await retry.start_login("google")
+    await retry.start_login("google", retry.LoginRoute.NATIVE)
     assert(retry.login_diagnostic.contains("button/16") and retry.sheet_attempts == 0)
     retry.mode = "ok"
-    await retry.start_login("google")
+    await retry.start_login("google", retry.LoginRoute.NATIVE)
     assert(retry.sheet_attempts == 1 and retry.is_logged_in() and retry.browser_attempts == 0)
     retry.free()
     var recovery = load("res://tools/tests/mock_login.gd").new()
     root.add_child(recovery)
     recovery.mode = "cancel"
-    await recovery.start_login("google")
+    await recovery.start_login("google", recovery.LoginRoute.NATIVE)
     assert(not recovery.login_diagnostic.is_empty() and recovery.tab_attempts == 0)
     recovery.mode = "browser"
-    await recovery.start_login("google", true)
+    await recovery.start_login("google")
     assert(recovery.login_diagnostic.ends_with("Browser start HTTP 401"))
     assert(not recovery.login_diagnostic.contains("button/"))
     recovery.mode = "tab"
-    await recovery.start_login("google", true)
+    await recovery.start_login("google")
     assert(recovery.login_diagnostic.is_empty())
     assert(recovery.tab_attempts == 1 and not recovery.opened and recovery.is_waiting())
     recovery.poll_now()
     await create_timer(0.25).timeout
     assert(recovery.is_logged_in())
     recovery.free()
+    for provider in ["google", "apple"]:
+        for external in [false, true]:
+            var client = load("res://tools/tests/mock_login.gd").new()
+            root.add_child(client)
+            client.mode = "tab"
+            if external:
+                await client.start_login(provider, client.LoginRoute.EXTERNAL)
+            else:
+                await client.start_login(provider)
+            assert(client.tab_attempts == int(not external) and client.opened == external)
+            client.poll_now()
+            await create_timer(0.25).timeout
+            assert(client.is_logged_in())
+            client.free()
     for scenario in ["default", "restart", "expired", "cancel_browser"]:
         var auth = load("res://tools/tests/mock_login.gd").new()
         root.add_child(auth)
         auth.mode = "default"
         if scenario in ["default", "cancel_browser"]:
-            await auth.start_login("google", true)
+            await auth.start_login("google")
             assert(auth.opened and auth.is_waiting())
             if scenario == "cancel_browser":
                 auth.cancel_login()
@@ -96,6 +110,22 @@ func run():
     screen.app = StubApp.new()
     screen.add_child(screen.app)
     root.add_child(screen)
+    for enabled in [false, true]:
+        account.providers = [{"id":"google"}]
+        if enabled:
+            account.providers.append({"id":"apple"})
+        screen._refresh_account()
+        await process_frame
+        var apple_visible := false
+        for label in screen._login_box.find_children("*", "Label", true, false):
+            if label.text.begins_with("Apple"):
+                apple_visible = true
+        assert(apple_visible == enabled)
+    screen._choose_external_provider()
+    var picker = screen.find_children("*", "ConfirmationDialog", false, false)[0]
+    assert(picker.ok_button_text == "Google")
+    picker.hide()
+    await process_frame
     screen._show_login_diagnostic()
     var dialogs = screen.find_children("*", "AcceptDialog", false, false)
     assert(dialogs.size() == 1 and dialogs[0].dialog_text.contains("button/10"))

@@ -1,7 +1,7 @@
 extends Node
 ## 계정 (자동 로드 "Account") — 온라인 대전은 구글·Apple 로그인이 필요하다. 혼자 연습은 로그인 없이.
 ##   Account.is_logged_in()            로그인했나 (이 기기에 토큰이 있나)
-##   Account.start_login("google")     로그인 → changed / login_failed. Android 기본 경로는 앱 안 Google 계정 선택창,
+##   Account.start_login("google")     로그인 → changed / login_failed. Android 기본 경로는 브라우저 맞춤 탭,
 ##                                     PC·웹은 브라우저로 로그인 화면을 열고 끝날 때까지 기다린다
 ##   Account.refresh()                 계정·토큰 다시 읽기 → changed
 ##   Account.logout() / delete_account()
@@ -177,10 +177,13 @@ func _external_login_url(url: String) -> Error:
     return OS.shell_open(url)
 
 
-func start_login(provider: String, browser_only := false) -> void:
+enum LoginRoute { CUSTOM_TAB, EXTERNAL, NATIVE }
+
+
+func start_login(provider: String, route := LoginRoute.CUSTOM_TAB) -> void:
     if _opening_browser or is_waiting() or is_logged_in() or _native_busy:
         return
-    if not browser_only and provider == "google" and (OS.get_name() == "Android" or _native_signin() != null):
+    if route == LoginRoute.NATIVE and provider == "google" and (OS.get_name() == "Android" or _native_signin() != null):
         _use_browser = false
         _native_busy = true
         login_diagnostic = ""
@@ -193,6 +196,8 @@ func start_login(provider: String, browser_only := false) -> void:
             login_failed.emit(res)
             return
     _retry_sheet = false
+    if route != LoginRoute.NATIVE:
+        _use_browser = false
     login_diagnostic = ""
     _opening_browser = true
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
@@ -204,7 +209,9 @@ func start_login(provider: String, browser_only := false) -> void:
     _poll_started = Time.get_ticks_msec() / 1000.0
     # 브라우저를 여는 순간 앱이 백그라운드로 전환되므로 먼저 기록한다.
     _save_pending(_login_id)
-    if _open_login_url(String(r.data.url)) != OK:
+    var url := String(r.data.url)
+    var result := _external_login_url(url) if route == LoginRoute.EXTERNAL or _use_browser else _open_login_url(url)
+    if result != OK:
         _save_pending("")
         _login_id = ""
         _browser_failure("open", "브라우저를 열 수 없어요. 기본 브라우저를 확인해 주세요.")
