@@ -4,7 +4,11 @@ signal sign_in_failed(code: String, msg: String)
 var mode := ""
 var browser_attempts := 0
 var opened := false
-func _open_login_url(_url: String) -> Error:
+var tab_attempts := 0
+func openLoginTab(_url: String) -> bool:
+    tab_attempts += 1
+    return mode == "tab"
+func _external_login_url(_url: String) -> Error:
     opened = true
     return OK
 func _save_pending(_id: String) -> void:
@@ -14,7 +18,7 @@ func _ready():
 func _native_signin() -> Object:
     return self
 func has_java_method(method: String) -> bool:
-    return method in ["signingSha1", "javaOnly"] or (method == "signIn" and mode != "missing")
+    return method in ["signingSha1", "javaOnly", "openLoginTab"] or (method == "signIn" and mode != "missing")
 func signingSha1() -> String:
     return "AB:".repeat(19) + "CD"
 func signIn(_id, _nonce):
@@ -36,7 +40,7 @@ func _request(_method: int, path: String, _body: Variant = null, _timeout := 10.
         return {"code":200,"data":{"token":"verified","account":{"id":1}}}
     if path == "/api/auth/start":
         browser_attempts += 1
-        if mode == "default":
+        if mode in ["default", "tab"]:
             return {"code":200,"data":{"id":"test","url":"https://example.invalid"}}
     if path == "/api/auth/poll?id=test":
         return {"code":200,"data":{"status":"done","token":"verified","account":{"id":1}}}

@@ -33,7 +33,7 @@ func run():
             await auth.start_login("google", true)
         else:
             await auth.start_login("google")
-        if mode in ["cancel", "unauthorized", "private", "offline"]:
+        if mode in ["cancel", "unauthorized", "private", "offline", "missing"]:
             var expected = {"missing":"plugin signIn", "cancel":"Google cancel button/10", "unauthorized":"finish HTTP 401", "private":"Google error", "offline":"start HTTP 0"}
             assert(auth.login_diagnostic.contains(expected[mode]))
             assert(auth.login_diagnostic.contains(auth.signingSha1()))
@@ -43,6 +43,18 @@ func run():
         assert(auth.is_logged_in()==(mode=="ok"))
         assert(auth.browser_attempts==int(mode in ["browser","switch"]))
         auth.free()
+    var recovery = load("res://tools/tests/mock_login.gd").new()
+    root.add_child(recovery)
+    recovery.mode = "cancel"
+    await recovery.start_login("google")
+    assert(not recovery.login_diagnostic.is_empty() and recovery.tab_attempts == 0)
+    recovery.mode = "tab"
+    await recovery.start_login("google", true)
+    assert(recovery.tab_attempts == 1 and not recovery.opened and recovery.is_waiting())
+    recovery.poll_now()
+    await create_timer(0.25).timeout
+    assert(recovery.is_logged_in())
+    recovery.free()
     for scenario in ["default", "restart", "expired", "cancel_browser"]:
         var auth = load("res://tools/tests/mock_login.gd").new()
         root.add_child(auth)

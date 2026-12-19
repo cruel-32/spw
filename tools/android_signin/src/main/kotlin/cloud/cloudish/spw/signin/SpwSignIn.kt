@@ -1,5 +1,8 @@
 package cloud.cloudish.spw.signin
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.content.pm.PackageManager
 import java.security.MessageDigest
 import androidx.credentials.CredentialManager
@@ -35,6 +38,27 @@ class SpwSignIn(godot: Godot) : GodotPlugin(godot) {
     override fun getPluginName() = "SpwSignIn"
 
     override fun getPluginSignals() = setOf(done, failed)
+
+    // Custom Tabs protocol. Keep OAuth in the system browser's security context.
+    @UsedByGodot
+    fun openLoginTab(url: String): Boolean {
+        val act = activity ?: return false
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" || uri.authority != "spw.cloudish.cloud" ||
+            uri.path != "/api/auth/go") return false
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+            putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1)
+        }
+        return try {
+            act.startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
 
     @UsedByGodot
     @Suppress("DEPRECATION")

@@ -412,18 +412,20 @@ func _build_login_box() -> void:
     for pv in Account.providers:
         have[String(pv.id)] = true
     var loading := Account.providers.is_empty()
-    _login_box.add_child(_login_button("google", "Google로 계속하기", Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading))
+    var recover := OS.get_name() == "Android" and not Account.login_diagnostic.is_empty()
+    var google_label := "Google 웹 로그인으로 계속" if recover else "Google로 계속하기"
+    _login_box.add_child(_login_button("google", google_label, Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading, recover))
     _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
     var hint := "온라인 대전은 로그인이 필요해요 · 혼자 연습은 로그인 없이 할 수 있어요"
     if OS.get_name() == "Android":
         var actions := UI.hbox(8)
         actions.alignment = BoxContainer.ALIGNMENT_CENTER
         _login_box.add_child(actions)
-        var browser := UI.pill_button("브라우저에서 Google 로그인", UI.BLUE)
+        var browser := UI.pill_button("앱에서 다시 시도" if recover else "브라우저에서 Google 로그인", UI.BLUE)
         browser.disabled = not have.has("google")
         browser.pressed.connect(func():
             _set_status("", UI.MUTED)
-            Account.start_login("google", true))
+            Account.start_login("google", not recover))
         actions.add_child(browser)
         if not Account.login_diagnostic.is_empty():
             var diag := UI.pill_button("로그인 진단", UI.INK)
@@ -459,7 +461,7 @@ func _show_login_diagnostic() -> void:
     dialog.popup_centered_clamped(Vector2i(530, 220))
 
 
-func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool) -> Button:
+func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, loading: bool, browser_only := false) -> Button:
     var label := text
     if not avail and not loading:
         label += " (준비 중)"
@@ -498,7 +500,7 @@ func _login_button(id: String, text: String, bg: Color, fg: Color, avail: bool, 
             dsb.bg_color = Color(bg, 0.55)          # 잠겨도 그 버튼 색은 알아보게 (회색 대신 흐리게)
     b.pressed.connect(func():
         _set_status("", UI.MUTED)
-        Account.start_login(id))
+        Account.start_login(id, browser_only))
     return b
 
 

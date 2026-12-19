@@ -166,6 +166,13 @@ func switch_to_browser() -> void:
 
 
 func _open_login_url(url: String) -> Error:
+    var plugin := _native_signin()
+    if plugin != null and _plugin_method(plugin, "openLoginTab") and plugin.call("openLoginTab", url):
+        return OK
+    return _external_login_url(url)
+
+
+func _external_login_url(url: String) -> Error:
     return OS.shell_open(url)
 
 
@@ -270,7 +277,10 @@ func _native_login(provider: String) -> String:
         var parts := String(out.msg).split("/")
         if parts.size() == 2 and parts[0] in ["button", "sheet", "parse"] and (parts[1] == "-" or (parts[1].length() <= 5 and parts[1].is_valid_int())):
             code += " " + String(out.msg)
-        return _native_failure("Google " + code, "Google 계정 확인이 완료되지 않았어요.")
+        var message := "계정 확인이 끝나지 않았어요. Google 웹 로그인으로 계속할 수 있어요."
+        if code.ends_with("/10") or code.ends_with("/28444"):
+            message = "Google 앱 인증 설정을 확인해 주세요. 웹 로그인도 가능해요."
+        return _native_failure("Google " + code, message)
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/native/finish", {"id": String(st.data.id), "id_token": out.id_token})
     if r.code != 200 or String(r.data.get("token", "")) == "":
         return _native_failure("finish HTTP %d" % r.code, "서버에서 Google 로그인을 확인하지 못했어요.")
@@ -352,6 +362,7 @@ func delete_account() -> bool:
 
 
 func _set_token(t: String) -> void:
+    login_diagnostic = ""
     token = t
     if t == "":
         info = {}
