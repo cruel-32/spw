@@ -18,10 +18,17 @@ func _ready():
 func _native_signin() -> Object:
     return self
 func has_java_method(method: String) -> bool:
-    return method in ["signingSha1", "javaOnly", "openLoginTab"] or (method == "signIn" and mode != "missing")
+    return method in ["signInSheet", "signingSha1", "javaOnly", "openLoginTab"] or (method == "signIn" and mode != "missing")
 func signingSha1() -> String:
     return "AB:".repeat(19) + "CD"
+var sheet_attempts := 0
+func signInSheet(_id, _nonce):
+    sheet_attempts += 1
+    sign_in_done.emit("mock")
 func signIn(_id, _nonce):
+    if mode == "cancel16":
+        sign_in_failed.emit("cancel", "button/16")
+        return
     if mode == "switch":
         switch_to_browser.call_deferred()
     elif mode == "cancel":

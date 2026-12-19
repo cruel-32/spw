@@ -43,6 +43,15 @@ func run():
         assert(auth.is_logged_in()==(mode=="ok"))
         assert(auth.browser_attempts==int(mode in ["browser","switch"]))
         auth.free()
+    var retry = load("res://tools/tests/mock_login.gd").new()
+    root.add_child(retry)
+    retry.mode = "cancel16"
+    await retry.start_login("google")
+    assert(retry.login_diagnostic.contains("button/16") and retry.sheet_attempts == 0)
+    retry.mode = "ok"
+    await retry.start_login("google")
+    assert(retry.sheet_attempts == 1 and retry.is_logged_in() and retry.browser_attempts == 0)
+    retry.free()
     var recovery = load("res://tools/tests/mock_login.gd").new()
     root.add_child(recovery)
     recovery.mode = "cancel"

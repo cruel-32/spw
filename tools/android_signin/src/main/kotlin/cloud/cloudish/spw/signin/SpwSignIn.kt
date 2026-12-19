@@ -77,20 +77,28 @@ class SpwSignIn(godot: Godot) : GodotPlugin(godot) {
     }
 
     @UsedByGodot
-    fun signIn(webClientId: String, nonce: String) {
+    fun signIn(webClientId: String, nonce: String) = requestGoogle(webClientId, nonce, false)
+
+    @UsedByGodot
+    fun signInSheet(webClientId: String, nonce: String) = requestGoogle(webClientId, nonce, true)
+
+    private fun requestGoogle(webClientId: String, nonce: String, sheetOnly: Boolean) {
         val act = activity
         if (act == null || webClientId.isBlank() || nonce.isBlank()) {
             emitSignal(failed.name, "not_ready", "")
             return
         }
         scope.launch {
-            var stage = "button"
+            var stage = if (sheetOnly) "sheet" else "button"
             try {
                 val cm = CredentialManager.create(act)
-                val button = GetSignInWithGoogleOption.Builder(webClientId).setNonce(nonce).build()
-                val result = try {
+                val buttonResult = if (sheetOnly) null else try {
+                    val button = GetSignInWithGoogleOption.Builder(webClientId).setNonce(nonce).build()
                     cm.getCredential(act, GetCredentialRequest.Builder().addCredentialOption(button).build())
-                } catch (e: NoCredentialException) {
+                } catch (_: NoCredentialException) {
+                    null
+                }
+                val result = buttonResult ?: run {
                     stage = "sheet"
                     val sheet = GetGoogleIdOption.Builder()
                         .setFilterByAuthorizedAccounts(false).setServerClientId(webClientId)

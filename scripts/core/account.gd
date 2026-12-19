@@ -24,6 +24,7 @@ var _login_id := ""
 var _poll_started := 0.0
 var _use_browser := false
 var _opening_browser := false
+var _retry_sheet := false
 var _native_busy := false          ## Android 앱 안 로그인 창이 떠 있는 중
 
 
@@ -191,6 +192,7 @@ func start_login(provider: String, browser_only := false) -> void:
         if not _use_browser:
             login_failed.emit(res)
             return
+    _retry_sheet = false
     login_diagnostic = ""
     _opening_browser = true
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
@@ -262,7 +264,10 @@ func _native_login(provider: String) -> String:
         out.done = true
     plugin.connect("sign_in_done", on_done)
     plugin.connect("sign_in_failed", on_fail)
-    plugin.call("signIn", String(st.data.client_id), String(st.data.nonce))
+    # Only a new user gesture can reopen the chooser after cancellation.
+    var method := "signInSheet" if _retry_sheet and _plugin_method(plugin, "signInSheet") else "signIn"
+    _retry_sheet = false
+    plugin.call(method, String(st.data.client_id), String(st.data.nonce))
     var waited := 0.0
     while not out.done and not _use_browser and waited < 45.0:
         await get_tree().create_timer(0.1).timeout
@@ -285,6 +290,7 @@ func _native_login(provider: String) -> String:
                 if number.is_empty() or number.length() > 5 or not number.is_valid_int() or number.left(1) in ["+", "-"]:
                     valid = false
             if valid:
+                _retry_sheet = parts[0] == "button" and parts[1] == "16"
                 code += " " + String(out.msg)
         var message := "계정 확인이 끝나지 않았어요. Google 웹 로그인으로 계속할 수 있어요."
         if code.ends_with("/10") or code.ends_with("/28444"):
