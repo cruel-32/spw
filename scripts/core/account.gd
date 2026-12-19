@@ -191,11 +191,12 @@ func start_login(provider: String, browser_only := false) -> void:
         if not _use_browser:
             login_failed.emit(res)
             return
+    login_diagnostic = ""
     _opening_browser = true
     var r := await _request(HTTPClient.METHOD_POST, "/api/auth/start", {"provider": provider})
     _opening_browser = false
     if r.code != 200 or not r.data.has("id") or not r.data.has("url"):
-        login_failed.emit(String(r.data.get("error", "로그인 서버에 연결할 수 없어요")))
+        _browser_failure("start HTTP %d" % r.code, String(r.data.get("error", "로그인 서버에 연결할 수 없어요")))
         return
     _login_id = String(r.data.id)
     _poll_started = Time.get_ticks_msec() / 1000.0
@@ -204,7 +205,7 @@ func start_login(provider: String, browser_only := false) -> void:
     if _open_login_url(String(r.data.url)) != OK:
         _save_pending("")
         _login_id = ""
-        login_failed.emit("브라우저를 열 수 없어요. 기본 브라우저를 확인해 주세요.")
+        _browser_failure("open", "브라우저를 열 수 없어요. 기본 브라우저를 확인해 주세요.")
         return
     login_waiting.emit(provider)
     _poll(_login_id)
@@ -314,7 +315,14 @@ func _notification(what: int) -> void:
             poll_now()
 
 
+func _browser_failure(stage: String, message: String) -> void:
+    login_diagnostic = "%s UTC | SPW %s | Browser %s" % [Time.get_datetime_string_from_system(true), Boot.version(), stage]
+    print("[GoogleLogin] ", login_diagnostic)
+    login_failed.emit(message)
+
+
 func _poll(id: String) -> void:
+    var last_poll := "not started"
     while _login_id == id:
         # POLL_SEC 마다 확인. 앱으로 돌아오면(poll_now) 바로
         var waited := 0.0
@@ -327,9 +335,10 @@ func _poll(id: String) -> void:
         if Time.get_ticks_msec() / 1000.0 - _poll_started > POLL_MAX_SEC:
             _login_id = ""
             _save_pending("")
-            login_failed.emit("로그인 시간이 지났어요. 다시 시도해 주세요")
+            _browser_failure("timeout " + last_poll, "로그인 시간이 지났어요. 다시 시도해 주세요")
             return
         var r := await _request(HTTPClient.METHOD_GET, "/api/auth/poll?id=" + id.uri_encode())
+        last_poll = "poll HTTP %d" % r.code
         if _login_id != id or r.code != 200:
             continue
         match String(r.data.get("status", "")):
@@ -337,7 +346,7 @@ func _poll(id: String) -> void:
                 _login_id = ""
                 if String(r.data.get("token", "")).is_empty():
                     _save_pending("")
-                    login_failed.emit("로그인 정보를 받지 못했어요. 다시 시도해 주세요.")
+                    _browser_failure("missing token", "로그인 정보를 받지 못했어요. 다시 시도해 주세요.")
                     return
                 info = r.data.get("account", {}) if r.data.get("account") is Dictionary else {}
                 _set_token(String(r.data.get("token", "")))
@@ -345,12 +354,12 @@ func _poll(id: String) -> void:
             "error":
                 _login_id = ""
                 _save_pending("")
-                login_failed.emit(String(r.data.get("error", "로그인하지 못했어요")))
+                _browser_failure("callback", String(r.data.get("error", "로그인하지 못했어요")))
                 return
             "expired":
                 _login_id = ""
                 _save_pending("")
-                login_failed.emit("로그인 시간이 지났어요. 다시 시도해 주세요")
+                _browser_failure("expired", "로그인 시간이 지났어요. 다시 시도해 주세요")
                 return
 
 

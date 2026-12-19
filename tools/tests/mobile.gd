@@ -48,8 +48,13 @@ func run():
     recovery.mode = "cancel"
     await recovery.start_login("google")
     assert(not recovery.login_diagnostic.is_empty() and recovery.tab_attempts == 0)
+    recovery.mode = "browser"
+    await recovery.start_login("google", true)
+    assert(recovery.login_diagnostic.ends_with("Browser start HTTP 401"))
+    assert(not recovery.login_diagnostic.contains("button/"))
     recovery.mode = "tab"
     await recovery.start_login("google", true)
+    assert(recovery.login_diagnostic.is_empty())
     assert(recovery.tab_attempts == 1 and not recovery.opened and recovery.is_waiting())
     recovery.poll_now()
     await create_timer(0.25).timeout

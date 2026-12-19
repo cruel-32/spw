@@ -412,7 +412,7 @@ func _build_login_box() -> void:
     for pv in Account.providers:
         have[String(pv.id)] = true
     var loading := Account.providers.is_empty()
-    var recover := OS.get_name() == "Android" and not Account.login_diagnostic.is_empty()
+    var recover := OS.get_name() == "Android" and Account.login_diagnostic.contains(" | Google ")
     var google_label := "Google 웹 로그인으로 계속" if recover else "Google로 계속하기"
     _login_box.add_child(_login_button("google", google_label, Color(1.0, 0.99, 0.96), UI.INK, have.has("google"), loading, recover))
     _login_box.add_child(_login_button("apple", "Apple로 계속하기", Color(0.08, 0.08, 0.1), Color.WHITE, have.has("apple"), loading))
