@@ -26,8 +26,8 @@ class AndroidExportPlugin extends EditorExportPlugin:
 	func _get_android_dependencies(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		# tools/android_signin/build.gradle.kts 와 같은 버전
 		return PackedStringArray([
-			"androidx.credentials:credentials:1.3.0",
-			"androidx.credentials:credentials-play-services-auth:1.3.0",
+			"androidx.credentials:credentials:1.6.0",
+			"androidx.credentials:credentials-play-services-auth:1.6.0",
 			"com.google.android.libraries.identity.googleid:googleid:1.1.1",
 			"org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3",
 		])

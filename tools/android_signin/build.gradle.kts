@@ -21,8 +21,8 @@ android {
 dependencies {
     compileOnly("org.godotengine:godot:4.7.1.stable")       // 게임에 이미 들어 있음
     // 아래는 addons/SpwSignIn/export_plugin.gd 가 앱 빌드에 같은 버전으로 넣음
-    implementation("androidx.credentials:credentials:1.3.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 }

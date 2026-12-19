@@ -114,8 +114,12 @@ class SpwSignIn(godot: Godot) : GodotPlugin(godot) {
                     else -> "error"
                 }
                 // Never forward exception text, which can contain account details.
-                val status = Regex("""(?:^|\[|statusCode=)(\d{1,5})(?:\]|:|\s|$)""")
-                    .find(e.message.orEmpty())?.groupValues?.get(1) ?: "-"
+                val message = e.message.orEmpty()
+                val outer = Regex("""^(?:statusCode=)?([0-9]{1,5})(?=[:\s]|$)""")
+                    .find(message)?.groupValues?.get(1)
+                // Play Services can wrap a specific reason inside "16: [xxxxx] ...".
+                val detail = Regex("""\[([0-9]{1,5})\]""").find(message)?.groupValues?.get(1)
+                val status = listOfNotNull(outer, detail).distinct().joinToString("/").ifEmpty { "-" }
                 emitSignal(failed.name, code, "$stage/$status")
             }
         }

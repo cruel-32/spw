@@ -275,8 +275,16 @@ func _native_login(provider: String) -> String:
         if not out.done:
             code = "timeout"
         var parts := String(out.msg).split("/")
-        if parts.size() == 2 and parts[0] in ["button", "sheet", "parse"] and (parts[1] == "-" or (parts[1].length() <= 5 and parts[1].is_valid_int())):
-            code += " " + String(out.msg)
+        if parts.size() in [2, 3] and parts[0] in ["button", "sheet", "parse"]:
+            var valid := true
+            for i in range(1, parts.size()):
+                var number := parts[i]
+                if number == "-" and parts.size() == 2:
+                    continue
+                if number.is_empty() or number.length() > 5 or not number.is_valid_int() or number.left(1) in ["+", "-"]:
+                    valid = false
+            if valid:
+                code += " " + String(out.msg)
         var message := "계정 확인이 끝나지 않았어요. Google 웹 로그인으로 계속할 수 있어요."
         if code.ends_with("/10") or code.ends_with("/28444"):
             message = "Google 앱 인증 설정을 확인해 주세요. 웹 로그인도 가능해요."

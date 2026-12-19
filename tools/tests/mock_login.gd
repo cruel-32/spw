@@ -26,8 +26,10 @@ func signIn(_id, _nonce):
         switch_to_browser.call_deferred()
     elif mode == "cancel":
         sign_in_failed.emit("cancel", "button/10")
+    elif mode == "nested":
+        sign_in_failed.emit("cancel", "button/16/28444")
     elif mode == "private":
-        sign_in_failed.emit("private@example.org", "secret-token")
+        sign_in_failed.emit("private@example.org", "button/16/secret-token")
     else:
         sign_in_done.emit("mock")
 func _request(_method: int, path: String, _body: Variant = null, _timeout := 10.0) -> Dictionary:
