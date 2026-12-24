@@ -558,7 +558,7 @@ func _track(p: Vector3, d: Vector3, length: float) -> void:
 			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			m.albedo_color = Color(1.0, 0.85, 0.2)
 			ar.material_override = m
-			ar.rotation = Vector3(-PI * 0.5, a, 0)
+			ar.rotation = Vector3(PI * 0.5, a, 0)        # 꼭짓점이 dir(밀리는 방향)을 가리키게
 			add_child(ar)
 			g.arrows.append(ar)
 	gadgets.append(g)

@@ -107,7 +107,6 @@ var _wait_time := 0.0
 var _snap_timer := 0.0
 var _send_timer := 0.0
 var _fire_was := false
-var _face_t := 0.0
 var _nav_iter0 := -1
 var _mats := {}
 
@@ -395,8 +394,16 @@ func _local_fire(delta: float) -> void:
 	if human == null or human.dead or is_ko(human) or picker_open or not (is_playing() or state == State.COUNTDOWN):
 		spin = maxf(spin - delta * 3.0, 0.0)
 		_fire_was = false
+		if human:
+			human.intent_face = Vector3.ZERO
 		return
 	var wk := my_weapon()
+	# 총을 든 동안은 움직여도 몸(총구)이 늘 조준 방향(카메라 정면)을 봄 → 옆·뒤로 움직이면 옆걸음·뒷걸음
+	if wk == WPN.FIST:
+		human.intent_face = Vector3.ZERO        # 맨손: 이동 방향을 봄 (밀치기)
+	else:
+		var cf := -human._camera_basis().z
+		human.intent_face = Vector3(cf.x, 0, cf.z).normalized()
 	if wk == WPN.FIST:
 		# 맨손: 탄이 남은 총이 생기면(탄약통·총 줍기) 바로 듦
 		var gi := _gun_with_ammo()
@@ -437,12 +444,6 @@ func _local_fire(delta: float) -> void:
 	if held and not _fire_was and not is_playing():
 		Sfx.play("water_empty", -6.0, 1.2)            # 카운트다운: 아직 못 쏨
 	_fire_was = held
-	if held:
-		_face_t = 0.35
-	if _face_t > 0.0:
-		_face_t -= delta
-		var cf := -human._camera_basis().z
-		human.intent_face = Vector3(cf.x, 0, cf.z).normalized()
 	if not can:
 		return
 	var now := net_now()
