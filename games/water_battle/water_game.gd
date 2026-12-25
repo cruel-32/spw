@@ -107,6 +107,7 @@ var _wait_time := 0.0
 var _snap_timer := 0.0
 var _send_timer := 0.0
 var _fire_was := false
+var _face_t := 0.0
 var _nav_iter0 := -1
 var _mats := {}
 
@@ -390,20 +391,25 @@ func try_interact(f: Fighter) -> bool:
 	return String(weapon.get(f.slot, "rifle")) != WPN.FIST
 
 
+## 내 캐릭터 몸 방향: 움직이거나 쏘는 동안은 늘 앞(카메라 정면)을 봄 → 옆·뒤로 가면 옆걸음·뒷걸음
+## 가만히 있을 땐 몸을 돌리지 않음 → 시점만 자유롭게 돌려 캐릭터를 옆·앞에서도 볼 수 있음
+func _face_forward(delta: float) -> void:
+	if human == null:
+		return
+	_face_t = 0.35 if human.intent_charge else maxf(_face_t - delta, 0.0)
+	if human.dead or is_ko(human) or (human.intent_move.length() < 0.01 and _face_t <= 0.0):
+		human.intent_face = Vector3.ZERO
+		return
+	var cf := -human._camera_basis().z
+	human.intent_face = Vector3(cf.x, 0, cf.z).normalized()
+
+
 func _local_fire(delta: float) -> void:
 	if human == null or human.dead or is_ko(human) or picker_open or not (is_playing() or state == State.COUNTDOWN):
 		spin = maxf(spin - delta * 3.0, 0.0)
 		_fire_was = false
-		if human:
-			human.intent_face = Vector3.ZERO
 		return
 	var wk := my_weapon()
-	# 총을 든 동안은 움직여도 몸(총구)이 늘 조준 방향(카메라 정면)을 봄 → 옆·뒤로 움직이면 옆걸음·뒷걸음
-	if wk == WPN.FIST:
-		human.intent_face = Vector3.ZERO        # 맨손: 이동 방향을 봄 (밀치기)
-	else:
-		var cf := -human._camera_basis().z
-		human.intent_face = Vector3(cf.x, 0, cf.z).normalized()
 	if wk == WPN.FIST:
 		# 맨손: 탄이 남은 총이 생기면(탄약통·총 줍기) 바로 듦
 		var gi := _gun_with_ammo()
@@ -1618,6 +1624,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if is_server():
 		return
+	_face_forward(delta)
 	_local_fire(delta)
 	_spin_items(delta)
 	if arena:
